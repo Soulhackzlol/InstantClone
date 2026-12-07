@@ -54,7 +54,7 @@ tokio-native-tls = "0.3"
 # transitively, so adding it explicitly costs ~0 binary bytes - we just
 # get to use the typed APIs instead of hand-rolling FFI blocks.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
