@@ -77,6 +77,7 @@ mod sha256;
 mod shell_link;
 mod sink;
 mod slate;
+mod streamdeck;
 mod streamlabs;
 mod sync;
 mod sysstat;

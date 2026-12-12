@@ -107,6 +107,7 @@ async function loadConfig({resetSystem = false, live = false} = {}){
         midiInit();
       }
     }
+    if (dataChanged('deck', [c.web_port, c.auth_enabled, c.dock_token])) loadDeckStatus(c);
     syncControlsTab();
     // OBS panel
     $('obs-srv').textContent = c.obs_url;

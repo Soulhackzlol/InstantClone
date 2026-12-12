@@ -4690,5 +4690,21 @@
 "Could not launch OBS": "No se pudo abrir OBS",
 "Reset failed": "Falló el restablecimiento",
 "Could not clear the logs": "No se pudieron borrar los logs",
-"Could not save the log": "No se pudo guardar el log"
+"Could not save the log": "No se pudo guardar el log",
+"Delay keys that show the live state: delay presets, cut back to live, and cut after your reaction airs. Pick your deck's app and it installs the plugin.": "Teclas de delay que muestran el estado en directo: presets de delay, volver al directo y cortar cuando se emita tu reacción. Elige la app de tu deck y se instala el plugin.",
+"Needs the Stream Deck app, version 6.5 or newer.": "Necesita la app Stream Deck, versión 6.5 o posterior.",
+"Install": "Instalar",
+"Needs the Stream Dock app, version 3.10.188 or newer.": "Necesita la app Stream Dock, versión 3.10.188 o posterior.",
+"The plugin can't find InstantClone by itself here. In each key's settings, paste this link:": "Aquí el plugin no encuentra InstantClone solo. En los ajustes de cada tecla, pega este enlace:",
+"Installed, version {}.": "Instalado, versión {}.",
+"Version {} installed. Update to {}.": "Versión {} instalada. Actualiza a la {}.",
+"Stream Deck is installing the plugin": "Stream Deck está instalando el plugin",
+"Stream Dock is installing the plugin": "Stream Dock está instalando el plugin",
+"Couldn't install the plugin": "No se pudo instalar el plugin",
+"the Elgato Stream Deck app isn't installed on this PC. Install it, then try again": "la app Elgato Stream Deck no está instalada en este PC. Instálala y vuelve a intentarlo",
+"the Stream Dock app isn't installed on this PC. Install it, then try again": "la app Stream Dock no está instalada en este PC. Instálala y vuelve a intentarlo",
+"Windows could not open the plugin file (code {})": "Windows no pudo abrir el archivo del plugin (código {})",
+"installing from here works on Windows. Download the file instead": "instalar desde aquí funciona en Windows. Descarga el archivo",
+"open the dashboard on the PC with your deck to install from here": "abre el panel en el PC con tu deck para instalar desde aquí",
+"the install stopped unexpectedly": "la instalación se detuvo de forma inesperada"
 }

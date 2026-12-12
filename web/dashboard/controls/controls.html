@@ -1,4 +1,4 @@
-  <!-- Controls: global hotkeys and MIDI (both Windows-only; the tab hides when neither is available) -->
+  <!-- Controls: global hotkeys and MIDI (both Windows-only) and the Stream Deck plugin (any OS) -->
   <div class="sub-pane" data-subpane="controls" hidden>
     <!-- Global hotkeys. Windows-only (RegisterHotKey from the tray); the
          whole section stays hidden until loadConfig confirms the platform. -->
@@ -21,6 +21,40 @@
       <div class="hk-note" id="midi-note" hidden></div>
       <div class="hk-list" id="midi-list"></div>
       <div class="hk-warn" id="midi-warn" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- Stream Deck plugin, carried inside the app (src/streamdeck.rs). On
+         this PC, Install opens the file and the deck's app installs it; from
+         another PC the same button downloads it. See deck.js. -->
+    <section class="sys-section" id="s-deck-section" data-find="stream deck elgato ajazz mirabox stream dock plugin keys">
+      <div class="ic-label">Stream Deck</div>
+      <div class="tab-sub">Delay keys that show the live state: delay presets, cut back to live, and cut after your reaction airs. Pick your deck's app and it installs the plugin.</div>
+      <div class="hk-list">
+        <div class="hk-row">
+          <div class="hk-row-main">
+            <div class="hk-row-title">Elgato Stream Deck</div>
+            <div class="tab-sub hk-row-sub" id="deck-elgato-sub">Needs the Stream Deck app, version 6.5 or newer.</div>
+          </div>
+          <button class="ic-btn ic-btn-primary" id="deck-elgato-btn" onclick="deckInstall('elgato', this)">Install</button>
+        </div>
+        <div class="hk-row">
+          <div class="hk-row-main">
+            <div class="hk-row-title">Ajazz / Mirabox Stream Dock</div>
+            <div class="tab-sub hk-row-sub">Needs the Stream Dock app, version 3.10.188 or newer.</div>
+          </div>
+          <button class="ic-btn ic-btn-ghost" id="deck-streamdock-btn" onclick="deckInstall('streamdock', this)">Install</button>
+        </div>
+      </div>
+      <!-- The plugin looks for InstantClone at 127.0.0.1:7799 with no
+           password. Anything else, and each key needs this link pasted. -->
+      <div class="hk-note" id="deck-link-note" hidden>
+        <p>The plugin can't find InstantClone by itself here. In each key's settings, paste this link:</p>
+        <div class="wizard-obs-copy-row">
+          <code class="mono" id="deck-link"></code>
+          <button class="ic-btn ic-btn-ghost" id="deck-link-toggle" onclick="toggleSecret('deck-link',this)">Show</button>
+          <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'deck-link','plugin link')">Copy</button>
+        </div>
+      </div>
     </section>
   </div>
 

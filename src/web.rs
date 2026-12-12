@@ -425,6 +425,26 @@ async fn serve(
         return Ok(());
     }
 
+    // The Stream Deck plugin's install files, as downloads: binary, so they
+    // can't go through `route`. Admin-gated by auth_gate (classify_access's
+    // default).
+    if method == "GET"
+        && (bare_path == "/streamdeck/elgato" || bare_path == "/streamdeck/streamdock")
+    {
+        let name = &bare_path["/streamdeck/".len()..];
+        let app = crate::streamdeck::DeckApp::from_name(name).expect("one of the two paths above");
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\n\
+             Content-Disposition: attachment; filename=\"{}\"\r\n\
+             Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+            app.file().len(),
+            app.file_name()
+        );
+        sock.write_all(head.as_bytes()).await?;
+        sock.write_all(app.file()).await?;
+        return Ok(());
+    }
+
     // Crash-protection preview: the reconnect screen from the same renderer
     // the stream uses. Binary, so it can't go through `route`. Admin-gated
     // by auth_gate (classify_access's default). A 24-frame strip takes tens
@@ -457,6 +477,7 @@ async fn serve(
     let caller = RouteCaller {
         is_admin,
         local_steps_allowed,
+        from_this_pc: from_this_pc(&peer_ip, head_str),
     };
     let (status, ctype, payload) = route(
         method, path, body, &ctrl, &settings, &cfg_path, &sysstat, caller,
@@ -968,6 +989,9 @@ struct RouteCaller {
     /// The request may set up integration steps that run programs or
     /// write files: it comes from this PC, or the dashboard has a password.
     local_steps_allowed: bool,
+    /// The request comes from a browser on this PC (see `from_this_pc`), so
+    /// a file opened here opens on the screen of whoever asked.
+    from_this_pc: bool,
 }
 
 // The central request dispatcher genuinely needs all of these: the request
@@ -1303,6 +1327,18 @@ async fn route(
         ("GET", "/obs/launch-status") => ("200 OK", "application/json", obs_launch_status_json()),
         // OBS on a second PC or a server streams to this address.
         ("GET", "/lan-address") => ("200 OK", "application/json", lan_address_json()),
+        // The Stream Deck plugin: see `crate::streamdeck`.
+        ("GET", "/streamdeck/status") => (
+            "200 OK",
+            "application/json",
+            streamdeck_status_json(caller.from_this_pc),
+        ),
+        ("POST", "/streamdeck/install/elgato") => {
+            streamdeck_install(crate::streamdeck::DeckApp::Elgato, caller.from_this_pc).await
+        }
+        ("POST", "/streamdeck/install/streamdock") => {
+            streamdeck_install(crate::streamdeck::DeckApp::StreamDock, caller.from_this_pc).await
+        }
         // Streamlabs Desktop: see `streamlabs`.
         ("GET", "/streamlabs/status") => (
             "200 OK",
@@ -6068,6 +6104,43 @@ fn lan_address_json() -> String {
     }
 }
 
+/// What the Controls tab's Stream Deck card shows: the bundled plugin's
+/// version, the one the Elgato app has installed (null when none), and
+/// whether Install can open the file here (Windows, asked from this PC).
+fn streamdeck_status_json(from_this_pc: bool) -> String {
+    let installed = crate::streamdeck::installed_elgato_version();
+    format!(
+        r#"{{"version":{},"elgato_installed":{},"can_open":{}}}"#,
+        crate::config::json_str(crate::streamdeck::VERSION),
+        installed.map_or_else(|| "null".to_string(), |v| crate::config::json_str(&v)),
+        cfg!(windows) && from_this_pc
+    )
+}
+
+/// Open a deck app's install file on this PC, where its app installs the
+/// plugin. Only for a browser on this PC: for anyone else it would open
+/// on the wrong screen, so the dashboard downloads the file there instead.
+async fn streamdeck_install(
+    app: crate::streamdeck::DeckApp,
+    from_this_pc: bool,
+) -> (&'static str, &'static str, String) {
+    if !from_this_pc {
+        let body = r#"{"ok":false,"error":"open the dashboard on the PC with your deck to install from here"}"#;
+        return ("403 Forbidden", "application/json", body.to_string());
+    }
+    let opened = tokio::task::spawn_blocking(move || crate::streamdeck::open_installer(app))
+        .await
+        .unwrap_or_else(|_| Err("the install stopped unexpectedly".to_string()));
+    let body = match opened {
+        Ok(()) => r#"{"ok":true}"#.to_string(),
+        Err(why) => format!(
+            r#"{{"ok":false,"error":{}}}"#,
+            crate::config::json_str(&why)
+        ),
+    };
+    ("200 OK", "application/json", body)
+}
+
 /// How long the same failure stays out of the log after it was written:
 /// a page retrying or polling an action adds nothing new.
 const FAILURE_LOG_QUIET: Duration = Duration::from_secs(600);
@@ -9045,6 +9118,11 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("POST", "/reveal/trace", Access::Admin),
         ("GET", "/obs/launch-status", Access::Admin),
         ("GET", "/lan-address", Access::Admin),
+        ("GET", "/streamdeck/elgato", Access::Admin),
+        ("GET", "/streamdeck/streamdock", Access::Admin),
+        ("GET", "/streamdeck/status", Access::Admin),
+        ("POST", "/streamdeck/install/elgato", Access::Admin),
+        ("POST", "/streamdeck/install/streamdock", Access::Admin),
         ("GET", "/streamlabs/status", Access::Admin),
         ("POST", "/streamlabs/connect", Access::Admin),
         ("POST", "/streamlabs/disconnect", Access::Admin),

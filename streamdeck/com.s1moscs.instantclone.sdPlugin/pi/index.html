@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>InstantClone</title>
+<style>
+  :root {
+    --bg: #1b1e25; --card: #14171d; --field: #0f1216; --edge: #2a2f3a; --text: #e8ebf1;
+    --muted: #868c9b; --accent: #5ac8fa; --live: #34c759; --warn: #ffb020;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 10px 12px 14px; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;
+  }
+  .card { padding: 12px; margin-bottom: 10px; border: 1px solid var(--edge); border-radius: 12px;
+    background: var(--card); }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .title { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; }
+  .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .chip { padding: 7px 0; border: 1px solid var(--edge); border-radius: 9px; background: var(--field);
+    color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+    transition: border-color .15s ease, background .15s ease, color .15s ease, transform .1s ease; }
+  .chip:hover { border-color: #3c4250; }
+  .chip:active { transform: scale(.97); }
+  .chip.on { border-color: var(--accent); background: var(--accent); color: #0c0e12; }
+  .motion-head { margin-top: 14px; margin-bottom: 8px; }
+  .colors { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+  .color { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); cursor: pointer; }
+  .color input { width: 100%; height: 28px; padding: 0; border: 1px solid var(--edge); border-radius: 8px; background: var(--field); cursor: pointer; }
+  .color input::-webkit-color-swatch-wrapper { padding: 3px; }
+  .color input::-webkit-color-swatch { border: 0; border-radius: 5px; }
+  .custom { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  input[type=number], input[type=text], input[type=password] { width: 100%; padding: 7px 10px; border: 1px solid var(--edge);
+    border-radius: 9px; background: var(--field); color: var(--text); font: inherit; outline: none;
+    transition: border-color .15s ease; }
+  input:focus { border-color: var(--accent); }
+  .custom input { width: 84px; }
+  .secret { display: flex; align-items: center; gap: 8px; }
+  .secret .link-btn { flex: none; }
+  .unit { color: var(--muted); }
+  .hint { margin-top: 8px; color: var(--muted); font-size: 12px; }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+  .toggle input { display: none; }
+  .switch { position: relative; flex: none; width: 34px; height: 20px; border-radius: 10px;
+    background: var(--edge); transition: background .18s ease; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--text); transition: transform .18s ease; }
+  .toggle input:checked + .switch { background: var(--accent); }
+  .toggle input:checked + .switch::after { transform: translateX(14px); }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); transition: background .2s ease; }
+  .status[data-status="online"] .dot { background: var(--live); }
+  .status[data-status="auth"] .dot, .status[data-status="closed"] .dot { background: var(--warn); }
+  .link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px;
+    font-weight: 600; cursor: pointer; }
+  details summary { color: var(--muted); font-size: 12px; cursor: pointer; list-style: none; }
+  details summary::-webkit-details-marker { display: none; }
+  details[open] summary { margin-bottom: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="card" id="delay-card" hidden>
+    <div class="head"><span class="title" data-text="delay"></span></div>
+    <div class="chips" id="chips"></div>
+    <div class="custom">
+      <input id="seconds" type="number" min="0" max="3600" step="1" inputmode="numeric" />
+      <span class="unit" data-text="seconds"></span>
+    </div>
+    <div class="hint" data-text="delayHint"></div>
+  </div>
+
+  <div class="card" id="confirm-card" hidden>
+    <label class="toggle">
+      <span data-text="confirmLabel"></span>
+      <input id="confirm" type="checkbox" /><span class="switch"></span>
+    </label>
+    <div class="hint" data-text="confirmHint"></div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <span class="title" data-text="look"></span>
+      <button class="link-btn" id="reset-colors" type="button" data-text="resetColors"></button>
+    </div>
+    <div class="chips" id="theme-chips"></div>
+    <div class="colors" id="colors"></div>
+    <div class="hint" data-text="lookHint"></div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <span class="status" id="status" data-status="connecting"><span class="dot"></span><span id="status-text"></span></span>
+      <button class="link-btn" id="open" type="button" data-text="open"></button>
+    </div>
+    <details id="advanced">
+      <summary data-text="advanced"></summary>
+      <div class="secret">
+        <input id="dock-link" type="password" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7799/dock" />
+        <button class="link-btn" id="reveal" type="button" data-text="show"></button>
+      </div>
+      <div class="hint" data-text="dockHint"></div>
+      <div class="head motion-head"><span class="title" data-text="motion"></span></div>
+      <div class="chips" id="motion-chips"></div>
+      <div class="hint" data-text="motionHint"></div>
+    </details>
+  </div>
+
+  <script src="index.js"></script>
+</body>
+</html>
