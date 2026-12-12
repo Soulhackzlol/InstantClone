@@ -6105,15 +6105,17 @@ fn lan_address_json() -> String {
 }
 
 /// What the Controls tab's Stream Deck card shows: the bundled plugin's
-/// version, the one the Elgato app has installed (null when none), and
-/// whether Install can open the file here (Windows, asked from this PC).
+/// version, the one the Elgato app has installed (null when none),
+/// whether Install can open the file here (Windows, asked from this PC),
+/// and whether a deck on this PC finds InstantClone with nothing pasted.
 fn streamdeck_status_json(from_this_pc: bool) -> String {
     let installed = crate::streamdeck::installed_elgato_version();
     format!(
-        r#"{{"version":{},"elgato_installed":{},"can_open":{}}}"#,
+        r#"{{"version":{},"elgato_installed":{},"can_open":{},"finds_itself":{}}}"#,
         crate::config::json_str(crate::streamdeck::VERSION),
         installed.map_or_else(|| "null".to_string(), |v| crate::config::json_str(&v)),
-        cfg!(windows) && from_this_pc
+        cfg!(windows) && from_this_pc,
+        crate::streamdeck::keeps_address_file()
     )
 }
 

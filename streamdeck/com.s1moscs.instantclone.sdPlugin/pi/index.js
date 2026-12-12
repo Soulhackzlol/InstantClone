@@ -15,34 +15,34 @@ const TEXT = {
     delayHint: 'Give each key its own delay to use them as presets. Live makes a back-to-live key. When a delay is ready, a tap switches it on. Holding disarms it on decks that report a hold (not the Ajazz AKP153); Cut now disarms on any deck.',
     confirmLabel: 'Press twice to go back to live',
     confirmHint: 'Off, one press cuts or disarms. On, it needs a second press within 2 seconds, so a stray press mid-match never shows you live.',
-    open: 'Open dashboard', advanced: 'Password, port and animations',
-    dockHint: 'Paste the dock URL from InstantClone, OBS tab. Leave it empty otherwise.',
+    open: 'Open dashboard', advanced: 'Other PC and animations',
+    dockHint: 'Only for InstantClone on another PC: paste the link from its Controls tab, Stream Deck card. On this PC the keys find it by themselves, whatever its port or password.',
     show: 'Show', hide: 'Hide',
     motion: 'Animations', motionAuto: 'Auto', motionSmooth: 'Smooth', motionLight: 'Light',
     motionHint: 'Auto is smooth on Elgato decks and light on Ajazz and other Stream Dock decks, which miss presses when keys redraw fast.',
     look: 'Theme', resetColors: 'Reset colours',
     studio: 'Studio', broadcast: 'Broadcast', arcade: 'Arcade', glass: 'Glass', paper: 'Paper',
     colorLive: 'Live', colorFilling: 'Building', colorCut: 'Cut', colorAccent: 'Ready',
-    lookHint: 'Every key uses this theme. Each theme keeps its own colours. Animations, under Password, port and animations, set how often keys redraw, so every theme also works on Ajazz.',
+    lookHint: 'Every key uses this theme. Each theme keeps its own colours. Animations, under Other PC and animations, set how often keys redraw, so every theme also works on Ajazz.',
     online: 'Connected', connecting: 'Connecting…', closed: "InstantClone isn't running",
-    auth: 'Password set: paste the dock URL',
+    auth: 'Needs the link from InstantClone, Controls tab',
   },
   es: {
     delay: 'Delay', seconds: 'segundos', live: 'Directo',
     delayHint: 'Pon un delay distinto en cada tecla para usarlas como atajos. Directo crea una tecla para volver a directo. Con el delay listo, un toque lo activa. Mantener lo desarma en los decks que detectan mantener (no el Ajazz AKP153); Cortar ya desarma en cualquiera.',
     confirmLabel: 'Pulsar dos veces para volver a directo',
     confirmHint: 'Apagado, una pulsación corta o desarma. Encendido, pide una segunda en 2 segundos, así una sin querer nunca te muestra en directo.',
-    open: 'Abrir panel', advanced: 'Contraseña, puerto y animaciones',
-    dockHint: 'Pega la URL del dock desde InstantClone, pestaña OBS. Si no, déjalo vacío.',
+    open: 'Abrir panel', advanced: 'Otro PC y animaciones',
+    dockHint: 'Solo si InstantClone está en otro PC: pega el enlace de su pestaña Controles, tarjeta Stream Deck. En este PC las teclas lo encuentran solas, con cualquier puerto o contraseña.',
     show: 'Mostrar', hide: 'Ocultar',
     motion: 'Animaciones', motionAuto: 'Auto', motionSmooth: 'Fluidas', motionLight: 'Ligeras',
     motionHint: 'Auto las pone fluidas en Elgato y ligeras en Ajazz y otros Stream Dock, que pierden pulsaciones si las teclas se redibujan rápido.',
     look: 'Tema', resetColors: 'Restablecer colores',
     studio: 'Estudio', broadcast: 'Emisión', arcade: 'Arcade', glass: 'Cristal', paper: 'Papel',
     colorLive: 'Directo', colorFilling: 'Cargando', colorCut: 'Corte', colorAccent: 'Listo',
-    lookHint: 'Todas las teclas usan este tema. Cada tema guarda sus colores. Las animaciones, en Contraseña, puerto y animaciones, deciden cada cuánto se redibujan, así cada tema va bien en Ajazz.',
+    lookHint: 'Todas las teclas usan este tema. Cada tema guarda sus colores. Las animaciones, en Otro PC y animaciones, deciden cada cuánto se redibujan, así cada tema va bien en Ajazz.',
     online: 'Conectado', connecting: 'Conectando…', closed: 'InstantClone no está abierto',
-    auth: 'Hay contraseña: pega la URL del dock',
+    auth: 'Falta el enlace de InstantClone, pestaña Controles',
   },
 };
 
@@ -182,7 +182,7 @@ function buildChips() {
 function showStatus(status) {
   $('status').dataset.status = status;
   $('status-text').textContent = text[status] || text.connecting;
-  // A password blocks the keys until the URL is in: open the field for it.
+  // Refused: the link for another PC is missing or old. Open its field.
   if (status === 'auth') $('advanced').open = true;
 }
 
@@ -193,7 +193,7 @@ function wireInputs() {
   });
   $('confirm').addEventListener('change', (event) => saveSettings({ confirmLive: event.target.checked }));
   $('dock-link').addEventListener('change', (event) => saveGlobals({ dockLink: event.target.value.trim() }));
-  // The link holds the password token: hidden unless asked, so it never shows on stream.
+  // The link holds the dock token: hidden unless asked, so it never shows on stream.
   $('reveal').addEventListener('click', () => {
     const isHidden = $('dock-link').type === 'password';
     $('dock-link').type = isHidden ? 'text' : 'password';

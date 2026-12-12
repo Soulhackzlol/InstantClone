@@ -4695,7 +4695,7 @@
 "Needs the Stream Deck app, version 6.5 or newer.": "Necesita la app Stream Deck, versión 6.5 o posterior.",
 "Install": "Instalar",
 "Needs the Stream Dock app, version 3.10.188 or newer.": "Necesita la app Stream Dock, versión 3.10.188 o posterior.",
-"The plugin can't find InstantClone by itself here. In each key's settings, paste this link:": "Aquí el plugin no encuentra InstantClone solo. En los ajustes de cada tecla, pega este enlace:",
+"For a deck on another PC: open any key's settings there, then paste this link under Other PC. Every key uses it.": "Para un deck en otro PC: abre allí los ajustes de cualquier tecla y pega este enlace en Otro PC. Todas las teclas lo usan.",
 "Installed, version {}.": "Instalado, versión {}.",
 "Version {} installed. Update to {}.": "Versión {} instalada. Actualiza a la {}.",
 "Stream Deck is installing the plugin": "Stream Deck está instalando el plugin",

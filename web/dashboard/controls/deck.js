@@ -2,14 +2,15 @@
 // The app carries the plugin's install files (src/streamdeck.rs). On this
 // PC, Install opens one and the deck's app installs it; from another PC,
 // or off Windows, the same button downloads the file instead.
-const DECK_DEFAULT_PORT = 7799;   // where the plugin looks with no link
 let deckCanOpen = false;
+let deckFindsItself = false;
 
 // Fill the card from /streamdeck/status and the loaded config `c`.
 async function loadDeckStatus(c){
   let s = null;
   try { s = await (await fetch('/streamdeck/status')).json(); } catch(_){ return; }
   deckCanOpen = !!s.can_open;
+  deckFindsItself = deckCanOpen && !!s.finds_itself;
   const have = s.elgato_installed;
   const current = have === s.version;
   $('deck-elgato-sub').textContent = !have ? 'Needs the Stream Deck app, version 6.5 or newer.'
@@ -21,14 +22,14 @@ async function loadDeckStatus(c){
   renderDeckLink(c);
 }
 
-// The plugin finds InstantClone by itself only at 127.0.0.1:7799 with no
-// password. Otherwise each key needs the dock link, which carries the
-// address and, with a password, the dock token. Hidden on stream.
+// A deck on this PC finds InstantClone by itself, whatever its port or
+// password (the address file, src/streamdeck.rs). A deck on another PC
+// needs the dock link once, which carries the address and, with a
+// password, the dock token. Hidden on stream.
 function renderDeckLink(c){
+  $('deck-link-note').hidden = deckFindsItself;
+  if (deckFindsItself) return;
   const token = c.auth_enabled ? c.dock_token : '';
-  const found = +c.web_port === DECK_DEFAULT_PORT && !token && deckCanOpen;
-  $('deck-link-note').hidden = found;
-  if (found) return;
   const link = $('deck-link');
   link.textContent = location.origin + '/dock' + (token ? '?token=' + token : '');
   link.classList.add('blur-secret');

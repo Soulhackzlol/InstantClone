@@ -2,14 +2,25 @@
 // same server-sent stream the dashboard uses) and the control calls
 // (POST /delay, /stop, ...). The feed only runs while a key is on screen,
 // so a deck sitting on another page costs nothing.
+//
+// Finding it: InstantClone on this PC keeps its address and dock token in
+// ADDRESS_FILE (src/streamdeck.rs), read on every connect and before every
+// press, so a new port or password needs nothing from the streamer. A
+// link pasted in the settings is for InstantClone on another PC.
 'use strict';
 
+const fs = require('fs');
 const http = require('http');
+const { join } = require('path');
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:7799';
+const ADDRESS_FILE = process.env.APPDATA
+  ? join(process.env.APPDATA, 'InstantClone', 'stream-deck.json')
+  : '';
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 5000;
-// A wrong token won't fix itself; retry slowly until the link changes.
+// A pasted link with a wrong token won't fix itself; retry slowly until
+// it changes. Found through the file, a new token can land any moment.
 const RETRY_AUTH_MS = 30000;
 const POST_TIMEOUT_MS = 4000;
 // InstantClone sends the state at least every 10 s. Silence for longer
@@ -37,17 +48,53 @@ function parseDockLink(link) {
   }
 }
 
+/** InstantClone on this PC, from its address file; null when there is none. */
+function readAddressFile() {
+  if (!ADDRESS_FILE) return null;
+  try {
+    const found = JSON.parse(fs.readFileSync(ADDRESS_FILE, 'utf8'));
+    const url = new URL(found.url);
+    if (url.protocol !== 'http:') return null;
+    const token = typeof found.token === 'string' ? found.token : '';
+    return { baseUrl: url.origin, token, fromFile: true };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether an address is this PC, which the address file describes better. */
+function isThisPc(baseUrl) {
+  const host = new URL(baseUrl).hostname;
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
+}
+
+/**
+ * Where to reach InstantClone: a pasted link to another PC, else the
+ * address file, else the pasted link or the defaults. A link to this PC
+ * gives way to the file, which stays right when the port changes.
+ */
+function resolveAddress(link) {
+  const pasted = parseDockLink(link);
+  if (String(link || '').trim() && !isThisPc(pasted.baseUrl)) return pasted;
+  return readAddressFile() || pasted;
+}
+
+function isSameAddress(a, b) {
+  return a.baseUrl === b.baseUrl && a.token === b.token;
+}
+
 function withToken(path, token) {
   return token ? `${path}?token=${encodeURIComponent(token)}` : path;
 }
 
 /**
  * `onState(state)` gets every state snapshot; `onStatus(status)` gets
- * 'connecting', 'online', 'closed' (app not running) or 'auth' (needs the
- * dock link because a dashboard password is set).
+ * 'connecting', 'online', 'closed' (app not running) or 'auth' (refused:
+ * the pasted link to another PC is missing or old).
  */
 function createInstantClone({ onState, onStatus }) {
-  let address = parseDockLink('');
+  let link = '';
+  let address = resolveAddress(link);
   let wanted = false;
   let request = null;
   let retryTimer = null;
@@ -89,12 +136,13 @@ function createInstantClone({ onState, onStatus }) {
 
   const openFeed = () => {
     if (!wanted || request) return;
+    address = resolveAddress(link);
     if (status !== 'online') setStatus('connecting');
     const url = new URL(withToken('/events', address.token), address.baseUrl);
     const current = http.get(url, { headers: { Accept: 'text/event-stream' } }, (response) => {
       if (response.statusCode === 401 || response.statusCode === 302) {
         response.resume();
-        feedEnded(current, 'auth', RETRY_AUTH_MS);
+        feedEnded(current, 'auth', address.fromFile ? RETRY_MAX_MS : RETRY_AUTH_MS);
         return;
       }
       if (response.statusCode !== 200) {
@@ -131,15 +179,21 @@ function createInstantClone({ onState, onStatus }) {
     scheduleRetry(delay);
   };
 
+  /** Follow a new address at once: the open feed is for the old one. */
+  const refreshAddress = () => {
+    const next = resolveAddress(link);
+    if (isSameAddress(next, address)) return;
+    address = next;
+    stopFeed();
+    retryDelay = RETRY_MIN_MS;
+    openFeed();
+  };
+
   return {
-    /** Use the dock link from the plugin settings (empty = defaults). */
-    setDockLink(link) {
-      const next = parseDockLink(link);
-      if (next.baseUrl === address.baseUrl && next.token === address.token) return;
-      address = next;
-      stopFeed();
-      retryDelay = RETRY_MIN_MS;
-      openFeed();
+    /** Use the link from the plugin settings (empty = find it on this PC). */
+    setDockLink(next) {
+      link = String(next || '').trim();
+      refreshAddress();
     },
     /** Run the feed only while some key is visible. */
     setWanted(isWanted) {
@@ -150,10 +204,15 @@ function createInstantClone({ onState, onStatus }) {
     },
     /** The dashboard's address, for the settings panel's Open button. */
     dashboardUrl() {
-      return `${address.baseUrl}/`;
+      return `${resolveAddress(link).baseUrl}/`;
     },
-    /** POST a control call. Resolves `{ ok, status, error }`, never rejects. */
+    /**
+     * POST a control call. Resolves `{ ok, status, error }`, never rejects.
+     * A press re-reads the address first: a feed that is still open says
+     * nothing about a password set or a token renewed since.
+     */
     post(path, form) {
+      refreshAddress();
       return postForm(address, path, form);
     },
   };

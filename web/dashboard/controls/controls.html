@@ -45,10 +45,10 @@
           <button class="ic-btn ic-btn-ghost" id="deck-streamdock-btn" onclick="deckInstall('streamdock', this)">Install</button>
         </div>
       </div>
-      <!-- The plugin looks for InstantClone at 127.0.0.1:7799 with no
-           password. Anything else, and each key needs this link pasted. -->
+      <!-- A deck on this PC finds InstantClone by itself. A deck on
+           another PC needs this link pasted once, in any key's settings. -->
       <div class="hk-note" id="deck-link-note" hidden>
-        <p>The plugin can't find InstantClone by itself here. In each key's settings, paste this link:</p>
+        <p>For a deck on another PC: open any key's settings there, then paste this link under Other PC. Every key uses it.</p>
         <div class="wizard-obs-copy-row">
           <code class="mono" id="deck-link"></code>
           <button class="ic-btn ic-btn-ghost" id="deck-link-toggle" onclick="toggleSecret('deck-link',this)">Show</button>

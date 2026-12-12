@@ -1,9 +1,14 @@
 //! The Stream Deck plugin, carried inside the app: its install files for
 //! Elgato Stream Deck and for Ajazz / Mirabox Stream Dock (packed from
 //! `streamdeck/` by build.rs), and opening one on this PC so the deck's own
-//! app installs it. The dashboard's Controls tab offers both.
+//! app installs it. The dashboard's Controls tab offers both. Also the
+//! address file that lets the plugin find this copy by itself.
 
+use crate::config::Settings;
+use crate::controller::Controller;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::watch;
 
 /// The plugin's UUID: its folder name, and the name of both install files.
 const PLUGIN_ID: &str = "com.s1moscs.instantclone";
@@ -138,6 +143,86 @@ fn shell_open(_path: &Path, _app: DeckApp) -> Result<(), String> {
     Err("installing from here works on Windows. Download the file instead".to_string())
 }
 
+/// Where the plugin looks for this PC's InstantClone
+/// (`%APPDATA%\InstantClone\stream-deck.json`; plugin/instantclone.js
+/// reads the same path). None off Windows, where no deck app runs.
+fn address_file_path() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(
+        PathBuf::from(appdata)
+            .join("InstantClone")
+            .join("stream-deck.json"),
+    )
+}
+
+/// Whether this copy keeps the address file, so a deck on this PC finds
+/// it with nothing pasted. A copy started with CONFIG_PATH (the e2e
+/// script, scripted setups) doesn't: it must never point a streamer's
+/// deck at a throwaway copy.
+pub fn keeps_address_file() -> bool {
+    std::env::var_os("CONFIG_PATH").is_none() && address_file_path().is_some()
+}
+
+/// The address file's text: where the dashboard answers on this PC, and
+/// the dock token the keys need while a password is set (empty without).
+fn address_json(web_port: u16, dock_token: &str) -> String {
+    let url = format!("http://127.0.0.1:{web_port}");
+    crate::json::obj([
+        ("url", crate::json::str(url)),
+        ("token", crate::json::str(dock_token)),
+    ])
+    .to_json()
+}
+
+/// Replace the file whole (write beside it, then rename), so the plugin
+/// never reads half of one.
+fn write_address_file(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let partial = path.with_extension("json.partial");
+    std::fs::write(&partial, text)?;
+    std::fs::rename(&partial, path)
+}
+
+/// Keep the address file in step with the dashboard port and the dock
+/// token: written now, then whenever either changes. The plugin reads it
+/// on every connect and before every press, so a new port or password
+/// reaches the keys with nothing to paste. Left in place on exit: the
+/// keys then say the app is closed, which is true.
+pub fn keep_address_file(mut rx: watch::Receiver<Settings>, ctrl: Arc<Controller>) {
+    if !keeps_address_file() {
+        return;
+    }
+    let Some(path) = address_file_path() else {
+        return;
+    };
+    tokio::spawn(async move {
+        let mut written = String::new();
+        loop {
+            let text = {
+                let s = rx.borrow_and_update();
+                address_json(s.web_port, &s.dock_token)
+            };
+            // Settings change on every arm and cut; only a new address
+            // is worth a write. A failed write is logged once per address.
+            if text != written {
+                if let Err(e) = write_address_file(&path, &text) {
+                    ctrl.log(format!(
+                        "[deck] could not save {} for the Stream Deck plugin ({e}). \
+                         Paste the plugin link from the Controls tab instead",
+                        path.display()
+                    ));
+                }
+                written = text;
+            }
+            if rx.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +238,28 @@ mod tests {
         }
         assert_eq!(DeckApp::from_name("other"), None);
         assert!(!VERSION.is_empty());
+    }
+
+    /// The plugin reads `url` and `token`; a token is a string either way.
+    #[test]
+    fn the_address_file_names_the_port_and_token() {
+        let parsed = crate::json::parse(&address_json(7811, "ab\"cd")).expect("valid JSON");
+        assert_eq!(parsed.str_or("url", ""), "http://127.0.0.1:7811");
+        assert_eq!(parsed.str_or("token", "-"), "ab\"cd");
+        let open = crate::json::parse(&address_json(7799, "")).expect("valid JSON");
+        assert_eq!(open.str_or("token", "-"), "");
+    }
+
+    /// A new address replaces the old file and leaves no partial behind.
+    #[test]
+    fn writing_the_address_file_replaces_it_whole() {
+        let dir = std::env::temp_dir().join(format!("ic-deck-address-{}", std::process::id()));
+        let path = dir.join("stream-deck.json");
+        write_address_file(&path, &address_json(7799, "")).expect("first write");
+        write_address_file(&path, &address_json(7811, "t")).expect("second write");
+        let text = std::fs::read_to_string(&path).expect("file kept");
+        assert!(text.contains("7811") && !text.contains("7799"));
+        assert!(!path.with_extension("json.partial").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

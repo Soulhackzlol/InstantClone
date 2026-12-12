@@ -376,6 +376,10 @@ fn main() -> std::io::Result<()> {
             });
         }
 
+        // A Stream Deck on this PC finds the dashboard through this file,
+        // whatever port or password it has.
+        streamdeck::keep_address_file(rx.clone(), ctrl.clone());
+
         // Integrations run on their own thread, so nothing they do can
         // delay the stream. Their data file sits next to the config.
         let data_dir = cfg_path
