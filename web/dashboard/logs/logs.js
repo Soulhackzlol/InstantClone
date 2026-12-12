@@ -308,7 +308,7 @@ async function pollLogs(){
 })();
 async function clearLogs(){
   const r = await postAction('/logs/clear');
-  if (!r.ok){ toast(`Could not clear the logs: ${r.error}`, 'err'); return; }
+  if (!r.ok){ toastFailure('Could not clear the logs', r); return; }
   logView.clears++;
   logView.lines = [];
   logView.unseen = 0;

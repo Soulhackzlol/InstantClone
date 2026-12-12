@@ -135,12 +135,10 @@ function anyMidiBound(){
 async function midiSetDevice(name){
   midiSelected = name;
   midiRenderDevices();
-  try {
-    const body = new URLSearchParams(); body.set('midi_device', name);
-    const j = await (await fetch('/config', {method:'POST', body})).json();
-    if (j.ok) toast(name ? `Listening to ${name}` : 'Listening to every MIDI device', 'ok');
-    else { toast(`Couldn't save the device: ${j.error}`, 'err'); await reloadBindings('midi'); }
-  } catch(e){ toast('Save failed: the app may have stopped responding', 'err'); await reloadBindings('midi'); }
+  const body = new URLSearchParams(); body.set('midi_device', name);
+  const r = await postAction('/config', body);
+  if (r.ok) toast(name ? `Listening to ${name}` : 'Listening to every MIDI device', 'ok');
+  else { toastFailure("Couldn't save the device", r); await reloadBindings('midi'); }
   // The listener picks the change up on its next sweep (~2 s); refresh so
   // the note stops claiming the old device.
   setTimeout(midiPollOnce, 2400);
@@ -164,7 +162,7 @@ async function midiToggleLearn(action){
     midiSetWarn('');
     midiRenderList();
     midiStartPoll();
-  } catch(e){ midiSetWarn('Learn failed: the app may have stopped responding'); }
+  } catch(e){ midiSetWarn('Learn failed: ' + NOT_REACHED); }
 }
 
 async function midiCancelLearn(){
@@ -227,12 +225,10 @@ async function midiPollOnce(){
 async function midiClear(action){
   midiBindings[action] = '';
   midiRenderList();
-  try {
-    const body = new URLSearchParams(); body.set('midi.' + action, '');
-    const j = await (await fetch('/config', {method:'POST', body})).json();
-    if (j.ok) toast(`${hkTitleOf(action)} mapping cleared`, 'ok');
-    else { toast(`Couldn't clear mapping: ${j.error}`, 'err'); await reloadBindings('midi'); }
-  } catch(e){ toast('Save failed: the app may have stopped responding', 'err'); await reloadBindings('midi'); }
+  const body = new URLSearchParams(); body.set('midi.' + action, '');
+  const r = await postAction('/config', body);
+  if (r.ok) toast(`${hkTitleOf(action)} mapping cleared`, 'ok');
+  else { toastFailure("Couldn't clear the mapping", r); await reloadBindings('midi'); }
 }
 
 document.addEventListener('change', e => {

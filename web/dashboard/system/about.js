@@ -304,9 +304,7 @@ function applyPlatformCopy(os){
 // Open one of our files in the OS file browser. `what` is a fixed keyword the
 // server maps to a known path (buffer / trace / overlays).
 async function reveal(what){
-  try {
-    const j = await (await fetch('/reveal/' + what, {method:'POST'})).json();
-    if (!j || !j.ok) toast('Could not open ' + _fileManager,'err');
-  } catch(_){ toast('Could not open ' + _fileManager,'err'); }
+  const r = await postAction('/reveal/' + what);
+  if (!r.ok) toastFailure('Could not open ' + _fileManager, r);
 }
 

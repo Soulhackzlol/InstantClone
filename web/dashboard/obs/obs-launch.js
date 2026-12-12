@@ -30,15 +30,20 @@ async function setupVodEb(){
     btn.disabled = false;
     return;
   }
-  try {
-    const r = await (await fetch('/obs/setup-vod-eb', {method:'POST'})).json();
-    if (r.steps) renderEbChecklist(list, r.steps);
-    toast(r.ok ? 'VOD + EB ready' : 'VOD + EB needs attention', r.ok ? 'ok' : 'err');
-  } catch(e){
-    if (list) list.innerHTML = '<li class="bad">Request failed: '+String(e)+'</li>';
-    toast('Request failed','err');
-  }
+  const r = await postAction('/obs/setup-vod-eb');
+  showVodEbResult(list, [], r);
   btn.disabled = false;
+}
+// The VOD + EB checklist and toast, from the setup's postAction result.
+// `steps` were done here before the request, so they go first. A setup
+// that ran answers with its own steps; one that didn't run gets one line.
+function showVodEbResult(list, steps, r){
+  const ran = !!(r.data && r.data.steps);
+  const all = steps.concat(ran ? r.data.steps : [{name:'VOD + EB setup', ok:false, msg:escAttr(r.error)}]);
+  renderEbChecklist(list, all);
+  if (r.ok) toast('VOD + EB ready', 'ok');
+  else if (ran) toast('VOD + EB needs attention: see the checklist', 'err');
+  else toastFailure('VOD + EB setup failed', r);
 }
 
 // Create a Desktop shortcut that cold-starts the whole VOD + EB flow.
@@ -49,18 +54,13 @@ async function createEbShortcut(btnId, msgId){
   if (!btn || btn.disabled) return;
   btn.disabled = true;
   if (msg) msg.textContent = 'Creating shortcut…';
-  try {
-    const r = await (await fetch('/shortcut/create-eb', {method:'POST'})).json();
-    if (r.ok){
-      if (msg) msg.textContent = 'Created '+r.kind+': '+r.path;
-      toast('Desktop shortcut created','ok');
-    } else {
-      if (msg) msg.textContent = r.error || 'Failed';
-      toast(r.error || 'Failed','err');
-    }
-  } catch(e){
-    if (msg) msg.textContent = String(e);
-    toast('Request failed','err');
+  const r = await postAction('/shortcut/create-eb');
+  if (r.ok){
+    if (msg) msg.textContent = 'Created '+r.data.kind+': '+r.data.path;
+    toast('Desktop shortcut created','ok');
+  } else {
+    if (msg) msg.textContent = r.error;
+    toastFailure('Could not create the shortcut', r);
   }
   btn.disabled = false;
 }
@@ -126,14 +126,10 @@ async function sysLaunchEb(){
   const msg = $('sys-eb-msg');
   const list = $('sys-vodeb-checklist');
   if (list) list.hidden = true;
-  try {
-    const r = await (await fetch('/obs/launch-with-eb', {method:'POST'})).json();
-    if (msg) msg.textContent = r.ok ? r.message : (r.error || 'Launch failed');
-    toast(r.ok ? 'OBS launched with Enhanced Broadcasting' : 'Launch failed', r.ok ? 'ok' : 'err');
-  } catch(e){
-    if (msg) msg.textContent = String(e);
-    toast('Request failed','err');
-  }
+  const r = await postAction('/obs/launch-with-eb');
+  if (msg) msg.textContent = r.ok ? r.data.message : r.error;
+  if (r.ok) toast('OBS launched with Enhanced Broadcasting', 'ok');
+  else toastFailure('Could not launch OBS', r);
   btn.disabled = false;
 }
 
@@ -146,46 +142,38 @@ async function sysLaunchVodEb(){
   if (msg) msg.textContent = '';
   if (list){ list.hidden = false; list.innerHTML = '<li>Preparing…</li>'; }
   const steps = [];
-  try {
-    const d = firstTwitchDest();
-    if (!d){
-      renderEbChecklist(list, [{name:'Twitch destination', ok:false,
-        msg:'none enabled with a stream key. Add one in the Destinations tab first'}]);
-      toast('Add a Twitch destination first','err');
+  const d = firstTwitchDest();
+  if (!d){
+    renderEbChecklist(list, [{name:'Twitch destination', ok:false,
+      msg:'none enabled with a stream key. Add one in the Destinations tab first'}]);
+    toast('Add a Twitch destination first','err');
+    btn.disabled = false;
+    return;
+  }
+  if (d.vod_audio){
+    steps.push({name:'VOD audio mode', ok:true, msg:`already on for "${d.name}"`});
+  } else {
+    // Same full-field resend discipline as toggleDest: anything not
+    // passed through resets to its default on the server.
+    const body = new URLSearchParams({
+      id:d.id, name:d.name, platform:d.platform,
+      custom_egress_url:d.custom_egress_url||'', twitch_ingest:d.twitch_ingest||'',
+      youtube_ingest:d.youtube_ingest||'',
+      vod_audio:'on',
+      vod_audio_inject_eb: d.vod_audio_inject_eb ? 'on' : 'off',
+      stream_format:d.stream_format||'horizontal', audio_track:d.audio_track||'auto', enabled:'on',
+    });
+    const rr = await postAction('/destinations', body);
+    steps.push({name:'VOD audio mode', ok:rr.ok, msg: rr.ok ? `enabled on "${d.name}"` : escAttr(rr.error)});
+    if (!rr.ok){
+      renderEbChecklist(list, steps);
+      toastFailure('Could not update the Twitch destination', rr);
       btn.disabled = false;
       return;
     }
-    if (d.vod_audio){
-      steps.push({name:'VOD audio mode', ok:true, msg:`already on for "${d.name}"`});
-    } else {
-      // Same full-field resend discipline as toggleDest: anything not
-      // passed through resets to its default on the server.
-      const body = new URLSearchParams({
-        id:d.id, name:d.name, platform:d.platform,
-        custom_egress_url:d.custom_egress_url||'', twitch_ingest:d.twitch_ingest||'',
-        youtube_ingest:d.youtube_ingest||'',
-        vod_audio:'on',
-        vod_audio_inject_eb: d.vod_audio_inject_eb ? 'on' : 'off',
-        stream_format:d.stream_format||'horizontal', audio_track:d.audio_track||'auto', enabled:'on',
-      });
-      const rr = await (await fetch('/destinations', {method:'POST', body})).json();
-      steps.push({name:'VOD audio mode', ok:!!rr.ok,
-        msg: rr.ok ? `enabled on "${d.name}"` : (rr.error || 'destination update failed')});
-      if (!rr.ok){
-        renderEbChecklist(list, steps);
-        toast('Could not update the Twitch destination','err');
-        btn.disabled = false;
-        return;
-      }
-      loadDestinations();
-    }
-    const r = await (await fetch('/obs/setup-vod-eb', {method:'POST'})).json();
-    renderEbChecklist(list, steps.concat(r.steps || []));
-    toast(r.ok ? 'VOD + EB ready' : 'VOD + EB needs attention', r.ok ? 'ok' : 'err');
-  } catch(e){
-    if (list) list.innerHTML = '<li class="bad">Request failed: '+String(e)+'</li>';
-    toast('Request failed','err');
+    loadDestinations();
   }
+  showVodEbResult(list, steps, await postAction('/obs/setup-vod-eb'));
   btn.disabled = false;
 }
 

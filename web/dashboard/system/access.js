@@ -53,41 +53,36 @@ async function enableAuth(btn, inputId){
   if (!pw || pw.length < 8){ toast('Use at least 8 characters', 'err'); return; }
   const label = btn && btn.textContent;
   if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
-  try {
-    const r = await fetch('/auth/set-password', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'password=' + encodeURIComponent(pw)});
-    if (r.ok){ if (inp) inp.value=''; toast('Password set', 'ok'); await loadConfig(); }
-    else { const j = await r.json().catch(()=>({})); toast((j&&j.error)?j.error:'Could not set password', 'err'); }
-  } catch(_){ toast('Network error', 'err'); }
-  finally { if (btn){ btn.disabled = false; btn.textContent = label || 'Enable password'; } }
+  const r = await postAction('/auth/set-password', new URLSearchParams({password: pw}));
+  if (r.ok){ if (inp) inp.value=''; toast('Password set', 'ok'); await loadConfig(); }
+  else toastFailure('Could not set the password', r);
+  if (btn){ btn.disabled = false; btn.textContent = label || 'Enable password'; }
 }
 
 async function disableAuth(btn){
   if (!confirm('Turn off the password? The dashboard becomes open to anyone who can reach it.')) return;
   if (btn){ btn.disabled = true; }
-  try {
-    const r = await fetch('/auth/disable', {method:'POST'});
-    if (r.ok){ toast('Password disabled', 'ok'); await loadConfig(); } else toast('Could not disable', 'err');
-  } catch(_){ toast('Network error', 'err'); }
-  finally { if (btn){ btn.disabled = false; } }
+  const r = await postAction('/auth/disable');
+  if (r.ok){ toast('Password disabled', 'ok'); await loadConfig(); }
+  else toastFailure('Could not turn the password off', r);
+  if (btn){ btn.disabled = false; }
 }
 
 async function regenDock(btn){
   if (!confirm('Regenerate the dock URL? The current one stops working and you must repaste the new URL into OBS.')) return;
   if (btn){ btn.disabled = true; }
-  try {
-    const r = await fetch('/auth/regen-dock', {method:'POST'});
-    if (r.ok){
-      const j = await r.json().catch(()=>({}));
-      if ($('sec-dock-url') && j && j.dock_token){
-        $('sec-dock-url').textContent = location.origin + '/dock?token=' + j.dock_token;
-        $('sec-dock-url').classList.remove('revealed');
-        if ($('sec-dock-toggle')) $('sec-dock-toggle').textContent = 'Show';
-        showDockUrl(j.dock_token);
-      }
-      toast('New dock URL generated', 'ok');
-    } else toast('Could not regenerate', 'err');
-  } catch(_){ toast('Network error', 'err'); }
-  finally { if (btn){ btn.disabled = false; } }
+  const r = await postAction('/auth/regen-dock');
+  if (r.ok){
+    const token = r.data && r.data.dock_token;
+    if ($('sec-dock-url') && token){
+      $('sec-dock-url').textContent = location.origin + '/dock?token=' + token;
+      $('sec-dock-url').classList.remove('revealed');
+      if ($('sec-dock-toggle')) $('sec-dock-toggle').textContent = 'Show';
+      showDockUrl(token);
+    }
+    toast('New dock URL generated', 'ok');
+  } else toastFailure('Could not make a new dock URL', r);
+  if (btn){ btn.disabled = false; }
 }
 
 async function logoutNow(){
@@ -147,28 +142,18 @@ async function saveIngestKey(btn){
   const key = inp ? inp.value.trim() : '';
   const msg = $('ingest-key-msg');
   if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
-  try {
-    const resp = await fetch('/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'ingest_key=' + encodeURIComponent(key),
-    });
-    if (resp.ok){
-      applyIngestKey(key);
-      if (msg) msg.textContent = key
-        ? 'Locked. Set this as your OBS stream key.'
-        : 'Stream key cleared. Any key is accepted again.';
-      toast(key ? 'Stream key saved' : 'Stream key cleared', 'ok');
-    } else {
-      if (msg) msg.textContent = 'Could not save (server returned ' + resp.status + ').';
-      toast('Could not save the stream key', 'err');
-    }
-  } catch(_){
-    if (msg) msg.textContent = 'Could not save (network error).';
-    toast('Could not save the stream key', 'err');
-  } finally {
-    if (btn){ btn.disabled = false; btn.textContent = 'Save key'; }
+  const r = await postAction('/config', new URLSearchParams({ingest_key: key}));
+  if (r.ok){
+    applyIngestKey(key);
+    if (msg) msg.textContent = key
+      ? 'Locked. Set this as your OBS stream key.'
+      : 'Stream key cleared. Any key is accepted again.';
+    toast(key ? 'Stream key saved' : 'Stream key cleared', 'ok');
+  } else {
+    if (msg) msg.textContent = r.error;
+    toastFailure('Could not save the stream key', r);
   }
+  if (btn){ btn.disabled = false; btn.textContent = 'Save key'; }
 }
 
 let _savingSettings = false;
@@ -179,12 +164,10 @@ async function saveOverlaysDir(btn){
   const dir = $('s-ovdir').value.trim();
   const label = btn && btn.textContent;
   if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
-  try {
-    const j = await (await fetch('/config', {method:'POST', body:new URLSearchParams({overlays_dir:dir})})).json();
-    if (j.ok){ toast('Overlays folder saved', 'ok'); await loadConfig(); if (typeof loadOverlays === 'function') loadOverlays(); }
-    else toast(`Couldn't save: ${j.error}`, 'err');
-  } catch(e){ toast('Save failed: the app may have stopped responding', 'err'); }
-  finally { if (btn){ btn.disabled = false; btn.textContent = label || 'Save'; } }
+  const r = await postAction('/config', new URLSearchParams({overlays_dir:dir}));
+  if (r.ok){ toast('Overlays folder saved', 'ok'); await loadConfig(); if (typeof loadOverlays === 'function') loadOverlays(); }
+  else toastFailure("Couldn't save the overlays folder", r);
+  if (btn){ btn.disabled = false; btn.textContent = label || 'Save'; }
 }
 
 async function saveSettings(){
@@ -216,10 +199,10 @@ async function saveSettings(){
       }
       // The restart banner follows the server's restart_pending (applyState).
       loadConfig({resetSystem: true});
-    } else { flashFieldErrors(j.error); toast(`Couldn't save settings: ${j.error}`, 'err'); showSettingsError(j.error); }
-  } catch(e){
-    toast('Couldn\'t save settings: the app may have stopped responding','err');
-    showSettingsError('Request failed: ' + e);
+    } else { flashFieldErrors(j.error); toastFailure("Couldn't save settings", {answered:true, error:j.error}); showSettingsError(j.error); }
+  } catch(_){
+    toastFailure("Couldn't save settings", {answered:false, error:NOT_REACHED});
+    showSettingsError(NOT_REACHED);
   } finally {
     _savingSettings = false;
     if (btn){ btn.disabled = false; btn.textContent = 'Save settings'; }

@@ -203,7 +203,7 @@ async function obsChangeTicked(register, btn){
     // Done with those: a fresh tick is needed to change them again.
     ids.forEach(id => obsPicked.set(id, false));
   } else {
-    toast(r.error, 'err');
+    toastFailure(register ? 'Could not register with OBS' : 'Could not unregister from OBS', r);
   }
   const msg = $('obs-reg-msg');
   if (msg) msg.textContent = r.ok ? '' : r.error;
@@ -222,13 +222,14 @@ async function obsPickPortable(btn, replace){
   btn.classList.remove('waiting');
   if (!replace) btn.textContent = label;
   if (r.ok && r.data && r.data.cancelled) return;
-  toast(r.ok ? r.data.message : r.error, r.ok ? 'ok' : 'err');
-  if (r.ok) await refreshObsRegisterStatus();
+  if (!r.ok){ toastFailure('Could not add that OBS', r); return; }
+  toast(r.data.message, 'ok');
+  await refreshObsRegisterStatus();
 }
 async function obsForgetPortable(btn, id){
   btn.disabled = true;
   const r = await postAction('/obs/portable/forget', new URLSearchParams({id}));
-  if (!r.ok){ btn.disabled = false; toast(r.error, 'err'); return; }
+  if (!r.ok){ btn.disabled = false; toastFailure('Could not remove that OBS', r); return; }
   obsPicked.delete(id);
   toast(r.data.message, 'ok');
   await refreshObsRegisterStatus();

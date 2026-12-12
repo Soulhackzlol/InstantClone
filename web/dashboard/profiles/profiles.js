@@ -103,14 +103,8 @@ async function saveProfile(name, secs, was){
   if (problem){ toast(problem, 'err'); return false; }
   const body = new URLSearchParams({name, delay_ms: String(secs*1000)});
   if (was) body.set('was', was);
-  const r = await fetch('/profiles',{method:'POST', body});
-  if (!r.ok){
-    // Surface server error (e.g. duplicate name) instead of a flat "Failed"
-    let msg = `Couldn't save profile (HTTP ${r.status})`;
-    try { const j = await r.json(); if (j.error) msg = `Couldn't save: ${j.error}`; } catch(_){}
-    toast(msg, 'err');
-    return false;
-  }
+  const r = await postAction('/profiles', body);
+  if (!r.ok){ toastFailure(`Couldn't save ${name}`, r); return false; }
   toast('Profile saved','ok');
   loadProfiles();
   return true;
@@ -156,7 +150,7 @@ function profileEditRow(){
 function delProfile(name){
   deleteWithUndo('profile:' + name, `${name} deleted`, async () => {
     const r = await postAction('/profiles/delete', new URLSearchParams({name}), true);
-    if (!r.ok) toast(`Could not delete ${name}: ${r.error}`, 'err');
+    if (!r.ok) toastFailure(`Could not delete ${name}`, r);
     loadProfiles();
   }, loadProfiles);
   profiles = profiles.filter(p => p.name !== name);

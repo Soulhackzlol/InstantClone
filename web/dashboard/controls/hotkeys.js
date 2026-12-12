@@ -271,19 +271,14 @@ async function hkSaveBinding(action, combo, el, movedOff){
   // The new combo has not been through RegisterHotKey yet; the next /state
   // tick says whether it took. Until then, do not keep flagging the old one.
   hkApplyConflicts(hkConflicts.filter(a => a !== action));
-  try {
-    const body = new URLSearchParams(); body.set('hotkey.' + action, combo);
-    const j = await (await fetch('/config', {method:'POST', body})).json();
-    if (j.ok){
-      toast(combo
-        ? `${hkTitleOf(action)}: ${combo}` + (movedOff ? ` (moved off ${movedOff})` : '')
-        : `${hkTitleOf(action)} hotkey cleared`, 'ok');
-    } else {
-      toast(`Couldn't save hotkey: ${j.error}`, 'err');
-      await reloadBindings('hotkeys');
-    }
-  } catch(e){
-    toast('Save failed: the app may have stopped responding', 'err');
+  const body = new URLSearchParams(); body.set('hotkey.' + action, combo);
+  const r = await postAction('/config', body);
+  if (r.ok){
+    toast(combo
+      ? `${hkTitleOf(action)}: ${combo}` + (movedOff ? ` (moved off ${movedOff})` : '')
+      : `${hkTitleOf(action)} hotkey cleared`, 'ok');
+  } else {
+    toastFailure("Couldn't save the hotkey", r);
     await reloadBindings('hotkeys');
   }
 }

@@ -76,36 +76,28 @@ async function confirmResetModal(){
   confirm.disabled = true;
   confirm.textContent = scope === 'all' ? 'Resetting everything…' : 'Resetting…';
   const oldWebPort = lastConfig ? +lastConfig.web_port : 0;
-  try {
-    const r = await fetch('/config/reset?scope=' + scope, {method:'POST'});
-    if (!r.ok){
-      const j = await r.json().catch(() => ({error: r.statusText}));
-      toast('Reset failed: ' + (j.error || r.statusText), 'err');
-      confirm.disabled = false;
-      confirm.textContent = scope === 'all' ? 'Reset everything' : 'Reset settings';
-      return;
-    }
-    closeResetModal();
-    const j = await r.json().catch(() => ({}));
-    // The default Web UI port is live at once: follow it there, as saving a
-    // port change does. Behind a proxy the proxy is the user's to repoint.
-    const newWebPort = +j.web_port || 0;
-    if (oldWebPort && newWebPort && newWebPort !== oldWebPort && +location.port === oldWebPort){
-      waitForRestart({port: newWebPort, text: 'Settings reset. The dashboard moved to port ' + newWebPort + '. Taking you there.'});
-      return;
-    }
-    toast(scope === 'all'
-      ? 'Everything reset. Reloading into the wizard…'
-      : 'Settings reset to defaults. Reloading…', 'ok');
-    // Give the server a moment to flush the new config + persist, then
-    // reload. The page reload re-reads /config + /state from the now
-    // pristine state and the wizard / settings reflect defaults.
-    setTimeout(() => location.reload(), 700);
-  } catch (e){
-    toast('Reset request failed: ' + e, 'err');
+  const r = await postAction('/config/reset?scope=' + scope);
+  if (!r.ok){
+    toastFailure('Reset failed', r);
     confirm.disabled = false;
     confirm.textContent = scope === 'all' ? 'Reset everything' : 'Reset settings';
+    return;
   }
+  closeResetModal();
+  // The default Web UI port is live at once: follow it there, as saving a
+  // port change does. Behind a proxy the proxy is the user's to repoint.
+  const newWebPort = +(r.data && r.data.web_port) || 0;
+  if (oldWebPort && newWebPort && newWebPort !== oldWebPort && +location.port === oldWebPort){
+    waitForRestart({port: newWebPort, text: 'Settings reset. The dashboard moved to port ' + newWebPort + '. Taking you there.'});
+    return;
+  }
+  toast(scope === 'all'
+    ? 'Everything reset. Reloading into the wizard…'
+    : 'Settings reset to defaults. Reloading…', 'ok');
+  // Give the server a moment to flush the new config + persist, then
+  // reload. The page reload re-reads /config + /state from the now
+  // pristine state and the wizard / settings reflect defaults.
+  setTimeout(() => location.reload(), 700);
 }
 
 // Existing init paths call loadOverlays() before the `const Studio`

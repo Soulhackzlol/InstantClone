@@ -289,7 +289,7 @@ async function downloadLogs(){
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('Saved '+lines.length+' lines','ok');
-  } catch(e){ toast('Download failed: '+e,'err'); }
+  } catch(_){ toastFailure('Could not save the log', {answered:false, error:NOT_REACHED}); }
 }
 
 // The bug-report bundle from /diagnostics, secrets already taken out by the

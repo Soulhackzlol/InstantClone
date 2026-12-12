@@ -462,6 +462,9 @@ async fn serve(
         method, path, body, &ctrl, &settings, &cfg_path, &sysstat, caller,
     )
     .await;
+    if method == "POST" {
+        log_failed_action(&ctrl, bare_path, status, &payload);
+    }
 
     // ACAO is intentionally restrictive: only GETs that carry no secret, so
     // overlays and widgets loaded from other origins can still read state.
@@ -6054,6 +6057,46 @@ fn is_proxied(head: &str) -> bool {
     })
 }
 
+/// How long the same failure stays out of the log after it was written:
+/// a page retrying or polling an action adds nothing new.
+const FAILURE_LOG_QUIET: Duration = Duration::from_secs(600);
+
+/// Write a failed action to the log, where the dashboard's error toast
+/// points ("See logs"). Failed means a non-2xx status or `{"ok":false}`.
+/// `/hooks/<token>` is skipped: its path is a secret, and outside apps
+/// calling it read their own answer.
+fn log_failed_action(ctrl: &Controller, path: &str, status: &str, payload: &str) {
+    if path.starts_with("/hooks/") {
+        return;
+    }
+    if status.starts_with('2') && !payload.contains(r#""ok":false"#) {
+        return;
+    }
+    let answer = crate::json::parse(payload).ok();
+    let error = answer
+        .as_ref()
+        .and_then(|a| a.get("error"))
+        .and_then(|e| e.as_str());
+    // A 2xx answer without an error carries its own report (a checklist),
+    // which the page shows: there is nothing for the log to add.
+    let why = match error {
+        Some(text) => text,
+        None if status.starts_with('2') => return,
+        None => status,
+    };
+    let line = format!("[web] {path} failed: {why}");
+    static LAST: crate::sync::Mutex<Option<(String, std::time::Instant)>> =
+        crate::sync::Mutex::new(None);
+    let mut last = LAST.lock();
+    if let Some((said, at)) = last.as_ref() {
+        if *said == line && at.elapsed() < FAILURE_LOG_QUIET {
+            return;
+        }
+    }
+    *last = Some((line.clone(), std::time::Instant::now()));
+    ctrl.log(line);
+}
+
 fn is_loopback(ip: &str) -> bool {
     ip.parse::<std::net::IpAddr>()
         .map(|a| a.is_loopback())
@@ -6642,6 +6685,41 @@ mod tests {
             Arc::new(crate::buffer::DiskRing::create(&path, 4 * 1024 * 1024).expect("ring create"));
         let ctrl = Arc::new(Controller::new(ring, 0));
         (ctrl, Arc::new(watch::channel(Settings::defaults()).0), path)
+    }
+
+    /// A failed action reaches the log once, where the dashboard's error
+    /// toast points; successes, self-reporting checklists, repeats and the
+    /// secret `/hooks/` paths stay out.
+    #[test]
+    fn a_failed_action_is_logged_once() {
+        let (ctrl, _settings, path) = refusal_harness();
+        let logged = |needle: &str| {
+            ctrl.logs
+                .lock()
+                .iter()
+                .filter(|l| l.contains(needle))
+                .count()
+        };
+        log_failed_action(&ctrl, "/log-test", "200 OK", r#"{"ok":true}"#);
+        log_failed_action(&ctrl, "/log-test", "200 OK", r#"{"ok":false,"steps":[]}"#);
+        assert_eq!(
+            logged("/log-test"),
+            0,
+            "a success or a checklist adds nothing"
+        );
+
+        let failure = r#"{"ok":false,"error":"bad key"}"#;
+        log_failed_action(&ctrl, "/log-test", "400 Bad Request", failure);
+        log_failed_action(&ctrl, "/log-test", "400 Bad Request", failure);
+        assert_eq!(
+            logged("[web] /log-test failed: bad key"),
+            1,
+            "said once, not per retry"
+        );
+
+        log_failed_action(&ctrl, "/hooks/secret-token", "404 Not Found", failure);
+        assert_eq!(logged("secret-token"), 0, "a hook's path is its secret");
+        let _ = std::fs::remove_file(&path);
     }
 
     /// An overlay is a picture, not a control surface.
