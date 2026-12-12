@@ -58,6 +58,7 @@ mod https;
 mod instance_lock;
 mod integrations;
 mod json;
+mod lan;
 mod local_eb_config;
 mod midi;
 // Build-time only (build.rs includes it); here so its rules are tested.

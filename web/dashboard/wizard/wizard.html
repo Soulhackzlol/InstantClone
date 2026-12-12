@@ -151,6 +151,31 @@
                 </div>
               </div>
             </details>
+            <!-- OBS on a second PC or a server: open the stream port to the
+                 network, locked with a stream key, and show this PC's address.
+                 See renderWizRemote in wizard.js. -->
+            <details class="ic-disclose wiz-obs-manual" id="wiz-obs-remote" onclick="syncWizObsConfirm()">
+              <summary>OBS on another PC or a server?</summary>
+              <div class="ic-disclose-body">
+                <p>OBS sends here over your network. Allow it once: then OBS on your network can stream to InstantClone, and only with the stream key below. If Windows asks, allow InstantClone on private networks.</p>
+                <button class="ic-btn ic-btn-primary" id="wiz-remote-allow" onclick="wizAllowRemoteObs(this)">Allow streams from my network</button>
+                <div id="wiz-remote-rows" hidden>
+                  <p>In OBS, set <b>Service: Custom</b> and paste these.</p>
+                  <div class="wizard-obs-copy-row">
+                    <span class="muted">Server</span>
+                    <code class="mono" id="wiz-remote-srv"></code>
+                    <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-remote-srv','Server URL')">Copy</button>
+                  </div>
+                  <div class="wizard-obs-copy-row">
+                    <span class="muted">Stream key</span>
+                    <code class="mono blur-secret" id="wiz-remote-key"></code>
+                    <button class="ic-btn ic-btn-ghost" onclick="toggleSecret('wiz-remote-key',this)">Show</button>
+                    <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-remote-key','stream key')">Copy</button>
+                  </div>
+                  <p class="muted" id="wiz-remote-far">On a server or over the internet, use its public address instead, and open port <span id="wiz-remote-port"></span> in its firewall.</p>
+                </div>
+              </div>
+            </details>
             <button class="ic-btn ic-btn-primary obs-advance" id="wiz-obs-confirm" onclick="wizObsAdvance('connect')">I've set this up in OBS &rarr;</button>
           </div></div>
         </div>

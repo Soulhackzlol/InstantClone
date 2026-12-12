@@ -1,6 +1,5 @@
-//! What the brands share: this PC's place on the network, broadcasting a
-//! question and hearing every answer, and a UDP request sent again until
-//! it is answered.
+//! What the brands share: broadcasting a question and hearing every
+//! answer, and a UDP request sent again until it is answered.
 
 use super::Failure;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -9,24 +8,13 @@ use std::time::{Duration, Instant};
 /// The largest datagram any of these devices sends.
 const MAX_DATAGRAM: usize = 4096;
 
-/// This PC's address on the network it reaches the internet through.
-/// Connecting a UDP socket only picks the route: nothing is sent.
-pub fn local_ipv4() -> Option<Ipv4Addr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    match socket.local_addr().ok()? {
-        SocketAddr::V4(v4) if !v4.ip().is_loopback() && !v4.ip().is_unspecified() => Some(*v4.ip()),
-        _ => None,
-    }
-}
-
 /// Where a broadcast goes: everywhere this PC's network reaches, and that
 /// network's own broadcast address. Windows sends 255.255.255.255 out of
 /// one adapter only, which with a VPN or a virtual network can be the
 /// wrong one. Home networks are /24 almost always.
 pub fn broadcast_addresses() -> Vec<Ipv4Addr> {
     let mut out = vec![Ipv4Addr::BROADCAST];
-    if let Some(ip) = local_ipv4() {
+    if let Some(ip) = crate::lan::local_ipv4() {
         let [a, b, c, _] = ip.octets();
         out.push(Ipv4Addr::new(a, b, c, 255));
     }

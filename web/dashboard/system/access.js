@@ -124,12 +124,16 @@ function applyIngestKey(key){
   renderLanWarning();
 }
 
-function genIngestKey(){
+// A new random stream key: 16 bytes as 32 hex characters.
+function newIngestKey(){
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+function genIngestKey(){
   const inp = $('s-ingest-key');
   if (inp){
-    inp.value = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    inp.value = newIngestKey();
     // Reveal the freshly generated key so it can be read and copied; it
     // re-blurs on its own once focus leaves the field.
     inp.classList.add('revealed');

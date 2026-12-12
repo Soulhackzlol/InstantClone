@@ -18,7 +18,7 @@ const WORKERS: usize = 32;
 const MAX_ANSWER: u64 = 64 * 1024;
 
 pub fn scan() -> Vec<Device> {
-    let Some(me) = net::local_ipv4() else {
+    let Some(me) = crate::lan::local_ipv4() else {
         return Vec::new();
     };
     let [a, b, c, _] = me.octets();

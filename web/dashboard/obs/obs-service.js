@@ -153,7 +153,8 @@ function renderObsInstallsInto(host){
 // With no OBS, confirming only means something for a Custom RTMP setup.
 function syncWizObsConfirm(){
   const noObs = $('obs-flow').classList.contains('no-obs');
-  $('wiz-obs-confirm').hidden = noObs && !$('wiz-obs-custom').classList.contains('is-open');
+  const manual = ['wiz-obs-custom', 'wiz-obs-remote'].some(id => $(id).classList.contains('is-open'));
+  $('wiz-obs-confirm').hidden = noObs && !manual;
 }
 // The OBS tab card's own pill and line sum the rows up.
 function renderObsRegSummary(){

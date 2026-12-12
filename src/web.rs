@@ -1301,6 +1301,8 @@ async fn route(
             ("200 OK", "application/json", r#"{"ok":true}"#.to_string())
         }
         ("GET", "/obs/launch-status") => ("200 OK", "application/json", obs_launch_status_json()),
+        // OBS on a second PC or a server streams to this address.
+        ("GET", "/lan-address") => ("200 OK", "application/json", lan_address_json()),
         // Streamlabs Desktop: see `streamlabs`.
         ("GET", "/streamlabs/status") => (
             "200 OK",
@@ -6057,6 +6059,15 @@ fn is_proxied(head: &str) -> bool {
     })
 }
 
+/// This PC's address on its network, for the Server URL of an OBS on
+/// another PC or a server: `{"ip":"192.168.1.20"}`, or `null` with no network.
+fn lan_address_json() -> String {
+    match crate::lan::local_ipv4() {
+        Some(ip) => format!(r#"{{"ip":"{ip}"}}"#),
+        None => r#"{"ip":null}"#.to_string(),
+    }
+}
+
 /// How long the same failure stays out of the log after it was written:
 /// a page retrying or polling an action adds nothing new.
 const FAILURE_LOG_QUIET: Duration = Duration::from_secs(600);
@@ -6685,6 +6696,15 @@ mod tests {
             Arc::new(crate::buffer::DiskRing::create(&path, 4 * 1024 * 1024).expect("ring create"));
         let ctrl = Arc::new(Controller::new(ring, 0));
         (ctrl, Arc::new(watch::channel(Settings::defaults()).0), path)
+    }
+
+    /// The wizard reads `ip` for the Server URL of an OBS on another PC:
+    /// the answer is JSON with that field, a string or null.
+    #[test]
+    fn the_lan_address_answer_carries_an_ip_field() {
+        let answer = crate::json::parse(&lan_address_json()).expect("valid JSON");
+        let ip = answer.get("ip").expect("an ip field");
+        assert!(ip.as_str().is_some() || matches!(ip, crate::json::Value::Null));
     }
 
     /// A failed action reaches the log once, where the dashboard's error
@@ -9024,6 +9044,7 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("POST", "/reveal/overlays", Access::Admin),
         ("POST", "/reveal/trace", Access::Admin),
         ("GET", "/obs/launch-status", Access::Admin),
+        ("GET", "/lan-address", Access::Admin),
         ("GET", "/streamlabs/status", Access::Admin),
         ("POST", "/streamlabs/connect", Access::Admin),
         ("POST", "/streamlabs/disconnect", Access::Admin),
