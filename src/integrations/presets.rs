@@ -105,7 +105,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         id: "phone_crash",
-        name: "Phone push on crash",
+        name: "Push alert on crash",
         category: "alerts",
         description: "A push on your lock screen, so you know to run back to the PC.",
         needs: &["phone"],
@@ -412,6 +412,7 @@ fn command(command: &str, roles: Roles, user_cooldown_ms: u64, steps: Vec<Step>)
             roles,
             user_cooldown_ms,
             cooldown_reply: String::new(),
+            platforms: Vec::new(),
         },
         steps,
     }

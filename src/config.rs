@@ -207,6 +207,36 @@ pub struct Settings {
     /// During Twitch Shared Chat, messages from the partner channels'
     /// viewers trigger chat integrations too. Off: only this channel's.
     pub twitch_shared_chat: bool,
+    /// Phone deck: the port its page is served on, at this PC's network
+    /// address, while it is on (see `crate::phone`).
+    pub phone_port: u16,
+    /// The phone deck stays on across streams and restarts. Set when a
+    /// phone is remembered; switching the deck off clears it.
+    pub phone_stay_on: bool,
+    /// The phone deck's layout, as `phone::deck::sanitize` keeps it. Empty
+    /// until a deck is made.
+    pub phone_deck: String,
+    /// Phones remembered with the dashboard password.
+    pub phone_devices: Vec<PhoneDevice>,
+    /// The chats InstantClone reads besides Twitch's, as
+    /// `integrations::chats::sanitize` keeps them. Empty: none.
+    pub chats: String,
+}
+
+/// Where the phone deck is served unless the user picks another port.
+pub const DEFAULT_PHONE_PORT: u16 = 7801;
+/// Most phones remembered at once.
+pub const MAX_PHONE_DEVICES: usize = 16;
+
+/// A phone remembered with the dashboard password: it opens the deck
+/// without a code. Only a hash of its secret is kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhoneDevice {
+    pub id: String,
+    pub name: String,
+    /// SHA-256 (hex) of the phone's cookie.
+    pub token_hash: String,
+    pub added_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -859,6 +889,58 @@ impl Settings {
     /// one is skipped, like a broken integration.
     /// A `goal.<id>=<json>` line. One that doesn't read, or repeats an
     /// id, is left out.
+    /// The phone deck's lines: its port, whether it stays on, its layout
+    /// and the remembered phones, each written only when set.
+    fn write_phone_lines(&self, f: &mut impl Write) -> io::Result<()> {
+        if self.phone_port != DEFAULT_PHONE_PORT {
+            writeln!(f, "phone_port={}", self.phone_port)?;
+        }
+        if self.phone_stay_on {
+            writeln!(f, "phone_stay_on=true")?;
+        }
+        if !self.phone_deck.is_empty() {
+            writeln!(f, "phone_deck={}", one_line(&self.phone_deck))?;
+        }
+        if !self.chats.is_empty() {
+            writeln!(f, "chats={}", one_line(&self.chats))?;
+        }
+        for d in &self.phone_devices {
+            let v = json::obj([
+                ("name", json::str(&d.name)),
+                ("token_hash", json::str(&d.token_hash)),
+                ("added_ms", json::Value::Num(d.added_ms as f64)),
+            ]);
+            writeln!(
+                f,
+                "phone_device.{}={}",
+                one_line(&d.id),
+                one_line(&v.to_json())
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A `phone_device.<id>=<json>` line. The hash goes into a lookup only,
+    /// but one that isn't 64 hex digits can never match, so it is dropped.
+    fn load_phone_device(&mut self, id: &str, value: &str) {
+        let Ok(v) = json::parse(value) else {
+            return;
+        };
+        let token_hash = v.str_or("token_hash", "");
+        let id_ok = !id.is_empty() && id.len() <= 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        let hash_ok = token_hash.len() == 64 && token_hash.bytes().all(|b| b.is_ascii_hexdigit());
+        let fits = self.phone_devices.len() < MAX_PHONE_DEVICES
+            && !self.phone_devices.iter().any(|d| d.id == id);
+        if id_ok && hash_ok && fits {
+            self.phone_devices.push(PhoneDevice {
+                id: id.to_string(),
+                name: v.str_or("name", "Phone").chars().take(60).collect(),
+                token_hash: token_hash.to_string(),
+                added_ms: v.u64_or("added_ms", 0),
+            });
+        }
+    }
+
     fn load_goal(&mut self, value: &str) {
         use crate::integrations::goals::{Goal, MAX_GOALS};
         let read = json::parse(value).ok().and_then(|v| Goal::from_json(&v));
@@ -1060,6 +1142,11 @@ impl Settings {
             integrations_migrated: false,
             twitch_client_id: String::new(),
             twitch_shared_chat: false,
+            phone_port: DEFAULT_PHONE_PORT,
+            phone_stay_on: false,
+            phone_deck: String::new(),
+            phone_devices: Vec::new(),
+            chats: String::new(),
         }
     }
 
@@ -1402,6 +1489,7 @@ impl Settings {
         if self.twitch_shared_chat {
             writeln!(f, "twitch_shared_chat=true")?;
         }
+        self.write_phone_lines(&mut f)?;
         // MIDI bindings, same only-when-bound rule.
         if !self.midi_device.is_empty() {
             writeln!(f, "midi_device={}", one_line(&self.midi_device))?;
@@ -1565,6 +1653,17 @@ impl Settings {
             "midi_device" => self.midi_device = sanitize_device_name(value),
             "twitch_client_id" => self.twitch_client_id = value.trim().to_string(),
             "twitch_shared_chat" => self.twitch_shared_chat = value == "true",
+            "phone_port" => {
+                if let Ok(port) = value.parse::<u16>() {
+                    self.phone_port = port.max(1);
+                }
+            }
+            "phone_stay_on" => self.phone_stay_on = value == "true",
+            "phone_deck" => self.phone_deck = value.into(),
+            "chats" => self.chats = value.into(),
+            k if k.starts_with("phone_device.") => {
+                self.load_phone_device(&k["phone_device.".len()..], value)
+            }
             // midi.<action>=<signature>. `set` validates and drops anything
             // malformed, so a hand-edited config can't load a bad signature.
             k if k.starts_with("midi.") => {
@@ -4151,6 +4250,16 @@ Name@x"
             integrations_migrated: true,
             twitch_client_id: "abcdefghij0123456789klmnopqrst".into(),
             twitch_shared_chat: true,
+            phone_port: 7820,
+            phone_stay_on: true,
+            phone_deck: r#"{"v":1,"tabs":[{"id":"live","name":"Live","tiles":[]}]}"#.into(),
+            phone_devices: vec![PhoneDevice {
+                id: "a1b2c3d4".into(),
+                name: "iPhone, Safari".into(),
+                token_hash: "ab".repeat(32),
+                added_ms: 1_700_000_000_000,
+            }],
+            chats: r#"{"v":1,"kick":"nightowl"}"#.into(),
         }
     }
 

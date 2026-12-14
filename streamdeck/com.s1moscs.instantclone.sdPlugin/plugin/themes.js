@@ -6,8 +6,10 @@
 // Dock's Qt one): rect, path, circle, text and rgb() colours. No '#' (it
 // would end the data URL), no opacity, gradients, filters or clip paths.
 //
-// face fields (roles are live, filling, cut, accent):
+// face fields (roles are live, filling, cut, accent, and key: an
+// Integration key's own colour, from its Deck key step):
 //   label, value | glyph, caption   the three rows
+//   labelAsTyped   the label is a name the streamer typed: never re-cased
 //   solid          role: the key is "on" in that colour
 //   accent         role for the label: what the key is busy with
 //   outline        role: an emphasised border
@@ -172,9 +174,16 @@ function runsOf(row) {
 
 /* ---------- icons ---------- */
 
-/** Cut now (skip to live) and cut after (a clock), filled or as lines. */
+/** Cut now (skip to live), cut after (a clock) and a bolt (Integration), filled or as lines. */
 function vectorGlyph(name, color, cy, isLine) {
   const width = isLine ? 4 : 5.5;
+  if (name === 'bolt') {
+    // The dashboard's bolt (24 units) at 2.4x, centred on (72, cy).
+    const points = [[13, 2], [4, 14], [11, 14], [10, 22], [19, 10], [12, 10]]
+      .map(([x, y]) => `${(72 + (x - 11.5) * 2.4).toFixed(1)} ${(cy + (y - 12) * 2.4).toFixed(1)}`);
+    return `<path d="M${points.join(' L')} Z" stroke="${color}" stroke-width="${isLine ? 4 : 3}" ` +
+      `stroke-linejoin="round" fill="${isLine ? 'none' : color}"/>`;
+  }
   if (name === 'cutNow') {
     const triangle = `<path d="M50 ${cy - 20} L82 ${cy} L50 ${cy + 20} Z" stroke="${color}" stroke-width="${isLine ? 4 : 5}" ` +
       `stroke-linejoin="round" fill="${isLine ? 'none' : color}"/>`;
@@ -276,7 +285,7 @@ const studio = {
  */
 function roundRows({ face, fade, shift }, fill, options) {
   const color = (value) => faded(value, fill, fade);
-  const label = options.labelCase === 'sentence' ? sentenceCase(face.label) : face.label || '';
+  const label = options.labelCase === 'sentence' && !face.labelAsTyped ? sentenceCase(face.label) : face.label || '';
   const parts = [];
   const labelX = face.dot ? SIZE / 2 + 8 : SIZE / 2;
   if (face.dot) {
@@ -558,4 +567,4 @@ function themeColors() {
   return Object.fromEntries(THEME_IDS.map((id) => [id, THEMES[id].colors]));
 }
 
-module.exports = { THEME_IDS, themeFor, paletteFor, styleFor, blendDefaults, drawKey, themeColors };
+module.exports = { THEME_IDS, themeFor, paletteFor, styleFor, blendDefaults, drawKey, themeColors, hexToRgb };

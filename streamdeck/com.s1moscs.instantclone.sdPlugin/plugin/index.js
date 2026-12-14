@@ -10,8 +10,8 @@
 const { readLaunchArgs, connectHost } = require('./host');
 const { createInstantClone } = require('./instantclone');
 const { wordsFor, failureText } = require('./faces');
-const { themeFor, paletteFor, styleFor, blendDefaults, drawKey, themeColors } = require('./themes');
-const { BEHAVIOUR, needsConfirm, isAnimating } = require('./actions');
+const { themeFor, paletteFor, styleFor, blendDefaults, drawKey, themeColors, hexToRgb } = require('./themes');
+const { ACTION, BEHAVIOUR, needsConfirm, isAnimating, integrationLook } = require('./actions');
 const { blendFaces, mixColor } = require('./motion');
 
 // Every frame is an image the deck re-encodes and sends over USB.
@@ -38,6 +38,8 @@ const HOLD_MS = 600;
 const PRESS_FLASH_MS = 160;
 const BUSY_MAX_MS = 1500;
 const FLASH_MS = 1800;
+// A Deck key step's flash: the key lights this long, once per flash.
+const BLINK_MS = 700;
 
 const launch = readLaunchArgs(process.argv);
 const words = wordsFor(launch.info.application && launch.info.application.language);
@@ -60,7 +62,8 @@ function currentMotion() {
 
 /**
  * context -> { action, settings, image, faceId, lastFace, transition, pressedAt,
- *              isDown, hold, busyUntil, flashUntil, confirmUntil, isInspectorOpen }
+ *              isDown, hold, busyUntil, flashUntil, confirmUntil, isInspectorOpen,
+ *              seenFlashes, blinkUntil }
  * hold = { start, tap, held }: a press waiting to become a tap or a hold.
  */
 const keys = new Map();
@@ -68,6 +71,10 @@ let latestState = null;
 let stateReceivedAt = 0;
 let cutTotalMs = 0;
 let feedStatus = 'connecting';
+// What Integration keys can run, by id ({ id, name, enabled }); null until
+// fetched. Fetched when the feed connects, a key appears or a press is
+// refused, so a renamed or deleted integration shows without its settings.
+let runnable = null;
 let frameTimer = null;
 let framePeriod = 0;
 
@@ -80,12 +87,16 @@ const instantClone = createInstantClone({
     else if (!cutTotalMs) cutTotalMs = state.safe_cut_remaining_ms || 0;
     latestState = state;
     stateReceivedAt = Date.now();
-    for (const key of keys.values()) key.busyUntil = 0;
+    for (const key of keys.values()) {
+      key.busyUntil = 0;
+      noteFlashes(key, stateReceivedAt);
+    }
     renderAll();
   },
   onStatus(status) {
     feedStatus = status;
     if (status !== 'online') latestState = null;
+    if (status === 'online') refreshRunnable();
     renderAll();
     tellInspectors();
   },
@@ -94,7 +105,7 @@ host.send({ event: 'getGlobalSettings', context: launch.pluginUUID });
 
 /** The state as of now: fills and countdowns move on between snapshots. */
 function currentView(now) {
-  const view = { status: feedStatus, state: latestState, words, fillMs: 0, cutRemainingMs: 0, cutTotalMs };
+  const view = { status: feedStatus, state: latestState, words, fillMs: 0, cutRemainingMs: 0, cutTotalMs, runnable };
   if (currentMotion().pulse) view.pulse = (Math.sin((2 * Math.PI * now) / PULSE_PERIOD_MS) + 1) / 2;
   if (!latestState) return view;
   const elapsed = now - stateReceivedAt;
@@ -106,9 +117,26 @@ function currentView(now) {
   return view;
 }
 
-/** A hold, a pending confirm and errors over what a key says. */
+/**
+ * An Integration key blinks once for every flash its Deck key steps sent
+ * since the last state. The first state only sets the count: a flash from
+ * before the deck showed the key is not news.
+ */
+function noteFlashes(key, now) {
+  if (key.action !== ACTION.integration || !latestState) return;
+  const flashes = integrationLook(key.settings, { state: latestState }).flashes || 0;
+  if (key.seenFlashes !== undefined && flashes > key.seenFlashes) key.blinkUntil = now + BLINK_MS;
+  key.seenFlashes = flashes;
+}
+
+/** A hold, a pending confirm, a flash and errors over what a key says. */
 function decorate(key, face, now) {
   const decorated = { ...face };
+  if (key.blinkUntil > now) {
+    // A dark key lights up; a lit one goes dark, or the flash would not show.
+    const solid = face.solid ? undefined : face.keyColor ? 'key' : 'accent';
+    Object.assign(decorated, { id: `${face.id}-blink`, solid });
+  }
   if (key.hold) {
     Object.assign(decorated, { progress: Math.min(1, (now - key.hold.start) / HOLD_MS), progressTone: 'ink',
       glow: undefined, caption: words.disarm, urgent: true });
@@ -150,7 +178,9 @@ function renderKey(context, key, view, now) {
     firePress(context, key, held);
   }
   const target = decorate(key, behaviour.face(key.settings, view), now);
-  const styled = styleFor(theme, target, palette);
+  // An Integration key's own colour is one more role, for this key only.
+  const keyColor = hexToRgb(target.keyColor);
+  const styled = styleFor(theme, target, keyColor ? { ...palette, key: keyColor } : palette);
   if (now - (key.pressedAt || 0) < PRESS_FLASH_MS) {
     Object.assign(styled, { fill: mixColor(styled.fill, theme.base.text, 0.16), pressed: true });
   }
@@ -169,7 +199,9 @@ function renderKey(context, key, view, now) {
   const motion = currentMotion();
   if (key.hold) return motion.holdMs;
   if (key.transition || now - (key.pressedAt || 0) < PRESS_FLASH_MS) return motion.fastMs;
-  if (key.confirmUntil > now || key.flashUntil > now || key.busyUntil > now) return motion.steadyMs;
+  if (key.confirmUntil > now || key.flashUntil > now || key.busyUntil > now || key.blinkUntil > now) {
+    return motion.steadyMs;
+  }
   return 0;
 }
 
@@ -247,6 +279,8 @@ async function firePress(context, key, decision) {
   key.confirmUntil = 0;
   key.busyUntil = Date.now() + BUSY_MAX_MS;
   const result = await instantClone.post(decision.path, decision.form);
+  // A key that said "off on PC" may have been switched on since: check again.
+  if (key.action === ACTION.integration) refreshRunnable();
   if (result.ok) return;
   key.busyUntil = 0;
   key.flashText = failureText(result, words);
@@ -254,6 +288,31 @@ async function firePress(context, key, decision) {
   host.send({ event: 'showAlert', context });
   console.error(`press ${decision.path} failed: ${result.status} ${result.error}`);
   renderAll();
+}
+
+/** Fetch what Integration keys can run, when any is on the deck. */
+async function refreshRunnable() {
+  if (![...keys.values()].some((key) => key.action === ACTION.integration)) return;
+  const result = await instantClone.get('/dock/deck');
+  if (!result.ok || !result.data) return;
+  runnable = Object.fromEntries((result.data.integrations || []).map((each) => [each.id, each]));
+  renderAll();
+}
+
+/**
+ * The integrations an Integration key can run, for its settings panel:
+ * `{ integrations: [{ id, name, enabled }] }`, or `{ integrationsError }`.
+ */
+async function sendIntegrations(context, key) {
+  const result = await instantClone.get('/dock/deck');
+  if (result.ok && result.data) {
+    runnable = Object.fromEntries((result.data.integrations || []).map((each) => [each.id, each]));
+    renderAll();
+  }
+  const payload = result.ok && result.data
+    ? { integrations: result.data.integrations || [] }
+    : { integrationsError: failureText(result, words) };
+  host.send({ event: 'sendToPropertyInspector', context, action: key.action, payload });
 }
 
 /** Show the connection state in any open settings panel. */
@@ -269,11 +328,15 @@ function handleHostMessage(message) {
   const { event, context, action, payload } = message;
   const key = keys.get(context);
   switch (event) {
-    case 'willAppear':
-      keys.set(context, { action, settings: (payload && payload.settings) || {}, image: '' });
+    case 'willAppear': {
+      const added = { action, settings: (payload && payload.settings) || {}, image: '' };
+      keys.set(context, added);
+      noteFlashes(added, Date.now());
+      if (action === ACTION.integration && feedStatus === 'online') refreshRunnable();
       instantClone.setWanted(true);
       renderAll();
       break;
+    }
     case 'willDisappear':
       keys.delete(context);
       instantClone.setWanted(keys.size > 0);
@@ -285,7 +348,12 @@ function handleHostMessage(message) {
       keyUp(context);
       break;
     case 'didReceiveSettings':
-      if (key) key.settings = (payload && payload.settings) || {};
+      if (key) {
+        key.settings = (payload && payload.settings) || {};
+        // Another integration picked: its flashes so far are not news.
+        key.seenFlashes = undefined;
+        noteFlashes(key, Date.now());
+      }
       renderAll();
       break;
     case 'didReceiveGlobalSettings': {
@@ -304,6 +372,7 @@ function handleHostMessage(message) {
       if (payload && payload.openDashboard) {
         host.send({ event: 'openUrl', payload: { url: instantClone.dashboardUrl() } });
       }
+      if (payload && payload.listIntegrations && key) sendIntegrations(context, key);
       break;
     case 'propertyInspectorDidAppear':
       if (key) key.isInspectorOpen = true;

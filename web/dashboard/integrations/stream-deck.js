@@ -1,4 +1,4 @@
-// ── Stream Deck plugin (any OS) ────────────────────────────────────────
+// ── Stream Deck card (Integrations > Decks, any OS) ────────────────────
 // The app carries the plugin's install files (src/streamdeck.rs). On this
 // PC, Install opens one and the deck's app installs it; from another PC,
 // or off Windows, the same button downloads the file instead.

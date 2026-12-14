@@ -43,6 +43,10 @@ fn main() {
     for (name, do_min) in &[
         ("index.html", true),
         ("dock.html", true),
+        // Every chat in one view (OBS dock, popout, browser source).
+        ("chat.html", true),
+        // The phone deck's page, built from web/phone/.
+        ("phone.html", true),
         // Dock logic is template-literal / regex heavy (same reasons as the
         // overlay runtime), so skip the line minifier.
         ("dock.js", false),
@@ -130,6 +134,7 @@ fn read_web(path: &std::path::Path) -> String {
 const PIECED: &[(&str, &str)] = &[
     ("index.html", "dashboard/index.html"),
     ("integrations.js", "integrations/integrations.js"),
+    ("phone.html", "phone/phone.html"),
 ];
 
 /// A served file built from its skeleton (see src/pieced.rs for the

@@ -56,9 +56,16 @@ pub fn new_id() -> String {
 }
 
 /// The OBS dock's events list: read it, play an event's alert again, or end
-/// the alert on stream now. A dock reaches these with its own token (web.rs
-/// `classify_access`): none changes a setting.
-pub fn dock(method: &str, path: &str, body: &str, ctrl: &Arc<Controller>) -> Option<Reply> {
+/// the alert on stream now. And the Stream Deck's Integration key: the
+/// integrations it can run, and a press. A dock or a deck reaches these with
+/// the dock token (web.rs `classify_access`): none changes a setting.
+pub fn dock(
+    method: &str,
+    path: &str,
+    body: &str,
+    ctrl: &Arc<Controller>,
+    settings: &Settings,
+) -> Option<Reply> {
     let handle = ctrl.integrations()?;
     let reply = match (method, path) {
         ("GET", "/dock/events") => ok(handle.feed.to_json()),
@@ -75,9 +82,46 @@ pub fn dock(method: &str, path: &str, body: &str, ctrl: &Arc<Controller>) -> Opt
             handle.alerts.skip();
             done()
         }
+        // The Stream Deck plugin's Integration key: what it can run, and a
+        // press. Its look comes with /events (`deck_keys`).
+        ("GET", "/dock/deck") => ok(deck_integrations(settings)),
+        ("POST", "/dock/deck/press") => {
+            let form = crate::config::parse_form(body);
+            let field = |name: &str| form.get(name).map_or("", String::as_str);
+            let id = field("id");
+            if let Some(why) = super::deck::key_refusal(&settings.integrations, id) {
+                return Some(fail(why));
+            }
+            let pressed = handle.press_deck_key(
+                id,
+                field("label"),
+                field("toggle") == "yes",
+                super::deck::DeckSource::StreamDeck,
+            );
+            match pressed {
+                Ok(()) => done(),
+                Err(why) => fail(why),
+            }
+        }
         _ => return None,
     };
     Some(reply)
+}
+
+/// The integrations a deck key can run: those with a key (shortcut) trigger.
+fn deck_integrations(settings: &Settings) -> Value {
+    let runnable = settings
+        .integrations
+        .iter()
+        .filter(|i| i.has_key_trigger())
+        .map(|i| {
+            json::obj([
+                ("id", json::str(&i.id)),
+                ("name", json::str(&i.name)),
+                ("enabled", Value::Bool(i.enabled)),
+            ])
+        });
+    json::obj([("integrations", Value::Arr(runnable.collect()))])
 }
 
 /// `id=7` from a dock's form body.
@@ -122,6 +166,12 @@ pub async fn route(
             ("obs", handle.obs_status()),
             ("alerts", alerts_json(&handle, &settings.borrow(), cfg_path)),
             ("tracking", handle.goals.to_json()),
+            (
+                "chats",
+                handle
+                    .chats
+                    .to_json(&super::chats::Config::parse(&settings.borrow().chats)),
+            ),
         ])),
         ("POST", "/integrations/save") => save(&req(), settings, cfg_path, local_steps_allowed),
         ("POST", "/integrations/add") => add(&req(), settings, cfg_path, local_steps_allowed),
@@ -252,6 +302,24 @@ pub async fn route(
             test_discord(&req(), channels).await
         }
         ("POST", "/connections/phone") => save_phone(&req(), settings, cfg_path),
+        ("GET", "/connections/chats") => ok(chats_json(&handle, &settings.borrow())),
+        ("POST", "/connections/chats") => match super::chats::sanitize(&req()) {
+            Ok(text) => update(settings, cfg_path, |s| {
+                s.chats = text;
+                Ok(())
+            }),
+            Err(why) => fail(why),
+        },
+        ("POST", "/connections/chats/lookup") => {
+            let (platform, channel) = (
+                req().str_or("platform", "").to_string(),
+                req().str_or("channel", "").to_string(),
+            );
+            match super::chats::lookup(&platform, &channel).await {
+                Ok(found) => ok(found),
+                Err(why) => fail(why),
+            }
+        }
         ("POST", "/connections/phone/test") => {
             let phone = settings.borrow().phone.clone();
             test_phone(phone).await
@@ -345,6 +413,38 @@ fn update(
     }
     settings.send_replace(next);
     done()
+}
+
+/// Lines a chat page doesn't show yet (`after`: the last id it has),
+/// with how each chat is doing, for the OBS chat dock and the popout.
+pub fn chat_feed(ctrl: &Arc<Controller>, settings: &Settings, query: &str) -> Option<Reply> {
+    let handle = ctrl.integrations()?;
+    let after = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("after="))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let config = super::chats::Config::parse(&settings.chats);
+    Some(ok(json::obj([
+        (
+            "lines",
+            handle.chat_log.to_json_after(after, CHAT_PAGE_LINES),
+        ),
+        ("chats", handle.chats.to_json(&config)),
+        ("twitch", Value::Bool(handle.twitch.signed_in())),
+    ])))
+}
+
+/// Lines a chat page asks for at most at once.
+const CHAT_PAGE_LINES: usize = 100;
+
+/// The chats set up, as saved, and how each is doing.
+fn chats_json(handle: &super::Handle, s: &Settings) -> Value {
+    let config = super::chats::Config::parse(&s.chats);
+    json::obj([
+        ("config", config.to_json()),
+        ("status", handle.chats.to_json(&config)),
+    ])
 }
 
 /// What the alerts browser source is called when the dashboard adds it.
@@ -476,6 +576,7 @@ fn overview(
             "integrations",
             Value::Arr(s.integrations.iter().map(Integration::to_json).collect()),
         ),
+        ("chats", chats_json(handle, s)),
         (
             "connections",
             json::obj([
@@ -517,6 +618,8 @@ fn overview(
         ("obs", handle.obs_status()),
         ("alerts", alerts_json(handle, s, cfg_path)),
         ("tracking", handle.goals.to_json()),
+        // Which phone deck keys run each integration, by name.
+        ("deck_keys", crate::phone::deck::key_names(&s.phone_deck)),
         // For the "Report it" links, which fill in the issue form's version.
         ("version", json::str(env!("CARGO_PKG_VERSION"))),
         ("twitch_shared_chat", Value::Bool(s.twitch_shared_chat)),
@@ -1718,6 +1821,7 @@ fn effect_review(i: &Integration) -> Vec<Value> {
             StepKind::Phone => add("info", "Sends a push to your phone"),
             StepKind::Overlay => add("info", "Shows an alert on stream"),
             StepKind::Dock => add("info", "Lists events in your OBS dock"),
+            StepKind::DeckKey => add("info", "Lights its phone deck keys"),
             _ => {}
         });
     }

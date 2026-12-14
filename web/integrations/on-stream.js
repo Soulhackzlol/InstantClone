@@ -827,6 +827,7 @@ function onInput(e){
   else if (Modal.kind === 'builder') Builder.input(el);
   else if (Modal.kind === 'values') Values.input(el);
   else if (Modal.kind === 'tracker') Stage.input(el);
+  else if (Modal.kind === 'connections') Conn.input(el);
   // Pasted or dropped, not typed: typing would preview half a recipe.
   else if (Modal.kind === 'import' && el.dataset.bind === 'r-text' && /^insertFrom(Paste|Drop)$/.test(e.inputType || '')) Recipes.pasted(el);
 }

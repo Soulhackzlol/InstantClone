@@ -12,6 +12,8 @@ const WORDS = {
     openApp: 'open the app', pasteLink: 'paste dock link', noDelay: 'no delay on',
     alreadyLive: 'already live', failed: 'not now', pressAgain: 'press again',
     appClosed: 'app closed', noAnswer: 'no answer', checkPassword: 'check password', notReady: 'not ready yet',
+    integration: 'INTEGRATION', pickOne: 'pick one', done: 'done', isOn: 'on',
+    didntWork: "didn't work", busy: 'busy', tooSoon: 'too soon', offOnPc: 'off on PC', pickAgain: 'pick again',
   },
   es: {
     live: 'DIRECTO', delay: 'DELAY', filling: 'CARGANDO', ready: 'LISTO', offAir: 'SIN EMITIR',
@@ -22,6 +24,8 @@ const WORDS = {
     openApp: 'abre la app', pasteLink: 'pega el enlace', noDelay: 'sin delay',
     alreadyLive: 'ya en directo', failed: 'ahora no', pressAgain: 'pulsa otra vez',
     appClosed: 'app cerrada', noAnswer: 'sin respuesta', checkPassword: 'revisa la clave', notReady: 'aún no está',
+    integration: 'INTEGRACIÓN', pickOne: 'elige una', done: 'hecho', isOn: 'activado',
+    didntWork: 'no funcionó', busy: 'ocupado', tooSoon: 'muy pronto', offOnPc: 'apagada en PC', pickAgain: 'elige otra',
   },
 };
 
@@ -35,6 +39,10 @@ const REFUSALS = [
   { match: /OBS isn't sending|no stream data/i, word: 'obsNotLive' },
   { match: /not ready yet/i, word: 'notReady' },
   { match: /no delay (armed|is active)/i, word: 'noDelay' },
+  { match: /runs nothing/i, word: 'pickOne' },
+  { match: /anymore/i, word: 'pickAgain' },
+  { match: /integration is off/i, word: 'offOnPc' },
+  { match: /busy/i, word: 'busy' },
 ];
 
 /**

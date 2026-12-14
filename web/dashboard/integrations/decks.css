@@ -1,0 +1,92 @@
+/* - Decks page (Integrations > Decks) ----------------------- */
+/* Two cards, the phone deck and the Stream Deck, in the System cards look. */
+.dk{display:flex;flex-direction:column;gap:16px;padding:22px 24px;border-radius:14px;
+  background:var(--bg-2);border:1px solid var(--line)}
+.dk.on{border-color:color-mix(in oklch,var(--accent) 30%,var(--line))}
+/* How it works: three numbered steps under a card that is not in use yet. */
+.dk-how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.dk-how[hidden]{display:none}
+.dk-how span{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:12px;
+  background:var(--surface-2);border:1px solid var(--line);font-size:12.5px;line-height:1.45;color:var(--fg-2)}
+.dk-how b{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;
+  background:color-mix(in oklch,var(--accent) 16%,transparent);color:var(--accent);font-variant-numeric:tabular-nums}
+/* Stream Deck: one row per deck app, its Install button on the right. */
+.sd-rows{display:flex;flex-direction:column;gap:8px}
+.sd-row{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line)}
+.sd-row .pd-t b{font-size:13.5px}
+.sd-row .ic-btn{flex:none}
+.sd-link{margin:0}
+
+/* - Phone deck card insides --------------------------------- */
+.pd-h{display:flex;align-items:center;gap:14px;min-width:0}
+.pd-ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;
+  background:color-mix(in oklch,var(--accent) 14%,transparent);color:var(--accent)}
+.pd-ic svg,.pd-wifi svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pd-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pd-t b{font-size:14px;font-weight:700}
+.pd-t span{font-size:12.5px;line-height:1.4;color:var(--fg-3)}
+.pd-wait{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg-3);white-space:nowrap}
+.pd-wait i{width:7px;height:7px;border-radius:50%;background:var(--warn);animation:pd-wait 1.6s ease-in-out infinite}
+.pd-wait.in i{background:var(--live);animation:none}
+@keyframes pd-wait{50%{opacity:.35}}
+.pd .ig-switch{transition:background .2s}
+.pd .ig-switch span{transition:margin .2s var(--ease-out)}
+.pd-problem{font-size:12.5px;line-height:1.45;color:var(--warn);padding:10px 12px;border-radius:10px;
+  background:color-mix(in oklch,var(--warn) 10%,transparent);border:1px solid color-mix(in oklch,var(--warn) 30%,transparent)}
+.pd-body{display:flex;flex-direction:column;gap:14px;animation:pd-in .28s var(--ease-out)}
+@keyframes pd-in{from{opacity:0;transform:translateY(-6px)}}
+.pd-pair{display:grid;grid-template-columns:200px minmax(0,1fr);gap:22px;align-items:start}
+.pd-qr-col{display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.pd-wifi{display:flex;align-items:center;justify-content:center;gap:7px;height:28px;border-radius:8px;
+  background:var(--surface-2);border:1px solid var(--line);font-size:12px;font-weight:600;color:var(--fg-2)}
+.pd-wifi svg{width:14px;height:14px;color:var(--accent)}
+/* The caption sits in the card's white foot, never on the code: a label
+   over a finder square stops phones reading it. */
+.pd-qr-box{position:relative;border-radius:14px;overflow:hidden;background:#fff;padding-bottom:22px}
+.pd-qr{width:200px;height:200px;border-radius:14px;background:#fff}
+.pd-qr svg{display:block;width:100%;height:100%}
+.pd-qr.blur-secret{filter:blur(9px);transition:filter .2s ease}
+.pd-qr.blur-secret.revealed{filter:none}
+.pd-qr-tag{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:11px;font-weight:600;color:#5b6270;white-space:nowrap}
+.pd-note{font-size:12px;line-height:1.4;color:var(--fg-3);text-align:center}
+.pd-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.pd-link{display:flex;align-items:center;gap:8px;min-width:0}
+.pd-link code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:9px 12px;border-radius:10px;
+  background:var(--bg-1);border:1px solid var(--line);font-size:12.5px;color:var(--fg-2)}
+.pd-line{font-size:12.5px;line-height:1.45;color:var(--fg-3)}
+.pd-help{font-size:12.5px;color:var(--fg-3)}
+.pd-help summary{cursor:pointer;color:var(--fg-2);font-weight:600;width:max-content}
+.pd-help p{margin:8px 0 0;line-height:1.5;max-width:62ch}
+.pd-phones{display:flex;flex-direction:column;gap:8px}
+.pd-phones:empty{display:none}
+.pd-known{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.pd-known-none{font-size:12.5px}
+.pd-known-none:empty{display:none}
+.pd-phone{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line)}
+.pd-phone-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none;background:var(--surface-3);color:var(--fg-2)}
+.pd-phone-ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pd-phone-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pd-phone-t b{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.pd-phone-t b i{width:8px;height:8px;border-radius:50%;flex:none;background:var(--fg-4)}
+.pd-phone-t b i.open{background:var(--live)}
+.pd-phone-t small{font-size:12px;color:var(--fg-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pd-keep{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--fg-2);cursor:pointer;white-space:nowrap}
+.pd-keep input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
+.pd-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12.5px;color:var(--fg-3)}
+@media (max-width:720px){
+  .pd-pair{grid-template-columns:1fr}
+  .pd-qr-col{align-items:center}
+  .pd-wifi,.pd-qr-col .ic-btn{width:200px}
+  .pd-phone{flex-wrap:wrap}
+  /* Stacked, the steps read as a plain list: boxes would only add height. */
+  .dk-how{grid-template-columns:1fr;gap:4px}
+  .dk-how span{padding:4px 0;background:none;border:0}
+}
+@media (max-width:560px){.dk{padding:16px}.pd-wait{display:none}.sd-row{flex-wrap:wrap}}
+@media (prefers-reduced-motion: reduce){.pd-body{animation:none}.pd-wait i{animation:none}}
+
+/* The editor on this PC: a phone-sized frame in the dialog. */
+.pd-edit{flex:none}
+.pd-editor-card{width:auto;border-color:var(--line-2)}
+.pd-editor-frame{display:block;width:min(400px,calc(100vw - 80px));height:min(820px,calc(100vh - 140px));margin:0 20px 20px;
+  border:1px solid var(--line-2);border-radius:28px;background:#07080a}

@@ -371,6 +371,7 @@ async fn next_json(
                 return json::parse(&text)
                     .map_err(|_| "Twitch sent something unreadable".to_string())
             }
+            ws::Message::Binary(_) => return Err("Twitch sent something unreadable".to_string()),
             ws::Message::Ping(payload) => ws::write_frame(writer, 10, &payload, "Twitch").await?,
             ws::Message::Close(payload) => return Err(close_reason(&payload)),
         }

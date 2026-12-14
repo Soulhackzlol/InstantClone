@@ -1,0 +1,361 @@
+//! What deck keys look like right now, as their integrations set it. The
+//! phone deck and the Stream Deck share it: a key on either that runs the
+//! same integration looks the same. A Deck key step lights, flashes or
+//! relabels them; a toggle key flips when pressed; a run started from a
+//! deck leaves its outcome for a moment. The phone feed and /events read it
+//! all (`to_json`). In memory only: a restart clears it.
+
+use super::model::Integration;
+use crate::json::{self, Value};
+use crate::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How long a run's outcome ("Done", "Too soon") stays on its key.
+const OUTCOME_MS: u64 = 2_500;
+/// Most keys kept: one per integration, and integrations are capped well
+/// below this. Guards the map against a runaway.
+const MAX_KEYS: usize = 512;
+/// Longest label a step can put on a key.
+pub const MAX_LABEL: usize = 40;
+
+/// Why a deck key can't run integration `id` now, worded for the deck;
+/// None when it can, or when the key runs nothing yet (the press says so).
+/// Checked before a toggle flips, so a refused press leaves the key as it was.
+pub fn key_refusal(integrations: &[Integration], id: &str) -> Option<&'static str> {
+    if id.is_empty() {
+        return None;
+    }
+    let Some(found) = integrations.iter().find(|i| i.id == id) else {
+        return Some(
+            "That integration isn't in InstantClone anymore. Pick another one for this key.",
+        );
+    };
+    if !found.has_key_trigger() {
+        return Some("That integration doesn't start with A button anymore, so no key can run it.");
+    }
+    if !found.enabled {
+        return Some("That integration is off. Switch it on in InstantClone.");
+    }
+    None
+}
+
+/// Which deck a key press came from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DeckSource {
+    Phone,
+    StreamDeck,
+}
+
+impl DeckSource {
+    /// The `{source}` a run started from this deck sees.
+    pub fn var(self) -> &'static str {
+        match self {
+            DeckSource::Phone => "phone_deck",
+            DeckSource::StreamDeck => "stream_deck",
+        }
+    }
+
+    /// Anything but `stream_deck` is the phone, the deck that came first.
+    pub fn from_var(var: &str) -> DeckSource {
+        if var == "stream_deck" {
+            DeckSource::StreamDeck
+        } else {
+            DeckSource::Phone
+        }
+    }
+
+    /// The trigger name its runs carry, in the activity log.
+    pub fn trigger(self) -> &'static str {
+        match self {
+            DeckSource::Phone => "Phone deck key",
+            DeckSource::StreamDeck => "Stream Deck key",
+        }
+    }
+
+    /// The deck a run came from, by its trigger name; None for any other run.
+    pub fn from_trigger(trigger: &str) -> Option<DeckSource> {
+        [DeckSource::Phone, DeckSource::StreamDeck]
+            .into_iter()
+            .find(|source| source.trigger() == trigger)
+    }
+}
+
+/// What a Deck key step does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeyChange {
+    /// One short flash, in `color` (blank: the key's own).
+    Flash {
+        color: String,
+    },
+    /// Stay lit, for `for_ms` (0: until something turns it off).
+    Light {
+        color: String,
+        for_ms: u64,
+    },
+    Off,
+    /// Show `text` under the key's name, for `for_ms` (0: until changed).
+    Label {
+        text: String,
+        for_ms: u64,
+    },
+}
+
+#[derive(Clone, Debug, Default)]
+struct KeyLook {
+    lit: bool,
+    color: String,
+    /// When the light goes out by itself (Unix ms), 0 for never.
+    lit_until_ms: u64,
+    label: String,
+    label_until_ms: u64,
+    /// Counts flashes, so the page flashes once per step even when two
+    /// come between its reads.
+    flashes: u64,
+    /// `ok`, `failed`, `busy` or `cooldown`, and until when it shows.
+    outcome: &'static str,
+    outcome_until_ms: u64,
+}
+
+impl KeyLook {
+    fn is_blank(&self, now_ms: u64) -> bool {
+        !self.lit_at(now_ms)
+            && self.label_at(now_ms).is_empty()
+            && self.flashes == 0
+            && self.outcome_at(now_ms).is_empty()
+    }
+
+    fn lit_at(&self, now_ms: u64) -> bool {
+        self.lit && (self.lit_until_ms == 0 || now_ms < self.lit_until_ms)
+    }
+
+    fn label_at(&self, now_ms: u64) -> &str {
+        if self.label_until_ms == 0 || now_ms < self.label_until_ms {
+            &self.label
+        } else {
+            ""
+        }
+    }
+
+    fn outcome_at(&self, now_ms: u64) -> &'static str {
+        if now_ms < self.outcome_until_ms {
+            self.outcome
+        } else {
+            ""
+        }
+    }
+}
+
+/// Every key's look, by the id of the integration it runs.
+#[derive(Default)]
+pub struct KeyStates {
+    keys: Mutex<BTreeMap<String, KeyLook>>,
+    /// Bumped on every change, for a feed to notice cheaply.
+    rev: AtomicU64,
+}
+
+impl KeyStates {
+    /// Apply a Deck key step's change to the keys of `integration_id`.
+    pub fn change(&self, integration_id: &str, change: KeyChange, now_ms: u64) {
+        self.edit(integration_id, |look| match change {
+            KeyChange::Flash { color } => {
+                look.flashes += 1;
+                if !color.is_empty() {
+                    look.color = color;
+                }
+            }
+            KeyChange::Light { color, for_ms } => {
+                look.lit = true;
+                look.color = color;
+                look.lit_until_ms = if for_ms == 0 { 0 } else { now_ms + for_ms };
+            }
+            KeyChange::Off => {
+                look.lit = false;
+                look.label.clear();
+            }
+            KeyChange::Label { text, for_ms } => {
+                look.label = text.chars().take(MAX_LABEL).collect();
+                look.label_until_ms = if for_ms == 0 { 0 } else { now_ms + for_ms };
+            }
+        });
+    }
+
+    /// A toggle key was pressed: it flips, and says which way it went.
+    pub fn flip(&self, integration_id: &str, now_ms: u64) -> bool {
+        let mut on = false;
+        self.edit(integration_id, |look| {
+            on = !look.lit_at(now_ms);
+            look.lit = on;
+            look.lit_until_ms = 0;
+        });
+        on
+    }
+
+    /// How a run started from the phone went, shown on its key a moment.
+    pub fn note_outcome(&self, integration_id: &str, status: &'static str, now_ms: u64) {
+        self.edit(integration_id, |look| {
+            look.outcome = status;
+            look.outcome_until_ms = now_ms + OUTCOME_MS;
+        });
+    }
+
+    /// Forget every key whose integration is gone.
+    pub fn keep_only(&self, ids: &[&str]) {
+        let mut keys = self.keys.lock();
+        let before = keys.len();
+        keys.retain(|id, _| ids.contains(&id.as_str()));
+        if keys.len() != before {
+            self.rev.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn edit(&self, integration_id: &str, change: impl FnOnce(&mut KeyLook)) {
+        let mut keys = self.keys.lock();
+        if keys.len() >= MAX_KEYS && !keys.contains_key(integration_id) {
+            return;
+        }
+        change(keys.entry(integration_id.to_string()).or_default());
+        self.rev.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `{ "<integration id>": {lit, color, label, flashes, outcome} }`,
+    /// leaving out keys with nothing to show.
+    pub fn to_json(&self, now_ms: u64) -> Value {
+        let keys = self.keys.lock();
+        let shown = keys
+            .iter()
+            .filter(|(_, look)| !look.is_blank(now_ms))
+            .map(|(id, look)| {
+                let fields = json::obj([
+                    ("lit", Value::Bool(look.lit_at(now_ms))),
+                    ("color", json::str(&look.color)),
+                    ("label", json::str(look.label_at(now_ms))),
+                    ("flashes", Value::Num(look.flashes as f64)),
+                    ("outcome", json::str(look.outcome_at(now_ms))),
+                ]);
+                (id.clone(), fields)
+            });
+        Value::Obj(shown.collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(states: &KeyStates, id: &str, now_ms: u64) -> Option<Value> {
+        states.to_json(now_ms).get(id).cloned()
+    }
+
+    #[test]
+    fn a_timed_light_goes_out_by_itself() {
+        let states = KeyStates::default();
+        let light = KeyChange::Light {
+            color: "green".into(),
+            for_ms: 3_000,
+        };
+        states.change("clip", light, 1_000);
+        let lit = look(&states, "clip", 2_000).unwrap();
+        assert_eq!(lit.get("lit").and_then(Value::as_bool), Some(true));
+        assert_eq!(lit.str_or("color", ""), "green");
+        assert!(
+            look(&states, "clip", 4_000).is_none(),
+            "nothing left to show"
+        );
+    }
+
+    #[test]
+    fn each_flash_counts_so_none_is_missed() {
+        let states = KeyStates::default();
+        let flash = || KeyChange::Flash {
+            color: String::new(),
+        };
+        states.change("raid", flash(), 0);
+        states.change("raid", flash(), 0);
+        assert_eq!(look(&states, "raid", 0).unwrap().u64_or("flashes", 0), 2);
+    }
+
+    #[test]
+    fn a_toggle_flips_and_off_clears_the_label() {
+        let states = KeyStates::default();
+        assert!(states.flip("brb", 0));
+        let label = KeyChange::Label {
+            text: "On air".into(),
+            for_ms: 0,
+        };
+        states.change("brb", label, 0);
+        assert!(!states.flip("brb", 0));
+        states.change("brb", KeyChange::Off, 0);
+        assert!(look(&states, "brb", 0).is_none());
+    }
+
+    #[test]
+    fn an_outcome_shows_for_a_moment() {
+        let states = KeyStates::default();
+        states.note_outcome("clip", "cooldown", 0);
+        let shown = look(&states, "clip", 1_000).unwrap();
+        assert_eq!(shown.str_or("outcome", ""), "cooldown");
+        assert!(look(&states, "clip", OUTCOME_MS + 1).is_none());
+    }
+
+    fn integration(id: &str, enabled: bool, trigger: super::super::model::Trigger) -> Integration {
+        Integration {
+            id: id.to_string(),
+            name: id.to_string(),
+            folder: String::new(),
+            enabled,
+            preset: String::new(),
+            cooldown_ms: 0,
+            quiet: None,
+            handlers: vec![super::super::model::Handler {
+                enabled: true,
+                trigger,
+                steps: Vec::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_key_is_refused_for_a_gone_off_or_buttonless_integration() {
+        use super::super::{event::EventKind, model::Trigger};
+        let button = || Trigger::Shortcut {
+            hotkey: String::new(),
+            midi: String::new(),
+            token: String::new(),
+            only_live: false,
+        };
+        let event = Trigger::Event {
+            kind: EventKind::ObsConnected,
+            filters: BTreeMap::new(),
+        };
+        let all = [
+            integration("clip", true, button()),
+            integration("asleep", false, button()),
+            integration("alerts", true, event),
+        ];
+        assert_eq!(key_refusal(&all, "clip"), None);
+        assert_eq!(key_refusal(&all, ""), None, "an empty key says so itself");
+        for refused in ["gone", "asleep", "alerts"] {
+            assert!(key_refusal(&all, refused).is_some(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn each_deck_names_its_runs_and_is_known_by_them() {
+        for source in [DeckSource::Phone, DeckSource::StreamDeck] {
+            assert_eq!(DeckSource::from_var(source.var()), source);
+            assert_eq!(DeckSource::from_trigger(source.trigger()), Some(source));
+        }
+        assert_eq!(DeckSource::from_trigger("Hotkey"), None);
+    }
+
+    #[test]
+    fn keys_of_deleted_integrations_are_forgotten() {
+        let states = KeyStates::default();
+        states.flip("gone", 0);
+        states.flip("kept", 0);
+        states.keep_only(&["kept"]);
+        assert!(look(&states, "gone", 0).is_none());
+        assert!(look(&states, "kept", 0).is_some());
+    }
+}

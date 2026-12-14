@@ -1,6 +1,6 @@
 // Pixel art for the Arcade theme: a 5x7 font for what the big value can
-// say (seconds, m:ss, LIVE, DIRECTO, IC, …) and two pictures for the cut
-// keys. '1' is a lit pixel. A character not listed draws as a space.
+// say (seconds, m:ss, LIVE, DIRECTO, IC, …) and pictures for the cut and
+// Integration keys. '1' is a lit pixel. A character not listed draws as a space.
 'use strict';
 
 const PIXEL_FONT = {
@@ -33,6 +33,10 @@ const PIXEL_GLYPHS = {
   cutNow: [
     '1000000011', '1100000011', '1111000011', '1111100011', '1111110011',
     '1111100011', '1111000011', '1100000011', '1000000011',
+  ],
+  bolt: [
+    '000001110', '000011100', '000111000', '001111111', '000001110',
+    '000011100', '000111000', '001100000', '001000000',
   ],
   cutAfter: [
     '001111100', '010000010', '100010001', '100010001', '100011101',

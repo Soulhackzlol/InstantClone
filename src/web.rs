@@ -252,11 +252,11 @@ async fn serve(
     // compressed blobs made the exe look packed to antivirus scanners
     // (issue #101), and every request is local, so compression saved
     // nothing on the wire.
-    if method == "GET" && (bare_path == "/" || bare_path == "/dock") {
-        let blob: &'static [u8] = if bare_path == "/" {
-            INDEX_HTML
-        } else {
-            DOCK_HTML
+    if method == "GET" && (bare_path == "/" || bare_path == "/dock" || bare_path == "/chat") {
+        let blob: &'static [u8] = match bare_path {
+            "/" => INDEX_HTML,
+            "/dock" => DOCK_HTML,
+            _ => CHAT_HTML,
         };
         let r = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
@@ -340,6 +340,17 @@ async fn serve(
     // is unavailable or the connection drops.
     if method == "GET" && bare_path == "/events" {
         return handle_sse(sock, ctrl, settings, sysstat, Feed::Dashboard).await;
+    }
+
+    // The phone deck's editor on this PC (Integrations, Decks): the phone's
+    // own page and calls, behind the dashboard's gate (`/phone/` is Admin).
+    if let Some(rest) = bare_path.strip_prefix("/phone/deck") {
+        if let (true, Some(phone)) = (
+            rest.is_empty() || rest.starts_with('/'),
+            crate::phone::service(),
+        ) {
+            return crate::phone::serve_pc(sock, phone.clone(), method, rest, body).await;
+        }
     }
 
     // The overlay's own feed. Same machinery, a payload carrying nothing but
@@ -816,7 +827,8 @@ async fn auth_gate(
         // otherwise land on the login page after every OBS restart. Rotating
         // the token still retires it, as the gate compares against the new one.
         // A dock still on the old shared cookie moves to this setup's own.
-        if bare_path == "/dock" && has_dock && (query_token.is_some() || !dock_cookie) {
+        let is_dock_page = bare_path == "/dock" || bare_path == "/chat";
+        if is_dock_page && has_dock && (query_token.is_some() || !dock_cookie) {
             dock_set_cookie = format!(
                 "Set-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={DOCK_COOKIE_MAX_AGE_SECS}{}\r\n",
                 names.dock,
@@ -909,11 +921,13 @@ async fn auth_gate(
             if ns.dock_token.is_empty() {
                 ns.dock_token = crate::crypto::random_token();
             }
+            crate::phone::forget_all_phones(&mut ns);
             let _ = ns.save(cfg_path);
             let _ = settings.send(ns);
         }
         // Every prior session dies; issue a fresh one for whoever set it.
         auth.revoke_all();
+        crate::phone::sign_out_all();
         let token = auth.create_session();
         let set = format!(
             "Set-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/{}\r\n",
@@ -938,10 +952,12 @@ async fn auth_gate(
             let mut ns = settings.borrow().clone();
             ns.dashboard_password_hash.clear();
             ns.dock_token.clear();
+            crate::phone::forget_all_phones(&mut ns);
             let _ = ns.save(cfg_path);
             let _ = settings.send(ns);
         }
         auth.revoke_all();
+        crate::phone::sign_out_all();
         let clear = clear_cookie(&cookie_names(cfg_path).session);
         write_simple(sock, "200 OK", "application/json", r#"{"ok":true}"#, &clear).await?;
         return Ok(AuthDecision::Handled);
@@ -1046,6 +1062,13 @@ async fn route(
         }
         if method == "POST" {
             return dock_layout_save(id, body, settings, cfg_path).await;
+        }
+    }
+
+    // The phone deck card: admin only (`classify_access` lists none of it).
+    if bare_path == "/phone" || bare_path.starts_with("/phone/") {
+        if let Some(reply) = crate::phone::dashboard_route(method, bare_path, body) {
+            return reply;
         }
     }
 
@@ -1388,11 +1411,26 @@ async fn route(
         ("POST", "/config/reset") => post_config_reset(query, ctrl, settings, cfg_path).await,
         ("GET", "/dock/settings") => ("200 OK", "application/json", dock_settings_json(settings)),
         ("POST", "/dock/settings") => post_dock_settings(body, settings, cfg_path),
-        // The OBS dock's events list (see `integrations::api::dock`).
+        // The OBS dock's events list and the Stream Deck's Integration key
+        // (see `integrations::api::dock`).
         ("GET", "/dock/events")
         | ("POST", "/dock/events/replay")
-        | ("POST", "/dock/alerts/skip") => {
-            crate::integrations::api::dock(method, bare_path, body, ctrl).unwrap_or_else(|| {
+        | ("POST", "/dock/alerts/skip")
+        | ("GET", "/dock/deck")
+        | ("POST", "/dock/deck/press") => {
+            let s = settings.borrow();
+            crate::integrations::api::dock(method, bare_path, body, ctrl, &s).unwrap_or_else(|| {
+                (
+                    "503 Service Unavailable",
+                    "application/json",
+                    r#"{"ok":false,"error":"Integrations aren't running"}"#.to_string(),
+                )
+            })
+        }
+        // The chat dock and popout: chat lines and how each chat is doing.
+        ("GET", "/dock/chat") => {
+            let s = settings.borrow();
+            crate::integrations::api::chat_feed(ctrl, &s, query).unwrap_or_else(|| {
                 (
                     "503 Service Unavailable",
                     "application/json",
@@ -1741,7 +1779,7 @@ fn state_json(
     let vertical_present = ctrl.ingest_alive() && ctrl.vertical_track_on_wire().is_some();
 
     format!(
-        r#"{{"phase":"{ph}","armed_delay_ms":{ad},"target_delay_ms":{td},"current_delay_ms":{cd},"buffer_fill_ms":{bf},"buffer_target_ms":{btm},"buffer_capacity_ms_est":{bc},"capacity_kbps":{ck},"capacity_measured":{cm},"capacity_short":{cs},"buffer_mb_running":{bmr},"restart_pending":{rp},"ingest_alive":{ia},"egress_alive":{ea},"destinations_alive":{dla},"destinations_total":{dlt},"buffer_building":{bb},"configured":{cfg},"obs_url":"{ou}","webhook_set":{ws},"video_codec":"{vc}","audio_codec":"{ac}","multitrack_video":{mtv},"multitrack_audio":{mta},"vertical_present":{vp},"publisher_app":"{pa}","cpu_pct":{cp:.2},"rss_bytes":{rb},"uptime_secs":{up},"publisher_token":{pt},"consumer_lag":{cl},"backpressure":{bp},"safe_cut_pending":{scp},"safe_cut_remaining_ms":{scr},"hold":{hold},"transition_screens_ready":{tsr},"tail_ms":{tail},"compat_warning":{cw},"hotkey_conflicts":[{hkc}],"last_action":{la},"feed":{fd},"rev":{rev},"stats":{{"tags_sent":{ts},"bytes_sent":{bs},"cuts":{cu},"ingest_disconnects":{id},"egress_reconnects":{er},"bitrate_kbps":{br},"video_kbps":{vbr}}},"destinations":[{dl}]}}"#,
+        r#"{{"phase":"{ph}","armed_delay_ms":{ad},"target_delay_ms":{td},"current_delay_ms":{cd},"buffer_fill_ms":{bf},"buffer_target_ms":{btm},"buffer_capacity_ms_est":{bc},"capacity_kbps":{ck},"capacity_measured":{cm},"capacity_short":{cs},"buffer_mb_running":{bmr},"restart_pending":{rp},"ingest_alive":{ia},"egress_alive":{ea},"destinations_alive":{dla},"destinations_total":{dlt},"buffer_building":{bb},"configured":{cfg},"obs_url":"{ou}","webhook_set":{ws},"video_codec":"{vc}","audio_codec":"{ac}","multitrack_video":{mtv},"multitrack_audio":{mta},"vertical_present":{vp},"publisher_app":"{pa}","cpu_pct":{cp:.2},"rss_bytes":{rb},"uptime_secs":{up},"publisher_token":{pt},"consumer_lag":{cl},"backpressure":{bp},"safe_cut_pending":{scp},"safe_cut_remaining_ms":{scr},"hold":{hold},"transition_screens_ready":{tsr},"tail_ms":{tail},"compat_warning":{cw},"hotkey_conflicts":[{hkc}],"last_action":{la},"feed":{fd},"deck_keys":{dk},"rev":{rev},"stats":{{"tags_sent":{ts},"bytes_sent":{bs},"cuts":{cu},"ingest_disconnects":{id},"egress_reconnects":{er},"bitrate_kbps":{br},"video_kbps":{vbr}}},"destinations":[{dl}]}}"#,
         ph = ctrl.phase(),
         // The dock's events list changed: it fetches the list again.
         fd = ctrl.integrations().map_or(0, |h| h.feed.changes()),
@@ -1832,6 +1870,20 @@ fn state_json(
         cl = consumer_lag,
         bp = backpressure,
         dl = dest_list,
+        dk = deck_keys_json(ctrl),
+    )
+}
+
+/// What each deck key shows, by the integration it runs (lit, flashing, a
+/// word, how its last run went), for the Stream Deck plugin. `{}` while
+/// integrations aren't running.
+fn deck_keys_json(ctrl: &Controller) -> String {
+    ctrl.integrations().map_or_else(
+        || "{}".to_string(),
+        |handle| {
+            let now_ms = crate::integrations::twitch::unix_ms();
+            handle.deck_keys.to_json(now_ms).to_json()
+        },
     )
 }
 
@@ -5003,6 +5055,15 @@ fn destinations_json(
             .unwrap_or_else(|| (id.into(), false, 0, 0, 0, 0, 0, 0))
     };
     let readouts = video_readouts(ctrl);
+    let chats = crate::integrations::chats::Config::parse(&s.chats);
+    // The chat each card names: a Kick or YouTube channel, or how many
+    // channels a Restream or custom server reaches.
+    let chat_of = |platform: &str| match platform {
+        "kick" => chats.kick.clone(),
+        "youtube" => chats.youtube.clone(),
+        "restream" | "custom" if !chats.via.is_empty() => chats.via.len().to_string(),
+        _ => String::new(),
+    };
     let mut out = String::from("[");
     for (i, d) in s.destinations.iter().enumerate() {
         if i > 0 {
@@ -5021,7 +5082,7 @@ fn destinations_json(
             ""
         };
         out.push_str(&format!(
-            r#"{{"id":{id},"name":{n},"enabled":{en},"platform":{p},"custom_egress_url":{cu},"custom_egress_url_set":{cus},"twitch_ingest":{ti},"youtube_ingest":{yi},"vod_audio":{va},"vod_audio_inject_eb":{vie},"stream_format":{sf},"audio_track":{at},"vertical_ready":{vr},"vertical_canvas_present":{vcp},"video_res":{vres},"video_codec":{vcod},"stream_key_set":{ks},"url_redacted":{ur},"alive":{al},"bitrate_kbps":{br},"tags_sent":{ts},"bytes_sent":{bs},"cuts":{ct},"reconnects":{rc},"failure":{fl}}}"#,
+            r#"{{"id":{id},"name":{n},"enabled":{en},"platform":{p},"custom_egress_url":{cu},"custom_egress_url_set":{cus},"twitch_ingest":{ti},"youtube_ingest":{yi},"vod_audio":{va},"vod_audio_inject_eb":{vie},"stream_format":{sf},"audio_track":{at},"vertical_ready":{vr},"vertical_canvas_present":{vcp},"video_res":{vres},"video_codec":{vcod},"stream_key_set":{ks},"url_redacted":{ur},"alive":{al},"bitrate_kbps":{br},"tags_sent":{ts},"bytes_sent":{bs},"cuts":{ct},"reconnects":{rc},"failure":{fl},"chat":{chat}}}"#,
             id = json_escape_quoted(&d.id),
             n  = json_escape_quoted(&d.name),
             en = d.enabled,
@@ -5047,6 +5108,7 @@ fn destinations_json(
             ct = cuts,
             rc = reconnects,
             fl = dest_failure_json(ctrl, &d.id),
+            chat = json_escape_quoted(&chat_of(&d.platform)),
         ));
     }
     out.push(']');
@@ -5674,7 +5736,7 @@ fn apply_field_str(s: &mut Settings, key: &str, value: &str) {
 /// instruction: `POST /arm` with no `ms` is a disarm. So a request that was
 /// merely malformed did not fail, it dropped the streamer's delay. Absent is
 /// still `Some(0)` - a POST with no body is ordinary and must keep working.
-fn parse_request_head(head: &str) -> (&str, &str, Option<usize>) {
+pub(crate) fn parse_request_head(head: &str) -> (&str, &str, Option<usize>) {
     let mut lines = head.split("\r\n");
     let first = lines.next().unwrap_or("");
     let mut parts = first.split_whitespace();
@@ -5812,7 +5874,7 @@ fn strip_prefix_icase<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+pub(crate) fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
@@ -5891,6 +5953,9 @@ fn classify_access(method: &str, path: &str) -> Access {
         | ("GET", "/events")
         | ("GET", "/dock")
         | ("GET", "/dock.js")
+        // The chat dock and popout, and what they read: chat lines only.
+        | ("GET", "/chat")
+        | ("GET", "/dock/chat")
         | ("GET", "/docks")
         | ("GET", "/profiles")
         | ("GET", "/platforms")
@@ -5923,7 +5988,11 @@ fn classify_access(method: &str, path: &str) -> Access {
         // on stream already, and skipping the one on now.
         | ("GET", "/dock/events")
         | ("POST", "/dock/events/replay")
-        | ("POST", "/dock/alerts/skip") => Access::Control,
+        | ("POST", "/dock/alerts/skip")
+        // A Stream Deck key that runs an integration: the list to pick
+        // from (ids and names only) and the press, like a hotkey's.
+        | ("GET", "/dock/deck")
+        | ("POST", "/dock/deck/press") => Access::Control,
         ("POST", p) if p.starts_with("/docks/") => Access::Control,
         // GET a saved dock layout (the dock loads its own persisted layout).
         ("GET", p) if p.starts_with("/docks/") => Access::Control,
@@ -5951,6 +6020,14 @@ fn cookie_names(cfg_path: &Path) -> CookieNames {
     }
 }
 
+/// The phone deck's cookie, per config like the dashboard's, so two copies
+/// of the app on one PC never share a phone's pass.
+pub(crate) fn phone_cookie_name(cfg_path: &Path) -> String {
+    let session = cookie_names(cfg_path).session;
+    let id = session.rsplit('_').next().unwrap_or("");
+    format!("ic_phone_{id}")
+}
+
 /// The shared names every earlier build used. Still read, so updating logs
 /// nobody out; a token in them only counts if this copy issued it.
 const LEGACY_SESSION_COOKIE: &str = "ic_session";
@@ -5966,7 +6043,7 @@ fn clear_cookie(name: &str) -> String {
 const DOCK_COOKIE_MAX_AGE_SECS: u32 = 400 * 24 * 60 * 60;
 
 /// Parse the Cookie header into name -> value (`a=b; c=d`).
-fn parse_cookies(head: &str) -> std::collections::HashMap<String, String> {
+pub(crate) fn parse_cookies(head: &str) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     for line in head.split("\r\n") {
         if let Some(v) = strip_prefix_icase(line, "cookie:") {
@@ -6189,7 +6266,7 @@ fn is_loopback(ip: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn write_simple(
+pub(crate) async fn write_simple(
     sock: &mut TcpStream,
     status: &str,
     ctype: &str,
@@ -6269,6 +6346,9 @@ fn json_escape(s: &str) -> String {
 /// as the main dashboard so behavior stays identical. Source lives in
 /// `web/dock.html` - minified at build time (see `build.rs`).
 static DOCK_HTML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dock.html"));
+/// `web/chat.html`: every chat in one view, for an OBS dock, a popout
+/// window or a browser source.
+static CHAT_HTML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chat.html"));
 
 /// Dock logic (widget rendering, gear editor, state polling). Split out of
 /// `dock.html` so the page stays markup+CSS; source in `web/dock.js`,
@@ -6295,6 +6375,14 @@ static OVERLAY_RUNTIME_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ove
 /// Built from `web/i18n/` (see `build.rs`).
 static I18N_EN_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/i18n-en.js"));
 static I18N_ES_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/i18n-es.js"));
+
+/// The strings script (`/i18n.js`) for this setting and browser.
+pub(crate) fn i18n_script(setting: &str, head: &str) -> &'static [u8] {
+    match page_language(setting, head) {
+        "es" => I18N_ES_JS,
+        _ => I18N_EN_JS,
+    }
+}
 
 /// The language the pages show: the one picked in System, or for "auto" the
 /// first one in the browser's `Accept-Language` list that has strings.
@@ -6977,6 +7065,25 @@ mod tests {
         assert_eq!(page_language("auto", &asks("es;q=0, en")), "en");
         assert_eq!(page_language("auto", &asks("de")), "en");
         assert_eq!(page_language("auto", "GET /i18n.js HTTP/1.1\r\n"), "en");
+    }
+
+    /// The phone deck's editor on the PC can change the deck and press its
+    /// keys: a signed-in dashboard only, never the dock token.
+    #[test]
+    fn the_deck_editor_on_the_pc_is_for_a_signed_in_dashboard() {
+        for (method, path) in [
+            ("GET", "/phone/deck"),
+            ("GET", "/phone/deck/events"),
+            ("POST", "/phone/deck/deck"),
+            ("POST", "/phone/deck/press"),
+            ("POST", "/phone/deck/icon"),
+        ] {
+            assert_eq!(
+                classify_access(method, path),
+                Access::Admin,
+                "{method} {path}"
+            );
+        }
     }
 
     /// Reading the overlay feed must never imply being able to drive the
@@ -9074,6 +9181,7 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("GET", "/", Access::Admin),
         ("GET", "/dock", Access::Control),
         ("GET", "/dock.js", Access::Control),
+        ("GET", "/chat", Access::Control),
         ("GET", "/overlay-runtime.js", Access::Admin),
         ("GET", "/integrations.js", Access::Admin),
         ("GET", "/studio.js", Access::Admin),
@@ -9145,6 +9253,9 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("GET", "/dock/events", Access::Control),
         ("POST", "/dock/events/replay", Access::Control),
         ("POST", "/dock/alerts/skip", Access::Control),
+        ("GET", "/dock/deck", Access::Control),
+        ("POST", "/dock/deck/press", Access::Control),
+        ("GET", "/dock/chat", Access::Control),
         ("POST", "/arm", Access::Control),
         ("POST", "/activate", Access::Control),
         ("POST", "/stop", Access::Control),
@@ -9182,6 +9293,9 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("POST", "/integrations", Access::Admin),
         ("POST", "/connections/", Access::Admin),
         ("POST", "/twitch/", Access::Admin),
+        // The Phone deck card: GET /phone holds the one-time code.
+        ("GET", "/phone/", Access::Admin),
+        ("POST", "/phone/", Access::Admin),
     ];
 
     /// The production half of this file, so the tables above are never

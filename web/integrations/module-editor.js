@@ -39,7 +39,7 @@ const Editor = {
     const known = id => S.data.connections.discord.some(c => c.id === id);
     const steps = allSteps(this.d);
     const sel = this.d.handlers[this.sel].trigger;
-    const keyless = this.d.handlers.some(h => h.trigger.type === 'shortcut' && !h.trigger.hotkey && !h.trigger.midi && !h.trigger.token);
+    const keyless = this.d.handlers.some(h => h.trigger.type === 'shortcut' && !shortcutLabel(h.trigger));
     this.chip = steps.some(s => s.type === 'discord' && !known(s.params.connection)) ? 'where'
       : steps.some(s => s.type === 'http' && !s.params.url) ? 'url' : keyless ? 'key'
       : sel.type === 'scene' && !sel.scene ? 'scene' : commandClash(this.d) ? 'cmd' : null;
@@ -446,7 +446,7 @@ const Editor = {
         warn:!!p.image && !MEDIA_REF.test(p.image) && !WEB_LINK.test(p.image)});
       out.push({id:'atime', k:'On screen for', v:(p.seconds || '6') + ' s'});
     }
-    if (t.type === 'shortcut') out.push({id:'key', k:'Starts with', v:shortcutLabel(t) || 'set a key, pad or Stream Deck', warn:!t.hotkey && !t.midi && !t.token});
+    if (t.type === 'shortcut') out.push({id:'key', k:'Starts with', v:shortcutLabel(t) || 'set a key, pad or Stream Deck', warn:!shortcutLabel(t)});
     const action = firstStep(h, 'delay_action');
     if (action) out.push({id:'action', k:'Does', v:lowerFirst(delayActionLabel(action.params, {}))});
     if (t.type === 'chat_activity') out.push({id:'detect', k:'Fires when', v:activitySummary(t), warn:!(t.rules || []).length});
@@ -462,6 +462,7 @@ const Editor = {
       out.push({id:'cmd', k:'Command', v:[t.command].concat(t.aliases || []).join(' '), warn:!!commandClash(d)});
       out.push({id:'who', k:'Who can use it', v:rolesLabel(t.roles)});
     }
+    if ((t.type === 'chat_command' || t.type === 'chat_message') && hasOtherChats(t)) out.push({id:'where', k:'In these chats', v:chatsLabel(t)});
     if (step && step.type === 'chat') out.push({id:'reply', k:'Reply as', v:step.params.as === 'bot' ? 'bot account' : 'your account'});
     if (step && step.type === 'phone') out.push({id:'priority', k:'Priority', v:step.params.priority || 'normal'});
     if (step && step.type === 'dock') out.push({id:'dgroup', k:'Group', v:step.params.group || 'none'});
@@ -617,9 +618,12 @@ const Editor = {
           <div class="dff"><label>Each viewer, at most once every</label>${segHtml([['0', 'no limit'], ['10000', '10 s'], ['30000', '30 s'], ['60000', '1 min']], String(t.user_cooldown_ms || 0), 'set-ucd')}</div>`;
       case 'who':
         return `<div class="ic-label">Who can use it</div>${rolesHtml(t, 'role')}<div class="muted">You can always use your own commands.</div>`;
+      case 'where':
+        return `<div class="ic-label">In these chats</div>${chatsHtml(t, 'chats')}`;
       case 'reply':
         return `<div class="ic-label">Reply as</div>${segHtml([['', 'Your account'], ['bot', 'Bot account']], step.params.as || '', 'set-as')}
           ${t.type.startsWith('chat') ? `<label class="crash-check"><input type="checkbox" data-bind="reply" ${step.params.reply === 'yes' ? 'checked' : ''}><span><span class="crash-check-title">Reply in the viewer's thread</span><span class="muted">Twitch shows it as an answer to their message</span></span></label>` : ''}
+          ${t.type.startsWith('chat') && hasOtherChats(t) ? `<label class="crash-check"><input type="checkbox" data-bind="elsewhere" ${step.params.elsewhere === 'stream' ? 'checked' : ''}><span><span class="crash-check-title">Show it on stream when asked on Kick, YouTube or TikTok</span><span class="muted">Only Twitch lets InstantClone post. It waits out your delay, so it lines up with what viewers see.</span></span></label>` : ''}
           ${S.data.twitch.bot.login ? '' : '<div class="muted">No bot account yet: <a href="#" data-act="conn" data-tab="twitch">connect one</a>, or messages go out as you.</div>'}`;
       case 'light': {
         const light = firstStep(h, 'light');
@@ -689,7 +693,9 @@ const Editor = {
     else if (b === 'command') t.command = el.value.trim().toLowerCase();
     else if (b === 'aliases') t.aliases = el.value.split(/[\s,]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
     else if (b === 'role'){ t.roles = t.roles || {}; t.roles[el.dataset.name] = el.checked; }
+    else if (b === 'chats'){ if (!setChatPlatform(t, el)) return; }
     else if (b === 'reply' && step) step.params.reply = el.checked ? 'yes' : '';
+    else if (b === 'elsewhere' && step) step.params.elsewhere = el.checked ? 'stream' : '';
     else if (b === 'url' && t.type.startsWith('chat') && BOT_SYNTAX.test(el.value)){
       // A pasted bot command: converted once typing pauses, not saved raw.
       this.convertSoon(el.value);
@@ -973,7 +979,7 @@ function commandClashHtml(d){
 function handlerMissing(h){
   const t = h.trigger;
   if (t.type === 'scene' && !t.scene) return 'pick the scene';
-  if (t.type === 'shortcut' && !t.hotkey && !t.midi && !t.token) return 'set a key, pad or Stream Deck';
+  if (t.type === 'shortcut' && !shortcutLabel(t)) return 'set a key, pad or Stream Deck';
   let missing = '';
   const look = steps => (steps || []).forEach(s => {
     if (missing || s.enabled === false) return;
@@ -990,7 +996,7 @@ function stepMissing(s){
   if (s.type === 'discord' && !S.data.connections.discord.some(c => c.id === p.connection)) return 'pick a Discord channel';
   if (s.type === 'http' && !(p.url || '').trim()) return 'set the address';
   if (s.type === 'http' && /BRIDGE-IP|USERNAME/.test(p.url || '')) return 'replace BRIDGE-IP and USERNAME with your bridge\'s';
-  if (s.type === 'phone' && !S.data.connections.phone.topic) return 'connect your phone';
+  if (s.type === 'phone' && !S.data.connections.phone.topic) return 'connect push alerts';
   if (s.type === 'discord' && p.style === 'card' && !['title', 'text', 'fields', 'image', 'above'].some(k => (p[k] || '').trim())) return 'give the card a title or some text';
   if (s.type === 'if' && conditionRows(s).some(r => !r.left.trim())) return 'say what it checks';
   if ((s.type === 'set_var' || s.type === 'counter') && !(p.name || '').trim()) return 'name the value';

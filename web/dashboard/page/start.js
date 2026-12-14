@@ -7,7 +7,6 @@
   fillWizardPlatforms();
   wireAllDisclosures();
   reserveCopyButtons();
-  wireChatDock();
   fillAppMarks();
   await loadConfig();
   langReturnReady();
@@ -19,6 +18,8 @@
   Live.on('overlays', refreshOverlays);
   Live.on('obs', refreshObsSetup);
   Live.on('streamlabs', refreshStreamlabs);
+  Live.on('phone', loadPhoneDeck);
+  loadPhoneDeck();
   checkForUpdate();
   loadWhatsNew();
   checkUpdateOutcome();

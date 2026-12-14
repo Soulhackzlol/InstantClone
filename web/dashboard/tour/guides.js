@@ -36,7 +36,7 @@ function guideCatalog({cat, query} = {}){
   }, 120);
 }
 
-const IG = {tab:'integrations'};
+const IG = {tab:'integrations', sub:'list'};
 const IN_MODAL = {modal:true};
 const GUIDE_FOLDERS = [
   {id:'start', title:'Getting started', guides:[

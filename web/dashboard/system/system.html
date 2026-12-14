@@ -2,13 +2,13 @@
   <div class="tab-head">
     <div>
       <div class="tab-title">System</div>
-      <div class="tab-sub">How InstantClone starts, protects your stream and connects. Press / to find any setting.</div>
+      <div class="tab-sub">How InstantClone starts, protects your stream and connects. Press / on any tab to find a setting, an integration or a tab.</div>
     </div>
-    <!-- Find a setting: matches section titles, their text and the
-         data-find keywords, then opens the right sub-tab. -->
+    <!-- Find anything (system/find-setting.js): settings, the decks,
+         integrations and tabs, then opens the right place. -->
     <div class="sys-find" role="search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="sys-find" type="search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false"
+      <input id="sys-find" type="search" placeholder="Find anything" aria-label="Find anything" autocomplete="off" spellcheck="false"
         role="combobox" aria-expanded="false" aria-controls="sys-find-results" aria-autocomplete="list">
       <kbd class="sys-find-key" aria-hidden="true">/</kbd>
       <div class="sys-find-results" id="sys-find-results" role="listbox" hidden></div>

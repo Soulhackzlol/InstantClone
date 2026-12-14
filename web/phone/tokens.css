@@ -1,0 +1,55 @@
+/* The dashboard's design tokens and atoms (page/tokens.css, page/atoms.css),
+   so the phone deck reads as the same product. Only what this page uses. */
+:root{
+  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",sans-serif;
+  --mono:"Cascadia Mono",Consolas,ui-monospace,"SF Mono",Menlo,monospace;
+  --bg:#07080a;--bg-2:#0c0e12;--surface:#11141a;--surface-2:#171b22;--surface-3:#1f242d;
+  --line:rgba(255,255,255,.10);--line-2:rgba(255,255,255,.18);
+  --fg:oklch(0.97 0.005 230);--fg-2:oklch(0.80 0.012 230);--fg-3:oklch(0.62 0.015 230);--fg-4:oklch(0.50 0.018 230);
+  --accent:oklch(0.82 0.13 220);--accent-ink:#051018;--accent-glow:oklch(0.82 0.13 220 / .22);
+  --live:oklch(0.78 0.18 145);--warn:oklch(0.80 0.17 65);--danger:oklch(0.72 0.21 25);--idle:oklch(0.55 0.015 230);
+  --shadow-1:0 1px 0 rgba(255,255,255,.05) inset,0 1px 2px rgba(0,0,0,.45);
+  --ease-out:cubic-bezier(.2,.7,.2,1);
+  --tint:var(--accent);
+  /* Room for the phone's own bars (notch, home indicator). */
+  --safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{color-scheme:dark;height:100%}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overscroll-behavior:none}
+body{height:100%;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button,input{font-family:inherit;color:inherit}
+input{-webkit-user-select:text;user-select:text}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid color-mix(in oklch,var(--accent) 60%,transparent);outline-offset:2px}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+.ic-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;
+  padding:10px 16px;border-radius:12px;border:1px solid var(--line-2);background:var(--surface-3);
+  color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;
+  transition:transform .15s var(--ease-out),background .15s var(--ease-out),border-color .15s var(--ease-out)}
+.ic-btn:active{transform:scale(.96);transition-duration:.08s}
+.ic-btn:disabled{opacity:.5;cursor:default}
+.ic-btn-primary{background:linear-gradient(180deg,color-mix(in oklch,#fff 14%,var(--accent)),var(--accent));
+  color:var(--accent-ink);border-color:transparent;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 0 0 1px color-mix(in oklch,var(--accent) 60%,transparent),0 8px 26px -6px var(--accent-glow)}
+.ic-btn-ghost{background:transparent;border-color:var(--line);color:var(--fg-2)}
+.ic-btn-danger{background:color-mix(in oklch,var(--danger) 18%,var(--bg-2));color:var(--danger);
+  border-color:color-mix(in oklch,var(--danger) 50%,var(--line))}
+.ic-input{width:100%;min-height:46px;padding:10px 12px;border-radius:12px;background-color:var(--bg-2);
+  border:1px solid var(--line);color:var(--fg);font-size:16px;outline:none;
+  transition:border-color .2s var(--ease-out),box-shadow .25s var(--ease-out)}
+.ic-input:focus{border-color:color-mix(in oklch,var(--tint) 80%,transparent);background-color:var(--surface);
+  box-shadow:0 0 0 3px color-mix(in oklch,var(--tint) 20%,transparent)}
+.ic-input::placeholder{color:var(--fg-4)}
+.ic-label{font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--fg-2)}
+.sub-tabs{display:flex;gap:2px;padding:4px;background:var(--surface-2);border:1px solid var(--line);border-radius:11px}
+.sub-tab{appearance:none;flex:1 1 auto;min-width:0;min-height:36px;padding:6px 8px;border:0;border-radius:8px;background:transparent;
+  color:var(--fg-3);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:color .2s var(--ease-out),background .2s var(--ease-out)}
+.sub-tab.on{color:var(--fg);background:var(--surface-3);box-shadow:inset 0 0 0 1px var(--line-2)}
+.ig-switch{appearance:none;flex:0 0 44px;width:44px;height:26px;border-radius:999px;border:0;padding:3px;background:var(--line);cursor:pointer;transition:background .2s}
+.ig-switch span{display:block;width:20px;height:20px;border-radius:50%;background:var(--fg);opacity:.7;transition:margin .2s var(--ease-out)}
+.ig-switch.on{background:var(--accent)}
+.ig-switch.on span{margin-left:18px;background:#06121a;opacity:1}

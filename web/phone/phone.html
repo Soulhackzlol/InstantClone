@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Phone deck</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#07080a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Phone deck">
+<script src="/i18n.js"></script>
+<style>
+<!-- include tokens.css -->
+<!-- include deck.css -->
+<!-- include sheets.css -->
+</style>
+</head>
+<body>
+<div class="app" id="app" hidden>
+  <header class="hd">
+    <div class="hd-l">
+      <span class="mark" aria-hidden="true">IC</span>
+      <div class="hd-t"><small id="hd-edit" hidden>Editing</small><b>Phone deck</b></div>
+    </div>
+    <div class="hd-r">
+      <span class="conn" id="conn" role="status"><i></i><span>Connected</span></span>
+      <button class="hbtn" id="edit-btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"></path></svg><span>Edit</span></button>
+    </div>
+  </header>
+  <div class="rd" id="rd" role="status"><i></i><b id="rd-word">LIVE</b><span class="rd-num" id="rd-num"></span><span class="rd-sub" id="rd-sub"></span><span class="dl-bar off" id="rd-bar"><i></i></span></div>
+  <div class="deck" id="deck"><div class="canvas" id="canvas"></div></div>
+  <div class="bar ebar" id="ebar">
+    <span class="hint" id="ebar-hint">Drag to move, tap to change.</span>
+    <button class="ic-btn ic-btn-ghost" id="look-btn" type="button">Look</button>
+    <button class="ic-btn ic-btn-primary" id="add-btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add</button>
+  </div>
+  <nav class="bar tabbar" id="tabbar" aria-label="Deck tabs"></nav>
+</div>
+<div class="screen" id="screen" hidden></div>
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+<!-- include icons.js -->
+<!-- include state.js -->
+<!-- include tiles.js -->
+<!-- include deck.js -->
+<!-- include edit.js -->
+<!-- include sheets.js -->
+<!-- include screens.js -->
+<!-- include boot.js -->
+</script>
+</body>
+</html>

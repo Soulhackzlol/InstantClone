@@ -65,6 +65,7 @@ mod midi;
 #[cfg(test)]
 mod minify;
 mod obs_register;
+mod phone;
 // Build-time only (build.rs includes it); here so its rules are tested.
 #[cfg(test)]
 mod pieced;
@@ -644,6 +645,10 @@ fn main() -> std::io::Result<()> {
             let settings = tx.clone();
             move || web::outside_snapshot(&settings)
         }));
+
+        // The phone deck: off until switched on in the dashboard, or on at
+        // once when a remembered phone keeps it on.
+        phone::start(ctrl.clone(), tx.clone(), cfg_path.clone());
 
         let ingest_sup = tokio::spawn(supervise_ingest(rx.clone(), ctrl.clone()));
         let egress_sup = tokio::spawn(supervise_egress(rx.clone(), ctrl.clone()));

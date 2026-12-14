@@ -1,4 +1,4 @@
-// The three keys: what each one shows for the current state, and what a
+// The four keys: what each one shows for the current state, and what a
 // press does. A press is decided from the same view the face was drawn
 // from, so the key always does what its bottom line says.
 //
@@ -10,6 +10,10 @@
 //   cutTotalMs      that countdown's starting value, for its meter
 //   pulse           0..1 breath for a key waiting on you; absent on decks
 //                   that can't take a steady redraw (see MOTION)
+//   state.deck_keys what each Integration key shows, by integration id
+//                   (src/integrations/deck.rs): lit, color, label, outcome
+//   runnable        what Integration keys can run, by id: { name, enabled },
+//                   or null before it loaded
 //
 // A face says what the key means, not how it looks: which state colour it
 // carries (live, filling, cut, accent) and where. The theme draws it (see
@@ -23,7 +27,16 @@ const ACTION = {
   delay: 'com.s1moscs.instantclone.delay',
   cut: 'com.s1moscs.instantclone.cut',
   cutAfter: 'com.s1moscs.instantclone.cutafter',
+  integration: 'com.s1moscs.instantclone.integration',
 };
+
+// The phone deck's named key colours (web/phone/icons.js), so a key lit
+// green on the phone is the same green here.
+const DECK_COLORS = {
+  cyan: '#48d7fe', violet: '#b394ff', amber: '#ffa326', green: '#61d46a', pink: '#fe7fc0', red: '#ff605d',
+};
+// How a run started from a key went, in the words a key has room for.
+const OUTCOME_WORDS = { ok: 'done', failed: 'didntWork', busy: 'busy', cooldown: 'tooSoon', off: 'offOnPc' };
 
 const DEFAULT_SECONDS = 30;
 const MAX_SECONDS = 3600;
@@ -50,12 +63,20 @@ function isReady(view) {
  */
 function blockedFace(view, value) {
   const w = view.words;
-  if (view.status === 'closed') return { id: 'closed', label: w.closed, value: 'IC', valueMuted: true, caption: w.openApp };
-  if (view.status === 'auth') return { id: 'auth', label: w.password, value: 'IC', valueMuted: true, caption: w.pasteLink };
-  if (!view.state) return { id: 'connecting', value: '…', valueMuted: true };
+  const offline = connectionFace(view);
+  if (offline) return offline;
   if (!view.state.ingest_alive) {
     return { id: 'offair', label: w.offAir, dot: 'muted', value, valueMuted: true, caption: w.obsNotLive };
   }
+  return null;
+}
+
+/** Faces while InstantClone can't be reached; null once it can. */
+function connectionFace(view) {
+  const w = view.words;
+  if (view.status === 'closed') return { id: 'closed', label: w.closed, value: 'IC', valueMuted: true, caption: w.openApp };
+  if (view.status === 'auth') return { id: 'auth', label: w.password, value: 'IC', valueMuted: true, caption: w.pasteLink };
+  if (!view.state) return { id: 'connecting', value: '…', valueMuted: true };
   return null;
 }
 
@@ -174,10 +195,62 @@ function cutAfterPress(_settings, view) {
   return { refuse: true };
 }
 
+/** A deck colour name or #rrggbb as #rrggbb; blank for the theme's own. */
+function deckColor(name) {
+  if (DECK_COLORS[name]) return DECK_COLORS[name];
+  return /^#[0-9a-f]{6}$/i.test(name || '') ? name : '';
+}
+
+/** What InstantClone says an Integration key shows (see deck_keys above). */
+function integrationLook(settings, view) {
+  const looks = (view.state && view.state.deck_keys) || {};
+  return (settings && settings.id && looks[settings.id]) || {};
+}
+
+/**
+ * An Integration key: the integration's name and a bolt. Its Deck key
+ * steps light it (in their colour), put a word under it or flash it; a
+ * toggle says on while lit. Integrations run whether OBS is live or not.
+ */
+function integrationFace(settings, view) {
+  const w = view.words;
+  const offline = connectionFace(view);
+  if (offline) return { ...offline, value: undefined, glyph: 'bolt' };
+  if (!settings.id) return { id: 'ig-unset', label: w.integration, glyph: 'bolt', valueMuted: true, caption: w.pickOne };
+  // Deleted, or no longer started by A button: nothing to run.
+  const known = view.runnable ? view.runnable[settings.id] : undefined;
+  const name = (known && known.name) || settings.name || w.integration;
+  if (view.runnable && !known) {
+    return { id: 'ig-gone', label: name, labelAsTyped: true, glyph: 'bolt', valueMuted: true, caption: w.pickAgain };
+  }
+  if (known && !known.enabled) {
+    return { id: 'ig-off', label: name, labelAsTyped: true, glyph: 'bolt', valueMuted: true, caption: w.offOnPc };
+  }
+  const look = integrationLook(settings, view);
+  const outcome = OUTCOME_WORDS[look.outcome];
+  const isFailure = Boolean(outcome) && look.outcome !== 'ok';
+  const toggleWord = settings.toggle && look.lit ? w.isOn : '';
+  const caption = look.label || (outcome ? w[outcome] : toggleWord);
+  const face = { label: name, labelAsTyped: name !== w.integration, glyph: 'bolt', caption,
+    keyColor: deckColor(look.color) };
+  // On a lit key the warning stays in the key's own ink: red on a colour is hard to read.
+  if (isFailure) Object.assign(face, { urgent: true, captionTone: look.lit ? undefined : 'cut' });
+  if (look.lit) return { ...face, id: 'ig-lit', solid: face.keyColor ? 'key' : 'accent' };
+  return { ...face, id: 'ig-idle', captionStrong: Boolean(look.label) };
+}
+
+/** Run the key's integration; a toggle key flips it on InstantClone's side. */
+function integrationPress(settings, view) {
+  if (view.status !== 'online' || !settings.id) return { refuse: true };
+  const form = { id: settings.id, label: settings.name || '', toggle: settings.toggle ? 'yes' : '' };
+  return { path: '/dock/deck/press', form };
+}
+
 const BEHAVIOUR = {
   [ACTION.delay]: { face: delayFace, press: delayPress },
   [ACTION.cut]: { face: cutFace, press: cutPress },
   [ACTION.cutAfter]: { face: cutAfterFace, press: cutAfterPress },
+  [ACTION.integration]: { face: integrationFace, press: integrationPress },
 };
 
 /** True when faces for this view move on their own (need frames). */
@@ -188,4 +261,4 @@ function isAnimating(view) {
   return state.phase === 'preparing' || isBreathing || Boolean(state.safe_cut_pending);
 }
 
-module.exports = { ACTION, BEHAVIOUR, keySeconds, needsConfirm, isAnimating };
+module.exports = { ACTION, BEHAVIOUR, keySeconds, needsConfirm, isAnimating, integrationLook };

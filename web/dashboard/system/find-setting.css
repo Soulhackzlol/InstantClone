@@ -21,11 +21,17 @@
 .sys-find-option span{font-size:11.5px;color:var(--fg-4);white-space:nowrap}
 .sys-find-option:hover,.sys-find-option[aria-selected="true"]{background:var(--surface-3)}
 .sys-find-empty{padding:10px;font-size:12.5px;color:var(--fg-3)}
+/* The same search over any other tab, opened with "/". */
+.find-pop{position:fixed;inset:0;z-index:70;display:flex;justify-content:center;align-items:flex-start;padding-top:14vh;
+  background:rgba(4,6,9,.55);animation:fadeIn .15s var(--ease-out)}
+.find-pop[hidden]{display:none}
+.find-pop .sys-find{width:min(560px,calc(100% - 32px));margin:0}
+.find-pop .sys-find input{height:48px;font-size:15px;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
 /* The section a search landed on glows briefly. */
 .sys-found{animation:sysFound 1.6s var(--ease-out)}
 @keyframes sysFound{0%,35%{box-shadow:0 0 0 2px var(--accent)}100%{box-shadow:0 0 0 2px transparent}}
 @media (max-width:640px){.sys-find{width:100%}}
-@media (prefers-reduced-motion: reduce){.sys-found,.sys-find-results,.sys-foot{animation:none}}
+@media (prefers-reduced-motion: reduce){.sys-found,.sys-find-results,.sys-foot,.find-pop{animation:none}}
 .sys-about-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media (max-width:680px){.sys-about-grid{grid-template-columns:1fr}}
 .sys-about-card{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:14px}

@@ -345,7 +345,7 @@ fn unescape_tag(v: &str) -> String {
     out
 }
 
-fn chat_message(line: &Line) -> Option<ChatMessage> {
+pub(crate) fn chat_message(line: &Line) -> Option<ChatMessage> {
     if line.trailing.is_empty() {
         return None;
     }

@@ -14,7 +14,7 @@ import { readWebFile, sourceOf } from './web-files.mjs';
 const WEB = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const REPO = path.dirname(WEB);
 /** The pages the translator runs on, and the scripts they load. */
-export const PAGES = ['index.html', 'dock.html', 'dock.js', 'integrations.js', 'studio.js'];
+export const PAGES = ['index.html', 'dock.html', 'dock.js', 'integrations.js', 'studio.js', 'phone.html', 'chat.html'];
 const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rarr: '→', larr: '←', middot: '·', hellip: '…', times: '×', mdash: '-', ndash: '-',
   le: '≤', ge: '≥', uarr: '↑', darr: '↓', minus: '−', ensp: ' ' };

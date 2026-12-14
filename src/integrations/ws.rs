@@ -1,6 +1,7 @@
-//! A minimal WebSocket client (RFC 6455) for the two servers integrations
-//! talk to: OBS's own (plain, on this PC) and Twitch EventSub (over TLS).
-//! Text frames only, no extensions, every frame we send masked.
+//! A minimal WebSocket client (RFC 6455) for the servers integrations
+//! talk to: OBS's own (plain, on this PC), Twitch EventSub and the chats
+//! of other platforms (over TLS). No extensions, every frame we send
+//! masked.
 //!
 //! `peer` names the server in errors ("lost OBS: ...", "Twitch sent too
 //! much at once"), so each caller's messages read as its own.
@@ -13,6 +14,8 @@ pub const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 /// One whole message from the server.
 pub enum Message {
     Text(String),
+    /// Bytes as they came (TikTok's chat speaks protobuf).
+    Binary(Vec<u8>),
     /// A ping, to answer with a pong carrying this payload.
     Ping(Vec<u8>),
     /// The server closed the connection; the payload starts with its code.
@@ -28,15 +31,26 @@ pub async fn handshake(
     protocol: Option<&str>,
     peer: &str,
 ) -> Result<(), String> {
-    let (host, path) = target;
-    let mut key = [0u8; 16];
-    crate::crypto::os_random(&mut key);
     let protocol = protocol.map_or(String::new(), |p| {
         format!("Sec-WebSocket-Protocol: {p}\r\n")
     });
+    handshake_with(stream, target, &protocol, peer).await
+}
+
+/// The opening HTTP Upgrade with more headers: `headers` is whole
+/// `Name: value\r\n` lines (a cookie, an origin), or empty.
+pub async fn handshake_with(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    target: (&str, &str),
+    headers: &str,
+    peer: &str,
+) -> Result<(), String> {
+    let (host, path) = target;
+    let mut key = [0u8; 16];
+    crate::crypto::os_random(&mut key);
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-         Sec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n{protocol}\r\n",
+         Sec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n{headers}\r\n",
         base64(&key)
     );
     stream
@@ -70,6 +84,8 @@ pub async fn read_message(
     peer: &str,
 ) -> Result<Message, String> {
     let mut message = Vec::new();
+    // What the message's first frame said it is: a continuation carries 0.
+    let mut binary = false;
     loop {
         let (fin, opcode, payload) = read_frame(stream, peer).await?;
         match opcode {
@@ -78,7 +94,13 @@ pub async fn read_message(
                 if message.len() + payload.len() > MAX_MESSAGE {
                     return Err(format!("{peer} sent too much at once"));
                 }
+                if opcode != 0 {
+                    binary = opcode == 2;
+                }
                 message.extend_from_slice(&payload);
+                if fin && binary {
+                    return Ok(Message::Binary(message));
+                }
                 if fin {
                     return Ok(Message::Text(
                         String::from_utf8_lossy(&message).into_owned(),

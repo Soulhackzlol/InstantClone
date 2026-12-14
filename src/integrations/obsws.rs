@@ -4,7 +4,8 @@
 //! or stops, a replay is saved or a source is muted. OBS steps ask it to
 //! switch a scene, show or hide a source, change a text source, record,
 //! save the replay buffer, mute, switch a filter, play media or press one
-//! of OBS's hotkeys.
+//! of OBS's hotkeys. The phone deck's mixer reads each source's volume
+//! and mute from it, and sets them.
 //!
 //! Only scene, source, filter and output events are asked for, and OBS is
 //! only asked to do what an OBS step says. The address, port and password
@@ -43,9 +44,14 @@ const FILTER_EVENTS: u32 = 1 << 5;
 const OUTPUT_EVENTS: u32 = 1 << 6;
 /// A filter list's request id is this and the source's name.
 const FILTERS_ID: &str = "filters:";
+/// A source's volume and mute requests: this and the source's name.
+const VOLUME_ID: &str = "volume:";
+const MUTE_ID: &str = "mute:";
 /// OBS's own Screenshot hotkey: it saves to OBS's recording folder.
 pub const SCREENSHOT_HOTKEY: &str = "OBSBasic.Screenshot";
 const DEFAULT_PORT: u16 = 4455;
+/// The loudest the mixer sets a source: 0 dB, the top of OBS's own fader.
+const MAX_VOLUME_MUL: f64 = 1.0;
 
 /// What the dashboard shows about the connection.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,6 +68,19 @@ pub struct Status {
     /// The hotkeys a step can press by name (see `pressable_hotkeys`).
     pub hotkeys: Vec<String>,
     pub current: String,
+    /// Each source with sound, by its name: what the mixer shows.
+    pub audio: BTreeMap<String, Audio>,
+    /// Whether a mixer has asked for sound: until then no source's volume
+    /// is read, so OBS isn't asked twice per source for nothing.
+    pub audio_wanted: bool,
+}
+
+/// One source's sound, as OBS's mixer has it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Audio {
+    pub muted: bool,
+    /// OBS's volume as a multiplier: 1.0 is the source as it comes in.
+    pub mul: f64,
 }
 
 impl Status {
@@ -145,6 +164,10 @@ pub enum Action {
         filter: String,
         enabled: Option<bool>,
     },
+    /// Set a source's volume, as a multiplier (1.0 is 0 dB).
+    Volume { source: String, mul: f64 },
+    /// Read every source's volume and mute now: a mixer just appeared.
+    ReadAudio,
     /// Play a media source from the start (`true`), or stop it.
     Media { source: String, play: bool },
     /// Press one of OBS's hotkeys by name, bound to keys or not.
@@ -452,6 +475,13 @@ impl Link<'_> {
                 Follow::Nothing => Ok(()),
                 Follow::Lists => self.request_lists().await,
                 Follow::Filters(names) => self.request_filters(&names).await,
+                Follow::Inputs(names) => {
+                    self.request_filters(&names).await?;
+                    if self.status.lock().audio_wanted {
+                        self.request_audio(&names).await?;
+                    }
+                    Ok(())
+                }
             },
         }
     }
@@ -469,6 +499,19 @@ impl Link<'_> {
             let data = json::obj([("sourceName", json::str(name))]);
             let id = format!("{FILTERS_ID}{name}");
             send_request(self.writer, "GetSourceFilterList", &id, data).await?;
+        }
+        Ok(())
+    }
+
+    /// Ask each source's volume and mute; sources without sound answer
+    /// no, and stay out of the mixer.
+    async fn request_audio(&mut self, names: &[String]) -> Result<(), String> {
+        for name in names {
+            let data = json::obj([("inputName", json::str(name))]);
+            let volume_id = format!("{VOLUME_ID}{name}");
+            send_request(self.writer, "GetInputVolume", &volume_id, data.clone()).await?;
+            let mute_id = format!("{MUTE_ID}{name}");
+            send_request(self.writer, "GetInputMute", &mute_id, data).await?;
         }
         Ok(())
     }
@@ -538,6 +581,17 @@ impl Link<'_> {
                 filter,
                 enabled,
             } => self.switch_filter(source, filter, *enabled).await,
+            Action::Volume { source, mul } => {
+                let data = json::obj([
+                    ("inputName", json::str(source)),
+                    ("inputVolumeMul", Value::Num(mul.clamp(0.0, MAX_VOLUME_MUL))),
+                ]);
+                self.call("SetInputVolume", data).await.map(drop)
+            }
+            Action::ReadAudio => {
+                let names = self.status.lock().sources.clone();
+                self.request_audio(&names).await
+            }
             Action::Media { source, play } => {
                 let action = if *play {
                     "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART"
@@ -831,6 +885,8 @@ enum Follow {
     Lists,
     /// The filters of these sources or scenes.
     Filters(Vec<String>),
+    /// The filters, volume and mute of these sources.
+    Inputs(Vec<String>),
 }
 
 /// Follow one message from OBS.
@@ -853,6 +909,20 @@ async fn handle_message(
                 status.lock().filters.insert(name.to_string(), list);
                 return Follow::Nothing;
             }
+            if let Some(name) = id.strip_prefix(VOLUME_ID) {
+                let mul = data
+                    .get("inputVolumeMul")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0);
+                status.lock().audio.entry(name.to_string()).or_default().mul = mul;
+                return Follow::Nothing;
+            }
+            if let Some(name) = id.strip_prefix(MUTE_ID) {
+                if let Some(audio) = status.lock().audio.get_mut(name) {
+                    audio.muted = data.bool_or("inputMuted", false);
+                }
+                return Follow::Nothing;
+            }
             match id {
                 "scenes" => {
                     let current = data.str_or("currentProgramSceneName", "").to_string();
@@ -872,8 +942,9 @@ async fn handle_message(
                     let sources = names(data, "inputs", "inputName", false);
                     let mut s = status.lock();
                     s.sources = sources.clone();
+                    s.audio.retain(|name, _| sources.contains(name));
                     forget_gone_filters(&mut s);
-                    Follow::Filters(sources)
+                    Follow::Inputs(sources)
                 }
                 "hotkeys" => {
                     status.lock().hotkeys = pressable_hotkeys(data);
@@ -915,16 +986,23 @@ async fn handle_event(
         "ReplayBufferSaved" => {
             Event::new(EventKind::ObsReplaySaved).with("file", data.str_or("savedReplayPath", ""))
         }
-        "InputMuteStateChanged" => Event::new(EventKind::ObsMuteChanged)
-            .with("obs_source", data.str_or("inputName", ""))
-            .with(
-                "muted",
-                if data.bool_or("inputMuted", false) {
-                    "yes"
-                } else {
-                    "no"
-                },
-            ),
+        "InputVolumeChanged" => {
+            let mul = data.get("inputVolumeMul").and_then(Value::as_f64);
+            let mut s = status.lock();
+            if let (Some(audio), Some(mul)) = (s.audio.get_mut(data.str_or("inputName", "")), mul) {
+                audio.mul = mul;
+            }
+            return Follow::Nothing;
+        }
+        "InputMuteStateChanged" => {
+            let muted = data.bool_or("inputMuted", false);
+            if let Some(audio) = status.lock().audio.get_mut(data.str_or("inputName", "")) {
+                audio.muted = muted;
+            }
+            Event::new(EventKind::ObsMuteChanged)
+                .with("obs_source", data.str_or("inputName", ""))
+                .with("muted", if muted { "yes" } else { "no" })
+        }
         _ => return Follow::Nothing,
     };
     let _ = news.send(ObsNews::Happened(happened)).await;
@@ -1059,6 +1137,7 @@ async fn read_message(stream: &mut (impl AsyncRead + Unpin)) -> Result<Incoming,
         ws::Message::Text(text) => json::parse(&text)
             .map(Incoming::Json)
             .map_err(|_| "OBS sent something unreadable".to_string()),
+        ws::Message::Binary(_) => Err("OBS sent something unreadable".to_string()),
         ws::Message::Ping(payload) => Ok(Incoming::Ping(payload)),
         ws::Message::Close(payload) => Err(close_reason(&payload)),
     }
@@ -1217,7 +1296,7 @@ mod tests {
         );
         assert_eq!(
             handle_message(&inputs, &status, &news).await,
-            Follow::Filters(vec!["Cam".into(), "Title".into()])
+            Follow::Inputs(vec!["Cam".into(), "Title".into()])
         );
         let blur = json::parse(
             r#"{"op":7,"d":{"requestId":"filters:Cam","requestStatus":{"result":true},"responseData":{"filters":[{"filterName":"Blur"}]}}}"#,
@@ -1236,6 +1315,55 @@ mod tests {
             Some(&["Blur".to_string()][..])
         );
         assert!(matches!(heard.recv().await, Some(ObsNews::Current(name)) if name == "Game"));
+    }
+
+    #[tokio::test]
+    async fn sources_with_sound_land_in_the_mixer_and_follow_obs() {
+        let status = Arc::new(Mutex::new(Status::default()));
+        let (news, _heard) = mpsc::channel(4);
+        let message = |text: &str| json::parse(text).unwrap();
+        let volume = message(
+            r#"{"op":7,"d":{"requestId":"volume:Mic","requestStatus":{"result":true},"responseData":{"inputVolumeMul":0.5,"inputVolumeDb":-6.0}}}"#,
+        );
+        let mute = message(
+            r#"{"op":7,"d":{"requestId":"mute:Mic","requestStatus":{"result":true},"responseData":{"inputMuted":true}}}"#,
+        );
+        let no_sound = message(
+            r#"{"op":7,"d":{"requestId":"volume:Title","requestStatus":{"result":false,"code":604}}}"#,
+        );
+        for m in [&volume, &mute, &no_sound] {
+            handle_message(m, &status, &news).await;
+        }
+        let expected = Audio {
+            muted: true,
+            mul: 0.5,
+        };
+        assert_eq!(status.lock().audio.get("Mic"), Some(&expected));
+        assert!(
+            !status.lock().audio.contains_key("Title"),
+            "no sound, no fader"
+        );
+        let louder = message(
+            r#"{"op":5,"d":{"eventType":"InputVolumeChanged","eventData":{"inputName":"Mic","inputVolumeMul":0.8}}}"#,
+        );
+        let unmuted = message(
+            r#"{"op":5,"d":{"eventType":"InputMuteStateChanged","eventData":{"inputName":"Mic","inputMuted":false}}}"#,
+        );
+        handle_message(&louder, &status, &news).await;
+        handle_message(&unmuted, &status, &news).await;
+        let expected = Audio {
+            muted: false,
+            mul: 0.8,
+        };
+        assert_eq!(status.lock().audio.get("Mic"), Some(&expected));
+        let inputs = message(
+            r#"{"op":7,"d":{"requestId":"inputs","requestStatus":{"result":true},"responseData":{"inputs":[{"inputName":"Cam"}]}}}"#,
+        );
+        handle_message(&inputs, &status, &news).await;
+        assert!(
+            status.lock().audio.is_empty(),
+            "a removed source leaves the mixer"
+        );
     }
 
     #[tokio::test]

@@ -50,6 +50,15 @@ window.Integrations = {
     if (!S.data && !(await load())) return;
     Stage.edit(what, '');
   },
+  // For Find anything: every integration's name, read once if need be.
+  async names(){
+    if (!S.data) await load();
+    return ((S.data && S.data.integrations) || []).map(i => ({id:i.id, name:i.name}));
+  },
+  open(id){
+    const found = S.data && S.data.integrations.find(i => i.id === id);
+    if (found) openEditor(found);
+  },
   // For the Studio's pickers: your goals and timers, read once if need be.
   async tracking(){
     if (!S.data) await load();
@@ -74,7 +83,17 @@ window.Integrations = {
   async addTwitchAlerts(){
     if (!S.data && !(await load())) return;
     showTab('integrations');
+    showSubTab('integrations', 'list');
     await addFrom({preset:'twitch_alerts'}, true);
+  },
+  // Connections > Chats, from the OBS tab and a destination's chat line.
+  // `edit`: the platform whose channel to ask for at once.
+  async chats(edit){
+    if (!S.data && !(await load())) return;
+    showTab('integrations');
+    Chats.editing = edit || null;
+    Conn.open('chats');
+    if (edit) focusField('ch-own-' + edit);
   },
   // What the quick guides (tour/guides.js) ask about and do.
   guide:{

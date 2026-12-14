@@ -38,6 +38,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Longest single wait a step may ask for.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
+/// Longest a Deck key step keeps a key lit or labelled (a day).
+const DECK_KEY_MAX_S: f64 = 86_400.0;
 /// Longest wait a value from a template (chat, a web call, an event) can
 /// ask for: a viewer typing a huge number must not hold the integration for
 /// an hour. Three minutes is Twitch's longest ad break, so a wait can last
@@ -50,6 +52,12 @@ const MAX_REMEMBERED_MESSAGES: usize = 500;
 const DELAY_POLL: Duration = Duration::from_millis(200);
 /// Chat messages are cut to Twitch's limit.
 const MAX_CHAT_LEN: usize = 500;
+/// Answers shown on stream for chats InstantClone can't post in share one
+/// gap, so a busy Kick chat can't fill the screen.
+const ON_STREAM_ANSWER_GAP_MS: u64 = 10_000;
+const ON_STREAM_ANSWER_SECONDS: u64 = 8;
+/// When the last such answer went on stream (Unix ms).
+static LAST_ON_STREAM_ANSWER: AtomicU64 = AtomicU64::new(0);
 /// Counters are all saved in one file, rewritten on every change.
 const MAX_COUNTERS: usize = 5000;
 const MAX_COUNTER_NAME: usize = 100;
@@ -98,6 +106,8 @@ pub struct RunEnv {
     pub discord_turns: Arc<DiscordTurns>,
     /// This stream's timeline, shared by every integration.
     pub timeline: Arc<crate::sync::Mutex<Timeline>>,
+    /// How phone deck keys look, as Deck key steps set it.
+    pub deck_keys: Arc<super::deck::KeyStates>,
     /// Report something a step did (a timeline line) as an event of its
     /// own, for other integrations to react to. Never blocks.
     pub emit: Box<dyn Fn(Event) + Send + Sync>,
@@ -466,6 +476,7 @@ impl Runner {
             StepKind::Goal => self.goal(step),
             StepKind::Overlay => self.overlay(step),
             StepKind::Dock => self.dock(step),
+            StepKind::DeckKey => self.deck_key(step),
             StepKind::EditText => self.edit_text(step),
             StepKind::Timeline => self.timeline(step),
             StepKind::Obs => self.obs(step).await,
@@ -820,6 +831,9 @@ impl Runner {
     }
 
     async fn chat(&mut self, step: &Step) {
+        if let Some(asked_in) = self.asked_elsewhere() {
+            return self.answer_elsewhere(step, &asked_in).await;
+        }
         let text = match chat_command_of(step.param("text")) {
             // `/me` is the one command chat still runs itself.
             Some(("me", words)) => {
@@ -853,6 +867,66 @@ impl Runner {
             Ok(()) => self.record("Twitch chat", StepStatus::Ok, shown),
             Err(e) => self.record("Twitch chat", StepStatus::Failed, e),
         }
+    }
+
+    /// Where the run's chat message was typed, when that isn't the
+    /// streamer's Twitch chat (the only one InstantClone posts in).
+    fn asked_elsewhere(&self) -> Option<String> {
+        if let Some(channel) = self.ctx.vars.get("chat_channel") {
+            return Some(format!("{channel}'s chat"));
+        }
+        match self.ctx.vars.get("platform").map(String::as_str) {
+            None | Some("twitch") => None,
+            Some(platform) => Some(format!("{} chat", super::chat_log::platform_name(platform))),
+        }
+    }
+
+    /// A chat step for a message typed where InstantClone can't post:
+    /// skipped, or shown on stream when the step says so. An extra chat is
+    /// someone else's, so it is never answered.
+    async fn answer_elsewhere(&mut self, step: &Step, asked_in: &str) {
+        let label = "Twitch chat";
+        if self.ctx.vars.contains_key("chat_channel") {
+            let why = format!("asked in {asked_in}, which isn't yours to answer in");
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        if step.param("elsewhere") != "stream" {
+            let why = format!("asked in {asked_in}, where InstantClone can't post");
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        let raw = step.param("text");
+        if chat_command_of(raw).is_some_and(|(name, _)| name != "me") {
+            let why = format!("Twitch commands don't apply to {asked_in}");
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        let raw = raw.trim_start().strip_prefix("/me ").unwrap_or(raw);
+        let text = safe_chat_text(&self.fill_text(raw));
+        if text.is_empty() {
+            return self.record(label, StepStatus::Skipped, "the message came out empty");
+        }
+        let label = "On stream";
+        if self.dry(label, text.clone()) {
+            return;
+        }
+        if self.ctx.test {
+            let would = format!("would show \"{text}\" on stream after your delay");
+            return self.record(label, StepStatus::Skipped, would);
+        }
+        // After the delay, so it lines up with what viewers see.
+        let delay = Duration::from_millis(u64::from(self.host.live().delay_ms)).min(MAX_WAIT);
+        let due = self.started + delay;
+        tokio::time::sleep_until(due.into()).await;
+        let now = super::twitch::unix_ms();
+        let last = LAST_ON_STREAM_ANSWER.load(Ordering::Relaxed);
+        if now.saturating_sub(last) < ON_STREAM_ANSWER_GAP_MS {
+            let why = "another answer went on stream moments ago";
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        LAST_ON_STREAM_ANSWER.store(now, Ordering::Relaxed);
+        let user = self.ctx.vars.get("user").cloned().unwrap_or_default();
+        let card = alerts::Card::plain(&user, &text, ON_STREAM_ANSWER_SECONDS);
+        self.host.overlay(card);
+        self.record(label, StepStatus::Ok, text);
     }
 
     /// A chat step that starts with a Twitch command: its words filled in,
@@ -1187,6 +1261,51 @@ impl Runner {
         };
         self.host.dock_event(&self.fill(step, "group"), &text, card);
         self.record("Dock event", StepStatus::Ok, text);
+    }
+
+    /// Light, flash or relabel the phone deck keys that run this
+    /// integration. A test does it too, so the key can be seen answering.
+    fn deck_key(&mut self, step: &Step) {
+        use super::deck::KeyChange;
+        let action = step.param("action");
+        let color = step.param("color").to_string();
+        let seconds = self.fill(step, "seconds");
+        let for_ms = match seconds.trim() {
+            "" => 0,
+            text => match text.parse::<f64>() {
+                Ok(s) if s.is_finite() && s >= 0.0 => (s.min(DECK_KEY_MAX_S) * 1000.0) as u64,
+                _ => {
+                    let why = format!("\"{text}\" isn't a number of seconds");
+                    return self.record("Deck key", StepStatus::Failed, why);
+                }
+            },
+        };
+        let (change, detail) = match action {
+            "flash" => (KeyChange::Flash { color }, "flashes".to_string()),
+            "light" => (KeyChange::Light { color, for_ms }, "lights up".to_string()),
+            "off" => (KeyChange::Off, "goes dark".to_string()),
+            "label" => {
+                let text = self.fill(step, "text");
+                let detail = format!("says \"{text}\"");
+                (KeyChange::Label { text, for_ms }, detail)
+            }
+            other => {
+                let why = format!("unknown Deck key action \"{other}\"");
+                return self.record("Deck key", StepStatus::Failed, why);
+            }
+        };
+        if self.ctx.dry {
+            return self.record(
+                "Deck key",
+                StepStatus::Skipped,
+                format!("would say it {detail}"),
+            );
+        }
+        let now = super::twitch::unix_ms();
+        self.env
+            .deck_keys
+            .change(&self.ctx.integration_id, change, now);
+        self.record("Deck key", StepStatus::Ok, detail);
     }
 
     /// Ask OBS to switch a scene, show or hide a source, or set a text.
@@ -2343,6 +2462,8 @@ fn obs_label(action: &obsws::Action) -> String {
             muted: Some(false),
         } => format!("Unmute {source}"),
         obsws::Action::Mute { source, .. } => format!("Mute or unmute {source}"),
+        obsws::Action::Volume { source, .. } => format!("Volume of {source}"),
+        obsws::Action::ReadAudio => "Read the mixer".to_string(),
         obsws::Action::Filter {
             source,
             filter,
@@ -2607,6 +2728,7 @@ mod tests {
             discord_messages: Arc::new(Mutex::new(HashMap::new())),
             discord_turns: Arc::new(DiscordTurns::default()),
             timeline: Arc::new(Mutex::new(Timeline::default())),
+            deck_keys: Default::default(),
             emit: Box::new(|_| {}),
         })
     }

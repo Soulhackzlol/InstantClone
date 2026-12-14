@@ -278,6 +278,32 @@ function rolesHtml(t, bind){
   return `<div class="ig-roles">${['everyone', 'subs', 'vips', 'mods'].map(r =>
     `<label class="ig-role"><input type="checkbox" data-bind="${bind}" data-name="${r}" ${t.roles && t.roles[r] ? 'checked' : ''}><span>${svg('check', ' stroke-width="3"')}${label(r)}</span></label>`).join('')}</div>`;
 }
+// Your own chats a chat trigger listens in. None stored means all of
+// them, chats added later included.
+const CHAT_WHERE = [['twitch', 'Twitch'], ['kick', 'Kick'], ['youtube', 'YouTube'], ['tiktok', 'TikTok']];
+/** True once a chat besides Twitch is set up, or the trigger already picks. */
+function hasOtherChats(t){
+  return (t.platforms || []).length > 0 || ((S.data.chats || {}).status || []).some(s => s.kind !== 'extra');
+}
+function chatsLabel(t){
+  const on = t.platforms || [];
+  if (!on.length || on.length >= CHAT_WHERE.length) return 'every chat';
+  return CHAT_WHERE.filter(([p]) => on.includes(p)).map(x => x[1]).join(', ');
+}
+function chatsHtml(t, bind){
+  const on = t.platforms || [];
+  return `<div class="ig-roles">${CHAT_WHERE.map(([p, name]) =>
+    `<label class="ig-role"><input type="checkbox" data-bind="${bind}" data-name="${p}" ${!on.length || on.includes(p) ? 'checked' : ''}><span>${svg('check', ' stroke-width="3"')}${name}</span></label>`).join('')}</div>
+    <div class="muted">Extra chats run the commands you pick for them in Connections, Chats.</div>`;
+}
+/** A ticked or unticked chat. Unticking the last one is undone: false. */
+function setChatPlatform(t, el){
+  const was = t.platforms || [];
+  const on = CHAT_WHERE.map(x => x[0]).filter(p => p === el.dataset.name ? el.checked : !was.length || was.includes(p));
+  if (!on.length){ el.checked = true; return false; }
+  t.platforms = on.length === CHAT_WHERE.length ? [] : on;
+  return true;
+}
 // A field showing its sample text instead is hidden: measuring it then
 // would give the shown text's height. It measures when it's shown again.
 function autosize(t){

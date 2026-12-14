@@ -1,7 +1,7 @@
 // Talking to InstantClone: one shared live-state feed (GET /events, the
 // same server-sent stream the dashboard uses) and the control calls
-// (POST /delay, /stop, ...). The feed only runs while a key is on screen,
-// so a deck sitting on another page costs nothing.
+// (POST /delay, /stop, /dock/deck/press, ...). The feed only runs while a
+// key is on screen, so a deck sitting on another page costs nothing.
 //
 // Finding it: InstantClone on this PC keeps its address and dock token in
 // ADDRESS_FILE (src/streamdeck.rs), read on every connect and before every
@@ -22,7 +22,7 @@ const RETRY_MAX_MS = 5000;
 // A pasted link with a wrong token won't fix itself; retry slowly until
 // it changes. Found through the file, a new token can land any moment.
 const RETRY_AUTH_MS = 30000;
-const POST_TIMEOUT_MS = 4000;
+const CALL_TIMEOUT_MS = 4000;
 // InstantClone sends the state at least every 10 s. Silence for longer
 // means a frozen app or a half-open link (a PC back from sleep): keys must
 // not keep showing a delay that may be gone.
@@ -213,7 +213,12 @@ function createInstantClone({ onState, onStatus }) {
      */
     post(path, form) {
       refreshAddress();
-      return postForm(address, path, form);
+      return callApi(address, 'POST', path, form);
+    },
+    /** GET a list (the Integration key's choices). Resolves `{ ok, status, error, data }`. */
+    get(path) {
+      refreshAddress();
+      return callApi(address, 'GET', path);
     },
   };
 }
@@ -250,15 +255,16 @@ function readEvents(response, onState, onJunk) {
   });
 }
 
-function postForm(address, path, form) {
-  const body = new URLSearchParams(form || {}).toString();
+/** One call to InstantClone: a form POST or a GET. Resolves `{ ok, status, error, data }`. */
+function callApi(address, method, path, form) {
+  const body = method === 'POST' ? new URLSearchParams(form || {}).toString() : '';
   const url = new URL(withToken(path, address.token), address.baseUrl);
   return new Promise((resolve) => {
     const request = http.request(
       url,
       {
-        method: 'POST',
-        timeout: POST_TIMEOUT_MS,
+        method,
+        timeout: CALL_TIMEOUT_MS,
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           'Content-Length': Buffer.byteLength(body),
@@ -272,12 +278,14 @@ function postForm(address, path, form) {
         response.on('end', () => {
           const ok = response.statusCode >= 200 && response.statusCode < 300;
           let error = '';
+          let data = null;
           try {
-            error = JSON.parse(text).error || '';
+            data = JSON.parse(text);
+            error = data.error || '';
           } catch {
             error = ok ? '' : text.slice(0, 120);
           }
-          resolve({ ok, status: response.statusCode, error });
+          resolve({ ok, status: response.statusCode, error, data });
         });
       },
     );

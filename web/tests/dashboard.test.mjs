@@ -370,3 +370,23 @@ test('a MIDI pad is named by what it is, and which device', () => {
     assert.equal(call('midiLabel', signature, full), label, String(signature));
   }
 });
+
+test('a phone deck link becomes a QR code of the right size, with its fixed patterns', () => {
+  const link = 'http://192.168.1.40:7801/#k=' + 'a'.repeat(27);
+  assert.equal(link.length, 55);
+  const rows = plain(page.run(`qrEncode(${JSON.stringify(link)})`));
+  assert.equal(rows.length, 33, '55 bytes need version 4 at level M');
+  assert.ok(rows.every(r => r.length === 33));
+  // The three finder squares: a dark ring, a light ring, a dark 3x3 core.
+  for (const [top, left] of [[0, 0], [0, 26], [26, 0]]) {
+    const at = (y, x) => rows[top + y][left + x];
+    for (let i = 0; i < 7; i++) assert.ok(at(0, i) && at(6, i) && at(i, 0) && at(i, 6), `ring ${top},${left}`);
+    for (let i = 1; i < 6; i++) assert.ok(!at(1, i) && !at(5, i), `gap ${top},${left}`);
+    assert.ok(at(3, 3));
+  }
+  // The timing rows alternate, and the one always-dark module is set.
+  for (let i = 8; i < 25; i++) assert.equal(rows[6][i], i % 2 === 0);
+  assert.equal(rows[25][8], true);
+  assert.equal(page.run(`qrEncode('x'.repeat(214))`), null, 'past version 10 it gives up');
+  assert.match(page.run(`qrSvg('http://a', 'Code')`), /^<svg[^>]+aria-label="Code"/);
+});

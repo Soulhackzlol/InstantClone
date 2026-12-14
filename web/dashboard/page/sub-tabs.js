@@ -1,4 +1,4 @@
-// - Sub-tabs (the System pane and the Overlay pane) -------
+// - Sub-tabs (the System, Overlay, OBS and Integrations panes) -------
 // The Overlay tab's pages: the gallery is this file's (Studio), Alerts and
 // Goals are drawn by integrations.js, which only reads their data while
 // one of them shows.
@@ -29,6 +29,7 @@ function showSubTab(paneName, subName){
   try { localStorage.setItem('ic-subtab-' + paneName, subName); } catch(e){}
   if (paneName === 'overlay') overlaySubShown(subName);
   if (paneName === 'obs') obsTabPickApp(subName);
+  if (paneName === 'integrations' && subName === 'decks' && lastConfig) loadDeckStatus(lastConfig);
   if (paneName !== 'system') return;
   updateSaveBar();
   if (subName === 'about') aboutMaybeAutoCheck();

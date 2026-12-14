@@ -5,6 +5,7 @@
 const ACTION = {
   delay: 'com.s1moscs.instantclone.delay',
   cut: 'com.s1moscs.instantclone.cut',
+  integration: 'com.s1moscs.instantclone.integration',
 };
 const PRESETS = [0, 15, 30, 45, 60, 120];
 const DEFAULT_SECONDS = 30;
@@ -16,7 +17,7 @@ const TEXT = {
     confirmLabel: 'Press twice to go back to live',
     confirmHint: 'Off, one press cuts or disarms. On, it needs a second press within 2 seconds, so a stray press mid-match never shows you live.',
     open: 'Open dashboard', advanced: 'Other PC and animations',
-    dockHint: 'Only for InstantClone on another PC: paste the link from its Controls tab, Stream Deck card. On this PC the keys find it by themselves, whatever its port or password.',
+    dockHint: 'Only for InstantClone on another PC: paste the link from its Integrations tab, Decks, Stream Deck card. On this PC the keys find it by themselves, whatever its port or password.',
     show: 'Show', hide: 'Hide',
     motion: 'Animations', motionAuto: 'Auto', motionSmooth: 'Smooth', motionLight: 'Light',
     motionHint: 'Auto is smooth on Elgato decks and light on Ajazz and other Stream Dock decks, which miss presses when keys redraw fast.',
@@ -25,7 +26,12 @@ const TEXT = {
     colorLive: 'Live', colorFilling: 'Building', colorCut: 'Cut', colorAccent: 'Ready',
     lookHint: 'Every key uses this theme. Each theme keeps its own colours. Animations, under Other PC and animations, set how often keys redraw, so every theme also works on Ajazz.',
     online: 'Connected', connecting: 'Connecting…', closed: "InstantClone isn't running",
-    auth: 'Needs the link from InstantClone, Controls tab',
+    auth: 'Needs the link from InstantClone, Integrations tab, Decks',
+    integration: 'Integration', reload: 'Reload', pick: 'Pick an integration',
+    toggleLabel: 'Works as a switch', isOff: 'off', gone: 'not in InstantClone anymore',
+    integrationHint: "Runs the integration, like its button trigger. Only integrations that start with A button show here. Its Deck key steps light this key, flash it or put a word on it. As a switch, the key stays lit until the next press, and the integration gets {deck_on}: yes or no.",
+    noneYet: 'None yet. In InstantClone, make an integration that starts with A button, then press Reload.',
+    cantList: "Couldn't get your integrations: ",
   },
   es: {
     delay: 'Delay', seconds: 'segundos', live: 'Directo',
@@ -33,7 +39,7 @@ const TEXT = {
     confirmLabel: 'Pulsar dos veces para volver a directo',
     confirmHint: 'Apagado, una pulsación corta o desarma. Encendido, pide una segunda en 2 segundos, así una sin querer nunca te muestra en directo.',
     open: 'Abrir panel', advanced: 'Otro PC y animaciones',
-    dockHint: 'Solo si InstantClone está en otro PC: pega el enlace de su pestaña Controles, tarjeta Stream Deck. En este PC las teclas lo encuentran solas, con cualquier puerto o contraseña.',
+    dockHint: 'Solo si InstantClone está en otro PC: pega el enlace de su pestaña Integraciones, Decks, tarjeta Stream Deck. En este PC las teclas lo encuentran solas, con cualquier puerto o contraseña.',
     show: 'Mostrar', hide: 'Ocultar',
     motion: 'Animaciones', motionAuto: 'Auto', motionSmooth: 'Fluidas', motionLight: 'Ligeras',
     motionHint: 'Auto las pone fluidas en Elgato y ligeras en Ajazz y otros Stream Dock, que pierden pulsaciones si las teclas se redibujan rápido.',
@@ -42,7 +48,12 @@ const TEXT = {
     colorLive: 'Directo', colorFilling: 'Cargando', colorCut: 'Corte', colorAccent: 'Listo',
     lookHint: 'Todas las teclas usan este tema. Cada tema guarda sus colores. Las animaciones, en Otro PC y animaciones, deciden cada cuánto se redibujan, así cada tema va bien en Ajazz.',
     online: 'Conectado', connecting: 'Conectando…', closed: 'InstantClone no está abierto',
-    auth: 'Falta el enlace de InstantClone, pestaña Controles',
+    auth: 'Falta el enlace de InstantClone, pestaña Integraciones, Decks',
+    integration: 'Integración', reload: 'Recargar', pick: 'Elige una integración',
+    toggleLabel: 'Funciona como interruptor', isOff: 'apagada', gone: 'ya no está en InstantClone',
+    integrationHint: 'Ejecuta la integración, como su disparador de botón. Solo salen las que empiezan con Un botón. Sus pasos Tecla del deck encienden esta tecla, la hacen parpadear o le ponen una palabra. Como interruptor, la tecla sigue encendida hasta la siguiente pulsación, y la integración recibe {deck_on}: yes o no.',
+    noneYet: 'Ninguna aún. En InstantClone, crea una integración que empiece con Un botón y pulsa Recargar.',
+    cantList: 'No se pudieron cargar tus integraciones: ',
   },
 };
 
@@ -158,6 +169,41 @@ function currentSeconds() {
   return Number.isFinite(seconds) ? seconds : DEFAULT_SECONDS;
 }
 
+// The Integration key's choices by id, as InstantClone names them.
+let integrationNames = {};
+
+/**
+ * The Integration key's choices, from the plugin: [{ id, name, enabled }],
+ * or null before they have loaded.
+ */
+function showIntegrations(loaded, error) {
+  const list = loaded || [];
+  integrationNames = Object.fromEntries(list.map((each) => [each.id, each.name]));
+  const select = $('integration');
+  const note = $('integration-note');
+  select.textContent = '';
+  const add = (value, label) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    select.appendChild(option);
+  };
+  add('', text.pick);
+  for (const each of list) add(each.id, each.enabled ? each.name : `${each.name} (${text.isOff})`);
+  // A picked one that is gone stays shown, so the key's setting is never lost silently.
+  if (settings.id && !list.some((each) => each.id === settings.id)) add(settings.id, `${settings.name || settings.id} (${text.gone})`);
+  select.value = settings.id || '';
+  note.hidden = !error && (!loaded || list.length > 0);
+  note.textContent = error ? text.cantList + error : text.noneYet;
+  // A renamed integration: the key shows its new name.
+  const picked = list.find((each) => each.id === settings.id);
+  if (picked && picked.name !== settings.name) saveSettings({ name: picked.name });
+}
+
+function askIntegrations() {
+  send('sendToPlugin', { listIntegrations: true });
+}
+
 function showSettings() {
   const seconds = currentSeconds();
   $('seconds').value = String(seconds);
@@ -165,6 +211,7 @@ function showSettings() {
     chip.classList.toggle('on', Number(chip.dataset.seconds) === seconds);
   }
   $('confirm').checked = settings.confirmLive === true;
+  $('toggle').checked = settings.toggle === true;
 }
 
 function buildChips() {
@@ -200,6 +247,12 @@ function wireInputs() {
     $('reveal').textContent = isHidden ? text.hide : text.show;
   });
   $('open').addEventListener('click', () => send('sendToPlugin', { openDashboard: true }));
+  $('integration').addEventListener('change', (event) => {
+    const id = event.target.value;
+    saveSettings({ id, name: integrationNames[id] || '' });
+  });
+  $('toggle').addEventListener('change', (event) => saveSettings({ toggle: event.target.checked }));
+  $('reload-list').addEventListener('click', askIntegrations);
 }
 
 function handleMessage(message) {
@@ -214,7 +267,15 @@ function handleMessage(message) {
     showSettings();
   }
   if (message.event === 'sendToPropertyInspector' && message.payload) {
-    showStatus(message.payload.status);
+    const payload = message.payload;
+    if (payload.integrations || payload.integrationsError) {
+      showIntegrations(payload.integrations || [], payload.integrationsError);
+      return;
+    }
+    const wasOnline = $('status').dataset.status === 'online';
+    showStatus(payload.status);
+    // Connected now: the list can load (it couldn't while closed).
+    if (actionId === ACTION.integration && payload.status === 'online' && !wasOnline) askIntegrations();
     if (message.payload.themeColors && !themeDefaults) {
       themeDefaults = message.payload.themeColors;
       showGlobals();
@@ -238,6 +299,8 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, infoJson, acti
   }
   showStatus('connecting');
   $('delay-card').hidden = actionId !== ACTION.delay;
+  $('integration-card').hidden = actionId !== ACTION.integration;
+  if (actionId === ACTION.integration) showIntegrations(null, '');
   $('confirm-card').hidden = actionId !== ACTION.delay && actionId !== ACTION.cut;
   if (actionId === ACTION.delay) buildChips();
   buildMotionChips();

@@ -507,7 +507,7 @@ fn base64url_encode(data: &[u8]) -> String {
     out
 }
 
-pub(super) fn base64url_decode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64url_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let mut buf = 0u32;
     let mut bits = 0;

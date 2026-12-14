@@ -37,6 +37,7 @@ function showDockUrl(dockToken){
   el.title = dockToken ? 'Hidden to prevent leaks on stream. Use Show to reveal.' : '';
   const toggle = $('dock-url-toggle');
   if (toggle){ toggle.hidden = !dockToken; toggle.textContent = 'Show'; }
+  showChatUrls(dockToken);
 }
 
 // Reveal/hide a blurred secret without ever changing what Copy grabs.
