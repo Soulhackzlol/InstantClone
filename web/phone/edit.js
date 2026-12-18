@@ -1,7 +1,10 @@
-// Edit mode: move tiles by dragging, resize from the corner, tap one for
+// Edit mode: move tiles by dragging, resize from the corner. A tap picks a
+// tile and shows its tools (settings, duplicate, remove); a second tap opens
 // its settings. Tiles a drop lands on trade places with the one dragged when
 // they fit where it was; otherwise they move down. Then everything floats up,
-// so the deck never keeps holes. Saved on Done (or when the phone leaves).
+// so the deck never keeps holes, and while a tile moves the others already
+// make that room. Dropped on another tab, it moves there. Every edit can be
+// undone until Done. Saved on Done (or when the phone leaves).
 
 function setEditing(on) {
   if (on === S.editing) return;
@@ -11,7 +14,77 @@ function setEditing(on) {
   S.editing = on;
   S.sel = '';
   closeSheet();
+  if (on) startHistory();
   renderDeck();
+}
+
+// ---- Undo ----
+
+// Steps kept back, and how long typing in one field stays one step.
+const UNDO_MAX = 60;
+const MERGE_MS = 1500;
+
+const snapshot = () => JSON.stringify(S.deck);
+
+function startHistory() {
+  S.undo = [];
+  S.redo = [];
+  S.snap = snapshot();
+  S.merge = '';
+  renderUndo();
+}
+
+/** Keep the deck as it was before this edit. `merge` names a field being
+ * typed in: letters typed one after another in it make one step. */
+function remember(merge = '') {
+  const now = snapshot();
+  if (now === S.snap) return;
+  const typing = merge && merge === S.merge && Date.now() - S.mergeAt < MERGE_MS;
+  if (!typing) {
+    S.undo.push(S.snap);
+    if (S.undo.length > UNDO_MAX) S.undo.shift();
+  }
+  S.redo = [];
+  S.snap = now;
+  S.merge = merge;
+  S.mergeAt = Date.now();
+}
+
+/** Undo (or redo): back to a kept deck, on the tab the step changed. */
+function stepHistory(from, to) {
+  if (!S.editing || !from.length) return;
+  to.push(S.snap);
+  const before = S.deck;
+  S.deck = JSON.parse(from.pop());
+  S.snap = snapshot();
+  S.merge = '';
+  S.sel = '';
+  S.dirty = true;
+  closeSheet();
+  buzz(6);
+  const tab = tabThatChanged(before, S.deck);
+  if (tab !== S.tab) {
+    S.tab = tab;
+    $('canvas').innerHTML = '';
+    $('canvas')._ready = false;
+  }
+  renderDeck();
+  renderUndo();
+}
+
+const undo = () => stepHistory(S.undo, S.redo);
+const redo = () => stepHistory(S.redo, S.undo);
+
+/** The tab a step back changed, to show it; the one showing if none did. */
+function tabThatChanged(before, after) {
+  const was = new Map(before.tabs.map(tab => [tab.id, JSON.stringify(tab)]));
+  const i = after.tabs.findIndex(tab => was.get(tab.id) !== JSON.stringify(tab));
+  return i >= 0 ? i : Math.min(S.tab, after.tabs.length - 1);
+}
+
+function renderUndo() {
+  $('undo-btn').disabled = !S.undo.length;
+  $('redo-btn').disabled = !S.redo.length;
 }
 
 /**
@@ -50,9 +123,12 @@ function settle(tiles, moved, from) {
   }
 }
 
-function changed() {
+/** After every edit: kept for undo, marked to save, drawn. */
+function changed(merge) {
+  remember(merge);
   S.dirty = true;
   renderDeck();
+  renderUndo();
 }
 
 function showGhost(spot) {
@@ -95,31 +171,50 @@ function editPointerDown(e, el) {
   const start = { x: e.clientX, y: e.clientY };
   const box = el.getBoundingClientRect();
   const grab = { x: e.clientX - box.left, y: e.clientY - box.top };
-  let active = false, spot = null;
+  let active = false, spot = null, overTab = -1;
   const move = ev => {
     const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
     if (!active) {
       if (Math.hypot(dx, dy) < DRAG_SLOP) return;
       active = true;
       el.classList.add(sizing ? 'sizing' : 'dragging');
+      $('canvas').classList.add('moving');
       buzz(5);
     }
-    const next = sizing ? resizeSpot(t, el, box, ev) : dragSpot(t, el, grab, ev);
+    const tab = sizing ? -1 : tabUnder(ev);
+    const tabChanged = tab !== overTab;
+    if (tabChanged) {
+      overTab = tab;
+      markDropTab(tab);
+    }
+    const next = sizing ? resizeSpot(t, el, box, ev) : dragSpot(t, el, grab, ev, tab < 0);
     const moved = !spot || Object.keys(next).some(k => next[k] !== spot[k]);
-    if (spot && moved) buzz(5);
     spot = next;
-    showGhost({ ...t, ...spot });
+    if (!moved && !tabChanged) return;
+    buzz(5);
+    // Over a tab, the deck stays as it was: the tile leaves it on drop.
+    previewDrop(t, tab >= 0 ? null : spot, sizing);
   };
   const up = () => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);
     el.classList.remove('dragging', 'sizing');
+    $('canvas').classList.remove('moving');
+    markDropTab(-1);
     showGhost(null);
     if (!active) {
-      S.sel = t.id;
-      renderDeck();
-      openTileSheet(t);
+      // The first tap picks the tile and shows its tools; the next opens its settings.
+      if (S.sel === t.id) openTileSheet(t);
+      else {
+        S.sel = t.id;
+        buzz(5);
+        renderDeck();
+      }
+      return;
+    }
+    if (overTab >= 0) {
+      moveToTab(t, overTab);
       return;
     }
     if (spot) {
@@ -128,6 +223,7 @@ function editPointerDown(e, el) {
       settle(currentTab().tiles, t, from);
       buzz(8);
     }
+    S.sel = t.id;
     changed();
   };
   window.addEventListener('pointermove', move);
@@ -135,16 +231,70 @@ function editPointerDown(e, el) {
   window.addEventListener('pointercancel', up);
 }
 
-/** Dragging: the tile follows the finger; the ghost shows where it lands. */
-function dragSpot(t, el, grab, ev) {
+/**
+ * While a tile moves or grows, the others already stand where a drop now
+ * would put them, and the ghost shows where the tile itself lands. `spot`
+ * null puts everything back as it is.
+ */
+function previewDrop(t, spot, sizing) {
+  const tiles = currentTab().tiles.map(o => ({ ...o }));
+  const moved = tiles.find(o => o.id === t.id);
+  if (spot) {
+    Object.assign(moved, spot);
+    settle(tiles, moved, sizing ? null : { x: t.x, y: t.y, w: t.w, h: t.h });
+  }
+  const canvas = $('canvas');
+  for (const o of tiles) {
+    const el = o.id !== t.id && canvas.querySelector(`.t[data-id="${o.id}"]`);
+    if (el) place(el, o);
+  }
+  renderSlots(tiles);
+  showGhost(spot ? moved : null);
+}
+
+/** Dragging: the tile follows the finger. Near the deck's edges it scrolls along. */
+function dragSpot(t, el, grab, ev, scroll) {
   const box = $('canvas').getBoundingClientRect();
   const left = ev.clientX - box.left - grab.x, top = ev.clientY - box.top - grab.y;
   el.style.left = `${left}px`;
   el.style.top = `${top}px`;
   const x = Math.max(0, Math.min(COLS - t.w, Math.round(left / (cellW + GAP))));
   const y = Math.max(0, Math.round(top / (cellH + GAP)));
-  autoScroll(ev.clientY);
+  if (scroll) autoScroll(ev.clientY);
   return { x, y };
+}
+
+/** The other tab under the finger, or -1. */
+function tabUnder(ev) {
+  for (const b of $('tabbar').querySelectorAll('.tb[data-tab]')) {
+    const i = Number(b.dataset.tab);
+    if (!Number.isInteger(i) || i === S.tab) continue;
+    const r = b.getBoundingClientRect();
+    if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) return i;
+  }
+  return -1;
+}
+
+function markDropTab(i) {
+  $('tabbar').querySelectorAll('.tb[data-tab]').forEach(b => b.classList.toggle('drop', Number(b.dataset.tab) === i));
+}
+
+/** A tile dropped on another tab goes there, to the first spot it fits. */
+function moveToTab(t, i) {
+  const from = currentTab(), to = S.deck.tabs[i];
+  if (to.tiles.length >= MAX_TILES) {
+    toast('That tab is full.', true);
+    renderDeck();
+    return;
+  }
+  from.tiles = from.tiles.filter(o => o !== t);
+  settle(from.tiles, null);
+  Object.assign(t, freeSpot(to.tiles, t.w, t.h));
+  to.tiles.push(t);
+  S.sel = '';
+  buzz(8);
+  changed();
+  toast(`Moved to ${shownName(to.name)}.`);
 }
 
 /** Resizing: the corner follows the finger in whole cells. */
@@ -192,6 +342,25 @@ function addTile(spec) {
   return tile;
 }
 
+/** A copy of a tile, next to it when it fits there, else in the first free spot. */
+function duplicateTile(id) {
+  const tab = currentTab();
+  const source = tab.tiles.find(t => t.id === id);
+  if (!source) return;
+  if (tab.tiles.length >= MAX_TILES) {
+    toast('This tab is full. Add another tab.', true);
+    return;
+  }
+  const copy = { ...JSON.parse(JSON.stringify(source)), id: newId('t') };
+  const beside = { ...copy, x: source.x + source.w };
+  const fits = beside.x + beside.w <= COLS && !tab.tiles.some(o => overlaps(o, beside));
+  Object.assign(copy, fits ? { x: beside.x } : freeSpot(tab.tiles, copy.w, copy.h));
+  tab.tiles.push(copy);
+  S.sel = copy.id;
+  buzz(8);
+  changed();
+}
+
 function removeTile(id) {
   const tab = currentTab();
   tab.tiles = tab.tiles.filter(t => t.id !== id);
@@ -204,7 +373,7 @@ function addTab() {
   if (!S.deck || S.deck.tabs.length >= MAX_TABS) return;
   const used = new Set(S.deck.tabs.map(t => t.icon));
   S.deck.tabs.push({ id: newId('tab'), name: `Tab ${S.deck.tabs.length + 1}`, icon: TAB_ICONS.find(i => !used.has(i)) || 'bolt', tiles: [] });
-  S.dirty = true;
+  changed();
   switchTab(S.deck.tabs.length - 1);
   setTimeout(() => openTabSheet(S.tab), 200);
 }
@@ -217,6 +386,8 @@ async function saveDeck() {
     S.deck = r.data.deck;
     S.rev = r.data.rev;
     S.dirty = false;
+    // Saved mid-edit (the phone left): the saved deck is where undo stands.
+    if (S.editing) S.snap = snapshot();
     renderDeck();
     return;
   }
@@ -224,6 +395,7 @@ async function saveDeck() {
   if (r.status === 409) {
     S.dirty = false;
     await loadDeck();
+    if (S.editing) startHistory();
   }
 }
 

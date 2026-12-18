@@ -108,6 +108,50 @@ function renderDeck() {
   canvas.querySelectorAll('.t').forEach(el => { if (!seen.has(el.dataset.id)) el.remove(); });
   canvas._ready = true;
   renderSlots(tiles);
+  renderTools(tiles);
+}
+
+// The picked tile's tools: its width, to keep them inside the deck.
+const TOOLS_W = 148;
+const TOOLS_H = 44;
+/** Closest the caret gets to the pill's ends: past it, the rounded corner. */
+const TOOLS_CARET_MIN = 18;
+
+/** Edit mode: the picked tile's tools, above it (below it on the top row), pointing at it. */
+function renderTools(tiles) {
+  const canvas = $('canvas');
+  let tools = canvas.querySelector('.tools');
+  const t = S.editing && tiles.find(x => x.id === S.sel);
+  if (!t) {
+    tools?.remove();
+    return;
+  }
+  if (!tools) {
+    tools = document.createElement('div');
+    tools.className = 'tools';
+    tools.innerHTML = [['settings', 'sliders', 'Settings'], ['duplicate', 'copy', 'Duplicate'], ['remove', 'trash', 'Remove']]
+      .map(([act, icon, label]) => `<button type="button" data-tool="${act}" title="${label}" aria-label="${label}">${svg(icon)}</button>`).join('');
+    canvas.appendChild(tools);
+  }
+  const p = px(t);
+  const room = canvas.clientWidth;
+  const centre = Math.max(TOOLS_W / 2, Math.min(room - TOOLS_W / 2, p.left + p.width / 2));
+  const above = p.top >= TOOLS_H + GAP;
+  const left = centre - TOOLS_W / 2;
+  tools.style.left = `${left}px`;
+  tools.style.top = `${above ? p.top - TOOLS_H - GAP : p.top + p.height + GAP}px`;
+  tools.classList.toggle('below', !above);
+  // The caret stays on the pill's straight edge, at the tile's middle.
+  const caret = Math.max(TOOLS_CARET_MIN, Math.min(TOOLS_W - TOOLS_CARET_MIN, p.left + p.width / 2 - left));
+  tools.style.setProperty('--caret', `${caret}px`);
+}
+
+function toolPressed(act) {
+  const t = findTile(S.sel);
+  if (!t) return;
+  if (act === 'settings') openTileSheet(t);
+  else if (act === 'duplicate') duplicateTile(t.id);
+  else if (act === 'remove') removeTile(t.id);
 }
 
 /** Edit mode shows the empty cells, two rows past the last tile. */
@@ -330,6 +374,7 @@ function longPressToEdit(e) {
 
 function wireDeck() {
   $('canvas').addEventListener('pointerdown', e => {
+    if (e.target.closest('.tools')) return;
     const el = e.target.closest('.t');
     if (S.editing) {
       editPointerDown(e, el);
@@ -338,6 +383,12 @@ function wireDeck() {
     if (el && !PANELS.includes(findTile(el.dataset.id)?.type)) pressStart(e, el);
   });
   $('canvas').addEventListener('click', e => {
+    const tool = S.editing && e.target.closest('.tools button');
+    if (tool) {
+      buzz(5);
+      toolPressed(tool.dataset.tool);
+      return;
+    }
     const button = e.target.closest('.pn button');
     const t = button && !S.editing && findTile(button.closest('.t').dataset.id);
     if (t) panelPress(t, button);
@@ -358,6 +409,19 @@ function wireDeck() {
   $('edit-btn').addEventListener('click', () => setEditing(!S.editing));
   $('add-btn').addEventListener('click', () => openLibrary());
   $('look-btn').addEventListener('click', () => openLookSheet());
+  $('undo-btn').addEventListener('click', undo);
+  $('redo-btn').addEventListener('click', redo);
+  // On the PC's editor: Ctrl+Z steps back, Ctrl+Shift+Z or Ctrl+Y forward.
+  // Typing in a field keeps the field's own undo.
+  document.addEventListener('keydown', e => {
+    if (!S.editing || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const key = e.key.toLowerCase();
+    if (key === 'z' && !e.shiftKey) undo();
+    else if ((key === 'z' && e.shiftKey) || key === 'y') redo();
+    else return;
+    e.preventDefault();
+  });
   // Context menus and text picking would fight long presses.
   document.addEventListener('contextmenu', e => e.preventDefault());
   addEventListener('resize', () => { if (S.deck) renderDeck(); });

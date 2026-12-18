@@ -1,4 +1,14 @@
 window.Integrations = {
+  // The decks changed how they stand: the rail says it again.
+  redraw(){ if (S.visible && S.data) render(); },
+  // A guide pointing at the rail shows it with every group open, this
+  // visit only: what this browser remembers stays as it was.
+  openRail(){
+    if (S.rail && !S.railFolded.size) return;
+    S.rail = true;
+    S.railFolded = new Set();
+    if (S.visible && S.data) render();
+  },
   async show(){
     S.visible = true;
     wireRoot();
@@ -55,8 +65,9 @@ window.Integrations = {
     if (!S.data) await load();
     return ((S.data && S.data.integrations) || []).map(i => ({id:i.id, name:i.name}));
   },
-  open(id){
-    const found = S.data && S.data.integrations.find(i => i.id === id);
+  async open(id){
+    if (!S.data && !(await load())) return;
+    const found = S.data.integrations.find(i => i.id === id);
     if (found) openEditor(found);
   },
   // For the Studio's pickers: your goals and timers, read once if need be.
@@ -83,7 +94,6 @@ window.Integrations = {
   async addTwitchAlerts(){
     if (!S.data && !(await load())) return;
     showTab('integrations');
-    showSubTab('integrations', 'list');
     await addFrom({preset:'twitch_alerts'}, true);
   },
   // Connections > Chats, from the OBS tab and a destination's chat line.

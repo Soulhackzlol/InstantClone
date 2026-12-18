@@ -313,6 +313,8 @@ pub struct Handle {
     pub chat_log: Arc<super::chat_log::ChatLog>,
     /// How each chat besides the streamer's Twitch is doing.
     pub chats: Arc<super::chats::Hub>,
+    /// 7TV, BetterTTV and FrankerFaceZ emotes, for the chat log's pictures.
+    pub emote_sets: Arc<super::emote_sets::EmoteSets>,
     store: Arc<Store>,
     /// Integration hotkeys Windows wouldn't register (another app holds
     /// them, or there are too many), for the dashboard to point out.
@@ -436,9 +438,15 @@ impl Handle {
                 if on { "yes" } else { "no" }.to_string(),
             );
         }
+        // Noted first: a quick run may report how it went before
+        // `deck_press` even returns.
+        self.deck_keys
+            .note_press(integration_id, label, source, unix_ms());
         if self.deck_press(integration_id, vars) {
             Ok(())
         } else {
+            self.deck_keys
+                .note_outcome(integration_id, "busy", unix_ms());
             Err("InstantClone is busy. Press again in a moment.".to_string())
         }
     }
@@ -806,6 +814,7 @@ pub fn start(
         deck_keys: Default::default(),
         chat_log: Default::default(),
         chats: Default::default(),
+        emote_sets: Default::default(),
         store: store.clone(),
         refused_keys: Mutex::new(Vec::new()),
         dropped: AtomicU64::new(0),
@@ -1555,12 +1564,16 @@ impl Engine {
         if !extra {
             self.listen(&heard.msg);
         }
+        let mut msg = heard.msg;
+        if extra {
+            demote_other_owner(&mut msg);
+        }
         let origin = Origin {
             platform: heard.platform,
             channel: &heard.channel,
             policy: heard.policy.as_deref(),
         };
-        self.chat_triggers(&heard.msg, origin);
+        self.chat_triggers(&msg, origin);
     }
 
     fn log_chat(&self, platform: &'static str, via: &str, msg: &ChatMessage) {
@@ -1570,6 +1583,13 @@ impl Engine {
             user: msg.display_name.clone(),
             role: super::chat_log::twitch_role(msg),
             text: msg.text.clone(),
+            emotes: {
+                let mut emotes = msg.emotes.clone();
+                self.handle
+                    .emote_sets
+                    .add_to(&msg.room, &msg.text, &mut emotes);
+                emotes
+            },
         };
         self.handle.chat_log.add(line, unix_ms());
     }
@@ -2539,6 +2559,15 @@ fn filter_samples(filters: &BTreeMap<String, String>, vars: &mut BTreeMap<String
     }
 }
 
+/// In someone else's chat its owner is not the streamer: they count as a
+/// mod there, never as "you", who may run every command.
+fn demote_other_owner(msg: &mut ChatMessage) {
+    if msg.is_broadcaster {
+        msg.is_broadcaster = false;
+        msg.is_mod = true;
+    }
+}
+
 fn allowed(roles: Roles, msg: &ChatMessage) -> bool {
     msg.is_broadcaster
         || roles.everyone
@@ -2977,6 +3006,21 @@ mod tests {
         let mut owner = msg("!cut");
         owner.is_broadcaster = true;
         assert!(allowed(Roles::MODS, &owner));
+    }
+
+    #[test]
+    fn an_extra_chats_owner_is_a_mod_there_not_you() {
+        let only_you = Roles {
+            everyone: false,
+            subs: false,
+            vips: false,
+            mods: false,
+        };
+        let mut owner = msg("!cut");
+        owner.is_broadcaster = true;
+        demote_other_owner(&mut owner);
+        assert!(!allowed(only_you, &owner), "never runs your own commands");
+        assert!(allowed(Roles::MODS, &owner), "still a mod in their chat");
     }
 
     #[test]

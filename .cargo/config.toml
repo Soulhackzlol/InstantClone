@@ -1,0 +1,4 @@
+# Link the C runtime into the exe. A clean Windows has no VCRUNTIME140.dll,
+# and without it the app doesn't start (STATUS_DLL_NOT_FOUND).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

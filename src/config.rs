@@ -837,7 +837,7 @@ impl Settings {
                 f,
                 "connection.discord.{}={}",
                 one_line(&c.id),
-                one_line(&v.to_json())
+                sealed(&v.to_json())
             )?;
         }
         if self.phone != PhoneConnection::default() {
@@ -845,7 +845,7 @@ impl Settings {
                 ("server", json::str(&self.phone.server)),
                 ("topic", json::str(&self.phone.topic)),
             ]);
-            writeln!(f, "connection.phone={}", one_line(&v.to_json()))?;
+            writeln!(f, "connection.phone={}", sealed(&v.to_json()))?;
         }
         if self.alerts_look != Default::default() {
             let look = self.alerts_look.to_json().to_json();
@@ -1167,7 +1167,9 @@ impl Settings {
                 continue;
             }
             if let Some((k, v)) = line.split_once('=') {
-                s.apply_field(k.trim(), v.trim());
+                // Sealed secrets (crate::secret) open here; one that can't be
+                // opened reads as empty, and startup tells the user.
+                s.apply_field(k.trim(), &crate::secret::open(v.trim()).unwrap_or_default());
             }
         }
         // Defensive: drop empty-name profiles (hand-edit error tolerance).
@@ -1273,8 +1275,11 @@ impl Settings {
     ) -> io::Result<StartupConfig> {
         let mut attempt = 1;
         let error = loop {
+            let unreadable_before = crate::secret::unreadable_count();
             match load(path) {
-                Ok(settings) => return Ok(StartupConfig::loaded(settings)),
+                Ok(settings) => {
+                    return Ok(StartupConfig::opened(path, settings, unreadable_before))
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let settings = Self::defaults().with_smart_defaults();
                     let _ = settings.save(path);
@@ -1377,19 +1382,19 @@ impl Settings {
         writeln!(
             f,
             "stream_key={}",
-            one_line(mirror.map(|d| d.stream_key.as_str()).unwrap_or(""))
+            sealed(mirror.map(|d| d.stream_key.as_str()).unwrap_or(""))
         )?;
         writeln!(
             f,
             "custom_egress_url={}",
-            one_line(mirror.map(|d| d.custom_egress_url.as_str()).unwrap_or(""))
+            sealed(mirror.map(|d| d.custom_egress_url.as_str()).unwrap_or(""))
         )?;
         writeln!(f, "ingest_port={}", self.ingest_port)?;
         writeln!(f, "ingest_bind_all={}", self.ingest_bind_all)?;
         // Secret: only written when set, so a default install's config never
         // carries an empty key line and a downgrade stays clean.
         if !self.ingest_key.is_empty() {
-            writeln!(f, "ingest_key={}", one_line(&self.ingest_key))?;
+            writeln!(f, "ingest_key={}", sealed(&self.ingest_key))?;
         }
         writeln!(f, "web_port={}", self.web_port)?;
         writeln!(f, "web_bind_all={}", self.web_bind_all)?;
@@ -1403,7 +1408,7 @@ impl Settings {
             )?;
         }
         if !self.dock_token.is_empty() {
-            writeln!(f, "dock_token={}", self.dock_token)?;
+            writeln!(f, "dock_token={}", sealed(&self.dock_token))?;
         }
         writeln!(f, "buffer_mb={}", self.buffer_mb)?;
         writeln!(
@@ -1416,7 +1421,7 @@ impl Settings {
         writeln!(
             f,
             "discord_webhook_url={}",
-            one_line(&self.discord_webhook_url)
+            sealed(&self.discord_webhook_url)
         )?;
         writeln!(
             f,
@@ -1512,17 +1517,12 @@ impl Settings {
             writeln!(f, "destination.{}.name={}", i, one_line(&d.name))?;
             writeln!(f, "destination.{}.enabled={}", i, d.enabled)?;
             writeln!(f, "destination.{}.platform={}", i, one_line(&d.platform))?;
-            writeln!(
-                f,
-                "destination.{}.stream_key={}",
-                i,
-                one_line(&d.stream_key)
-            )?;
+            writeln!(f, "destination.{}.stream_key={}", i, sealed(&d.stream_key))?;
             writeln!(
                 f,
                 "destination.{}.custom_egress_url={}",
                 i,
-                one_line(&d.custom_egress_url)
+                sealed(&d.custom_egress_url)
             )?;
             // one_line, like every other free-text field here: these two are
             // written into a newline-delimited config file that is parsed back
@@ -2378,6 +2378,11 @@ fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// A secret's value for the settings file: one line, sealed (crate::secret).
+fn sealed(s: &str) -> String {
+    crate::secret::seal(&one_line(s))
+}
+
 pub(crate) fn json_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -2420,6 +2425,27 @@ impl StartupConfig {
             may_save: true,
             notice: None,
         }
+    }
+
+    /// Settings read at startup. When sealed secrets in the file can't be
+    /// opened (it was made on another PC or Windows account), a copy of the
+    /// file is kept and the user is told what to enter again.
+    fn opened(path: &Path, settings: Settings, unreadable_before: usize) -> Self {
+        let mut loaded = Self::loaded(settings);
+        if crate::secret::unreadable_count() == unreadable_before {
+            return loaded;
+        }
+        let copy = match copy_aside(path, "sealed") {
+            Ok(copy) => format!("A copy of the old file was saved as:\n{}", copy.display()),
+            Err(e) => format!("A copy of the old file could not be saved: {e}"),
+        };
+        loaded.notice = Some(format!(
+            "Some keys in your settings were encrypted on another PC or Windows account, \
+             so InstantClone can't read them here.\n\nEnter them again: stream keys, \
+             custom server addresses, Discord webhooks, the push alert topic and the access \
+             keys.\n\n{copy}"
+        ));
+        loaded
     }
 }
 
@@ -3499,6 +3525,65 @@ mod tests {
         assert!(!s.configured);
         assert!(startup.may_save && startup.notice.is_none());
         assert!(written, "a fresh install writes its config file");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn secrets_are_sealed_on_disk_and_read_back() {
+        let (_scratch, path) = scratch_config("sealed");
+        let mut s = Settings::defaults();
+        s.destinations = vec![test_destination("a", "twitch", "live_SECRET_KEY_1")];
+        s.ingest_key = "INGEST_SECRET_2".into();
+        s.dock_token = "d0c5ec3e7d0c5ec3".into();
+        s.phone.topic = "TOPIC_SECRET_4".into();
+        s.save(&path).expect("save");
+        let text = fs::read_to_string(&path).unwrap();
+        for plain in [
+            "SECRET_KEY_1",
+            "INGEST_SECRET_2",
+            "d0c5ec3e7d0c5ec3",
+            "TOPIC_SECRET_4",
+        ] {
+            assert!(!text.contains(plain), "{plain} written in the clear");
+        }
+        assert!(text.contains("destination.0.stream_key=dpapi:"));
+        let back = Settings::load(&path).expect("load");
+        assert_eq!(back.destinations[0].stream_key, "live_SECRET_KEY_1");
+        assert_eq!(back.ingest_key, "INGEST_SECRET_2");
+        assert_eq!(back.dock_token, "d0c5ec3e7d0c5ec3");
+        assert_eq!(back.phone.topic, "TOPIC_SECRET_4");
+    }
+
+    #[test]
+    fn keys_sealed_elsewhere_start_with_a_notice_and_a_copy() {
+        // A file from another PC: its sealed key can't be opened here.
+        let (_scratch, path) = scratch_config("foreign");
+        fs::write(
+            &path,
+            "configured=true\ndestination.0.id=a\ndestination.0.platform=twitch\n\
+             destination.0.enabled=true\ndestination.0.stream_key=dpapi:AAAA\n",
+        )
+        .unwrap();
+        let startup = Settings::load_for_startup(&path).expect("load");
+        assert!(startup.may_save);
+        assert_eq!(startup.settings.destinations[0].stream_key, "");
+        let notice = startup.notice.expect("the user is told");
+        assert!(notice.contains("another PC"), "{notice}");
+        let copy = path.with_file_name("instantclone.cfg.sealed");
+        assert!(fs::read_to_string(copy).unwrap().contains("dpapi:AAAA"));
+    }
+
+    #[test]
+    fn plain_keys_from_older_versions_still_load() {
+        let (_scratch, path) = scratch_config("plain");
+        fs::write(
+            &path,
+            "destination.0.id=a\ndestination.0.stream_key=live_plain\n",
+        )
+        .unwrap();
+        let startup = Settings::load_for_startup(&path).expect("load");
+        assert!(startup.notice.is_none());
+        assert_eq!(startup.settings.destinations[0].stream_key, "live_plain");
     }
 
     /// Stand-in for a file another process holds open: every read fails

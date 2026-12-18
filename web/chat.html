@@ -62,13 +62,26 @@ button{font-family:inherit}
 .dn-compact .cm{font-size:12px;padding:1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dn-large .cm{font-size:16px;padding:5px 0}
 .cm b{font-weight:700;color:oklch(0.8 0.12 var(--nh,220))}
-.cm:not(.r-none) b::before{content:'';display:inline-block;width:6px;height:6px;border-radius:2px;margin-right:5px;vertical-align:2px;background:var(--rc)}
 .r-broadcaster{--rc:var(--danger)}.r-mod{--rc:var(--live)}.r-vip{--rc:oklch(0.76 0.17 350)}.r-sub{--rc:oklch(0.74 0.16 295)}
-.cm-p{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:var(--pc,var(--fg-3))}
 .cm-v{font-style:normal;color:var(--fg-4);font-size:.86em;margin-left:4px;display:inline-block;max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .p-twitch{--pc:#a970ff}.p-kick{--pc:#53fc18}.p-youtube{--pc:#ff4e45}.p-tiktok{--pc:#25f4ee}.p-none{--pc:var(--fg-3)}
+/* Platform and role marks: each a glyph, cut from its color. */
+.cm-p{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;background:var(--pc,var(--fg-3));
+  -webkit-mask:var(--pm) center/contain no-repeat;mask:var(--pm) center/contain no-repeat}
+.p-twitch{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4.3 3 3 6.4V19h4.4v2.4h2.4L12.2 19h3.6l4.9-4.9V3zm14.8 10.4-2.8 2.8h-4.4l-2.4 2.4v-2.4H5.8V4.6h13.3zM15.2 7.3h1.6v4.8h-1.6zm-4.4 0h1.6v4.8h-1.6z'/%3E%3C/svg%3E")}
+.p-kick{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 3h5v5h2V6h2V4h2V3h5v6h-2v2h-2v2h2v2h2v6h-5v-1h-2v-2h-2v-2H9v5H4z'/%3E%3C/svg%3E")}
+.p-youtube{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12c0 1.7.1 3.3.4 4.8a2.5 2.5 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.3-1.5.4-3.1.4-4.8s-.1-3.3-.4-4.8zM10 15.1V8.9l5.3 3.1z'/%3E%3C/svg%3E")}
+.p-tiktok{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z'/%3E%3C/svg%3E")}
+.cm:not(.r-none) b::before{content:'';display:inline-block;width:11px;height:11px;margin-right:5px;vertical-align:-1px;background:var(--rc);
+  -webkit-mask:var(--ri) center/contain no-repeat;mask:var(--ri) center/contain no-repeat}
+.r-broadcaster{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 7.5A1.5 1.5 0 0 1 3.5 6h10A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 2 16.5zM16 10.2l5-3v9.6l-5-3z'/%3E%3C/svg%3E")}
+.r-mod{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6.1c0 5 3.4 9.4 8 10.9 4.6-1.5 8-5.9 8-10.9V5z'/%3E%3C/svg%3E")}
+.r-vip{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 21.5 12 12 21.5 2.5 12z'/%3E%3C/svg%3E")}
+.r-sub{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z'/%3E%3C/svg%3E")}
+/* Emotes: a line's height, so a picture loading never moves the lines. */
+.em{height:1.7em;width:auto;min-width:1.2em;max-width:7em;vertical-align:middle;margin:-.3em 0;object-fit:contain}
 .mk-line .cm{padding-left:9px}
-.mk-line .cm-p{position:absolute;left:0;top:5px;bottom:5px;width:3px;height:auto;border-radius:2px;margin:0}
+.mk-line .cm-p{position:absolute;left:0;top:5px;bottom:5px;width:3px;height:auto;border-radius:2px;margin:0;-webkit-mask:none;mask:none}
 .mk-off .cm-p,.one-platform .cm-p{display:none}
 .one-platform.mk-line .cm{padding-left:0}
 .note{font-size:12px;color:var(--fg-3);padding:4px 0;transition:opacity .6s}
@@ -112,12 +125,13 @@ button{font-family:inherit}
 </div>
 <script>
 'use strict';
-// Polls the app for lines newer than the last one shown: nothing runs here
-// that the app doesn't already keep, and a closed page costs nothing.
+// The app sends each line the moment it hears it, on one held connection:
+// a quiet chat sends nothing, and nothing runs here between lines.
 const VIEW = ['dock', 'popout', 'stream'].includes(new URLSearchParams(location.search).get('view'))
   ? new URLSearchParams(location.search).get('view') : 'dock';
 const KEY = 'ic-chat:' + VIEW;
-const POLL_MS = 1000;
+/** How long before connecting again once the app turned the feed away. */
+const RETRY_MS = 2000;
 const KEEP = 200;
 /** How long a line stays on stream before it fades. */
 const STREAM_FADE_MS = 30000;
@@ -165,6 +179,8 @@ function applyPrefs() {
   renderPills();
 }
 
+let pillsDrawn = '';
+let footShown = '';
 function renderPills() {
   const groups = [];
   if (twitchOn) groups.push({ id: 'twitch', name: 'Twitch', warn: false });
@@ -178,12 +194,36 @@ function renderPills() {
   // Marks tell platforms apart: extra chats can be on several.
   const platforms = new Set(chats.map(c => c.platform).concat(twitchOn ? ['twitch'] : []));
   $('app').classList.toggle('one-platform', platforms.size <= 1);
-  $('pills').innerHTML = groups.map(g => `<button type="button" class="pill p-${g.id === 'extra' ? 'none' : g.id}${prefs.hidden.includes(g.id) ? ' off' : ''}${g.warn ? ' warn' : ''}"`
-    + ` data-g="${g.id}" aria-pressed="${!prefs.hidden.includes(g.id)}"><i></i>${esc(g.name)}</button>`).join('');
   const reading = chats.filter(c => c.state === 'reading').length + (twitchOn ? 1 : 0);
   $('foot').classList.toggle('on', reading > 0);
-  $('foot-t').textContent = reading ? 'Read only' : 'Waiting for your stream';
+  // Set on change only: the page translator redoes every text it sees set.
+  const foot = reading ? 'Read only' : 'Waiting for your stream';
+  if (foot !== footShown) { footShown = foot; $('foot-t').textContent = foot; }
+  // Drawn again only when they change, not on every poll.
+  const drawn = JSON.stringify([groups, prefs.hidden]);
+  if (drawn === pillsDrawn) return;
+  pillsDrawn = drawn;
+  $('pills').innerHTML = groups.map(g => `<button type="button" class="pill p-${g.id === 'extra' ? 'none' : g.id}${prefs.hidden.includes(g.id) ? ' off' : ''}${g.warn ? ' warn' : ''}"`
+    + ` data-g="${g.id}" aria-pressed="${!prefs.hidden.includes(g.id)}"><i></i>${esc(g.name)}</button>`).join('');
 }
+
+/** A line's text, its emotes as pictures. The app sends each emote's
+ * word and picture; a channel emoji (`:name:`) may touch other text. */
+function lineHtml(l) {
+  const emotes = new Map(l.emotes || []);
+  if (!emotes.size) return esc(l.text);
+  const pic = name => `<img class="em" src="${esc(emotes.get(name))}" alt="${esc(name)}" title="${esc(name)}" decoding="async" referrerpolicy="no-referrer">`;
+  return l.text.split(/(\s+)/).map(word => {
+    if (emotes.has(word)) return pic(word);
+    if (!word.includes(':')) return esc(word);
+    return word.split(/(:[^:\s]+:)/).map(part => emotes.has(part) ? pic(part) : esc(part)).join('');
+  }).join('');
+}
+
+// An emote picture that can't load shows its name instead.
+document.addEventListener('error', e => {
+  if (e.target instanceof HTMLImageElement && e.target.classList.contains('em')) e.target.replaceWith(e.target.alt);
+}, true);
 
 function addLines(lines) {
   const stick = nearBottom();
@@ -196,7 +236,7 @@ function addLines(lines) {
     el.innerHTML = `<i class="cm-p p-${esc(l.platform)}" aria-label="${esc(NAMES[l.platform] || l.platform)}"></i>`
       + `<b translate="no" style="--nh:${nameHue(l.user)}">${esc(l.user)}</b>`
       + (l.via ? `<i class="cm-v" translate="no">· ${esc(l.via)}</i>` : '')
-      + ` <span translate="no">${esc(l.text)}</span>`;
+      + ` <span translate="no">${lineHtml(l)}</span>`;
     if (VIEW === 'stream') setTimeout(() => el.classList.add('old'), STREAM_FADE_MS);
     frag.appendChild(el);
     if (!el.hidden && !stick) unseen++;
@@ -243,30 +283,49 @@ function showEmpty() {
     : 'Chat is quiet. New messages show up here.'}</div>`;
 }
 
-async function poll() {
-  try {
-    const r = await fetch('/dock/chat?after=' + last, { cache: 'no-store' });
-    if (r.status === 401) {
-      list.innerHTML = `<div class="empty">This chat link is missing its access token. Copy it again from the dashboard's OBS tab.</div>`;
-      return;
-    }
-    const j = await r.json();
-    failed = false;
-    chats = j.chats || [];
-    twitchOn = !!j.twitch;
-    noteChanges();
-    renderPills();
-    const lines = j.lines || [];
-    if (lines.length) {
-      last = lines[lines.length - 1].id;
-      addLines(lines);
-    }
-    showEmpty();
-  } catch (_) {
-    if (!failed) note("Can't reach InstantClone. Retrying.", true);
-    failed = true;
+/** One frame from the app: new lines, and how each chat is doing. */
+function takeFrame(j) {
+  failed = false;
+  chats = j.chats || [];
+  twitchOn = !!j.twitch;
+  noteChanges();
+  renderPills();
+  const lines = j.lines || [];
+  if (lines.length) {
+    last = lines[lines.length - 1].id;
+    addLines(lines);
   }
-  setTimeout(poll, POLL_MS);
+  showEmpty();
+}
+
+function lostApp() {
+  if (!failed) note("Can't reach InstantClone. Retrying.", true);
+  failed = true;
+}
+
+/** The browser reconnects a dropped feed by itself, from the last line it
+ * got. A feed the app turned away is asked why once: a missing token
+ * stops here, anything else tries again. */
+function openFeed() {
+  const feed = new EventSource('/dock/chat-events?after=' + last);
+  feed.onmessage = e => {
+    let j;
+    try { j = JSON.parse(e.data); } catch (_) { return; }
+    takeFrame(j);
+  };
+  feed.onerror = async () => {
+    lostApp();
+    if (feed.readyState !== EventSource.CLOSED) return;
+    feed.close();
+    try {
+      const r = await fetch('/dock/chat?after=' + last, { cache: 'no-store' });
+      if (r.status === 401) {
+        list.innerHTML = `<div class="empty">This chat link is missing its access token. Copy it again from the dashboard's OBS tab.</div>`;
+        return;
+      }
+    } catch (_) {}
+    setTimeout(openFeed, RETRY_MS);
+  };
 }
 
 $('pills').addEventListener('click', e => {
@@ -300,7 +359,7 @@ $('more').addEventListener('click', () => {
   showMore();
 });
 applyPrefs();
-poll();
+openFeed();
 </script>
 </body>
 </html>

@@ -29,9 +29,10 @@ async fn follow(sink: &Sink) -> Result<(), String> {
         .map_err(|_| "Twitch chat didn't answer".to_string())?
         .map_err(lost)?;
     let connector = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
-    let tls = tokio_native_tls::TlsConnector::from(connector)
-        .connect(HOST, tcp)
+    let connector = tokio_native_tls::TlsConnector::from(connector);
+    let tls = tokio::time::timeout(CONNECT_TIMEOUT, connector.connect(HOST, tcp))
         .await
+        .map_err(|_| "Twitch chat didn't finish connecting".to_string())?
         .map_err(|e| format!("couldn't reach Twitch chat securely: {e}"))?;
     let (reader, mut writer) = tokio::io::split(tls);
     let mut lines = BufReader::new(reader).lines();

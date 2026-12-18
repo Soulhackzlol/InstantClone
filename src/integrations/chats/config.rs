@@ -382,6 +382,8 @@ mod tests {
             is_vip: false,
             is_sub: false,
             from_shared_chat: false,
+            emotes: Vec::new(),
+            room: String::new(),
         }
     }
 

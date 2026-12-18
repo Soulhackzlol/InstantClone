@@ -245,6 +245,7 @@ impl Host for RealHost {
             destinations_live: alive as usize,
             destinations_total: total as usize,
             obs_live: self.ctrl.ingest_alive(),
+            test_stream: self.ctrl.is_test_stream(),
             bitrate_kbps: self.ctrl.bitrate_kbps() as u64,
             delay_max_s: self
                 .ctrl

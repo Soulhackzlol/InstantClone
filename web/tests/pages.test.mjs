@@ -11,7 +11,7 @@ test('each page\'s scripts start up', () => {
     ['index.html', 'typeof showTab === "function" && typeof window.Integrations.show === "function"'],
     ['dock.html', 'typeof applyState === "function"'],
     ['alerts.html', 'typeof __inside === "function"'],
-    ['chat.html', 'typeof poll === "function" && typeof applyPrefs === "function"'],
+    ['chat.html', 'typeof openFeed === "function" && typeof applyPrefs === "function"'],
   ]) {
     const page = loadPage(file);
     assert.equal(page.run(leftBehind), true, `${file} ran to its end`);

@@ -341,8 +341,13 @@ async fn serve(
     if method == "GET" && bare_path == "/events" {
         return handle_sse(sock, ctrl, settings, sysstat, Feed::Dashboard).await;
     }
+    // The chat dock, popout and on-stream chat: each line the moment it is
+    // heard, on one held connection.
+    if method == "GET" && bare_path == "/dock/chat-events" {
+        return handle_chat_sse(sock, ctrl, settings, path, head_str).await;
+    }
 
-    // The phone deck's editor on this PC (Integrations, Decks): the phone's
+    // The phone deck's editor on this PC (Integrations, Phone deck): the phone's
     // own page and calls, behind the dashboard's gate (`/phone/` is Admin).
     if let Some(rest) = bare_path.strip_prefix("/phone/deck") {
         if let (true, Some(phone)) = (
@@ -1588,6 +1593,81 @@ async fn handle_sse(
         }
         tokio::time::sleep(tick).await;
     }
+}
+
+/// How often a chat page's feed checks how each chat is doing.
+const CHAT_STATUS_EVERY: Duration = Duration::from_secs(1);
+/// The least time between two frames of a chat page's feed: a busy chat
+/// arrives in batches rather than one frame a message.
+const CHAT_FRAME_GAP: Duration = Duration::from_millis(100);
+
+/// The chat dock, popout and on-stream chat. A line goes out the moment it
+/// is heard, and a quiet chat sends nothing but a heartbeat: no polling.
+/// Each frame's `id:` is the newest line in it, so a page reconnecting by
+/// itself (with `Last-Event-ID`) picks up where it left off.
+async fn handle_chat_sse(
+    mut sock: TcpStream,
+    ctrl: Arc<Controller>,
+    settings: Arc<watch::Sender<Settings>>,
+    path: &str,
+    head: &str,
+) -> io::Result<()> {
+    use crate::integrations::api::{chat_lines_after, chat_status, CHAT_PAGE_LINES};
+    let Some(handle) = ctrl.integrations().cloned() else {
+        // Not 200, so the page's EventSource stops and asks why.
+        let reply =
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        return sock.write_all(reply.as_bytes()).await;
+    };
+    let headers = b"HTTP/1.1 200 OK\r\n\
+                    Content-Type: text/event-stream\r\n\
+                    Cache-Control: no-store\r\n\
+                    X-Accel-Buffering: no\r\n\
+                    Connection: keep-alive\r\n\r\n\
+                    retry: 1000\n\n";
+    sock.write_all(headers).await?;
+    let mut after = last_event_id(head)
+        .or_else(|| query_param(path, "after").and_then(|v| v.parse().ok()))
+        .unwrap_or(0);
+    let mut newest = handle.chat_log.subscribe();
+    let mut last_status = String::new();
+    let mut last_send = std::time::Instant::now();
+    let heartbeat = Duration::from_secs(10);
+    loop {
+        let (chats, twitch) = chat_status(&handle, &settings.borrow());
+        let status = format!("{}{}", chats.to_json(), twitch.to_json());
+        let (lines, sent_to) = chat_lines_after(&handle, after, CHAT_PAGE_LINES);
+        let fresh = sent_to != after;
+        if fresh || status != last_status || last_send.elapsed() >= heartbeat {
+            let data = crate::json::obj([("lines", lines), ("chats", chats), ("twitch", twitch)]);
+            let frame = format!("id: {sent_to}\ndata: {}\n\n", data.to_json());
+            if sock.write_all(frame.as_bytes()).await.is_err() {
+                return Ok(()); // the page closed
+            }
+            after = sent_to;
+            last_status = status;
+            last_send = std::time::Instant::now();
+        }
+        tokio::select! {
+            changed = newest.changed() => {
+                if changed.is_err() {
+                    tokio::time::sleep(CHAT_STATUS_EVERY).await;
+                }
+            }
+            () = tokio::time::sleep(CHAT_STATUS_EVERY) => {}
+        }
+        if let Some(wait) = CHAT_FRAME_GAP.checked_sub(last_send.elapsed()) {
+            tokio::time::sleep(wait).await;
+        }
+    }
+}
+
+/// The `Last-Event-ID` a reconnecting EventSource sends: the last frame
+/// it got.
+fn last_event_id(head: &str) -> Option<u64> {
+    head.lines()
+        .find_map(|line| strip_prefix_icase(line, "last-event-id:"))
+        .and_then(|id| id.trim().parse().ok())
 }
 
 // ---- Endpoints ----
@@ -5956,6 +6036,7 @@ fn classify_access(method: &str, path: &str) -> Access {
         // The chat dock and popout, and what they read: chat lines only.
         | ("GET", "/chat")
         | ("GET", "/dock/chat")
+        | ("GET", "/dock/chat-events")
         | ("GET", "/docks")
         | ("GET", "/profiles")
         | ("GET", "/platforms")
@@ -6181,16 +6262,20 @@ fn lan_address_json() -> String {
     }
 }
 
-/// What the Controls tab's Stream Deck card shows: the bundled plugin's
-/// version, the one the Elgato app has installed (null when none),
+/// What the Stream Deck card shows: the bundled plugin's version, the one
+/// each deck app has installed (Elgato, Stream Dock; null when none),
 /// whether Install can open the file here (Windows, asked from this PC),
 /// and whether a deck on this PC finds InstantClone with nothing pasted.
 fn streamdeck_status_json(from_this_pc: bool) -> String {
-    let installed = crate::streamdeck::installed_elgato_version();
+    use crate::streamdeck::{installed_version, DeckApp};
+    let installed = |app| {
+        installed_version(app).map_or_else(|| "null".to_string(), |v| crate::config::json_str(&v))
+    };
     format!(
-        r#"{{"version":{},"elgato_installed":{},"can_open":{},"finds_itself":{}}}"#,
+        r#"{{"version":{},"elgato_installed":{},"streamdock_installed":{},"can_open":{},"finds_itself":{}}}"#,
         crate::config::json_str(crate::streamdeck::VERSION),
-        installed.map_or_else(|| "null".to_string(), |v| crate::config::json_str(&v)),
+        installed(DeckApp::Elgato),
+        installed(DeckApp::StreamDock),
         cfg!(windows) && from_this_pc,
         crate::streamdeck::keeps_address_file()
     )
@@ -9256,6 +9341,7 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("GET", "/dock/deck", Access::Control),
         ("POST", "/dock/deck/press", Access::Control),
         ("GET", "/dock/chat", Access::Control),
+        ("GET", "/dock/chat-events", Access::Control),
         ("POST", "/arm", Access::Control),
         ("POST", "/activate", Access::Control),
         ("POST", "/stop", Access::Control),

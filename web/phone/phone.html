@@ -28,7 +28,9 @@
   <div class="rd" id="rd" role="status"><i></i><b id="rd-word">LIVE</b><span class="rd-num" id="rd-num"></span><span class="rd-sub" id="rd-sub"></span><span class="dl-bar off" id="rd-bar"><i></i></span></div>
   <div class="deck" id="deck"><div class="canvas" id="canvas"></div></div>
   <div class="bar ebar" id="ebar">
-    <span class="hint" id="ebar-hint">Drag to move, tap to change.</span>
+    <button class="ebtn" id="undo-btn" type="button" title="Undo" aria-label="Undo" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+    <button class="ebtn" id="redo-btn" type="button" title="Redo" aria-label="Redo" disabled><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg></button>
+    <span class="hint" id="ebar-hint">Drag to move. Tap for options.</span>
     <button class="ic-btn ic-btn-ghost" id="look-btn" type="button">Look</button>
     <button class="ic-btn ic-btn-primary" id="add-btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add</button>
   </div>

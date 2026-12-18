@@ -160,6 +160,20 @@ function removeNode(n, parent, ctx){
 
 function animateMorph(ctx){
   const {rects, heights} = ctx.before;
+  // Resize first: what sits below a growing element then follows its
+  // height, and the slides measured next see no jump. Measured the other
+  // way round, a group opening above them moved them twice and they
+  // overlapped it.
+  heights.forEach((h, el) => {
+    if (!el.isConnected) return;
+    // h was read mid-way if a resize was still running, so the new one
+    // starts where that one is; cancel it first or it holds the height
+    // this measures.
+    el.getAnimations().forEach(x => { if (x.id === 'autoh') x.cancel(); });
+    const now = el.getBoundingClientRect().height;
+    if (Math.abs(now - h) < 1) return;
+    el.animate([{height:h + 'px'}, {height:now + 'px'}], {id:'autoh', duration:260, easing:EASE});
+  });
   // Slide what moved, measured against its parent so nested lists don't
   // move twice.
   rects.forEach((old, el) => {
@@ -176,12 +190,14 @@ function animateMorph(ctx){
     el.animate([{transform:`translate(${dx}px,${dy}px)`}, {transform:'none'}], {id:'flip', duration:300, easing:EASE});
   });
   let n = 0;
+  // Transform and opacity only: a blur on several rows at once costs whole
+  // frames to paint, and these run while the user is still clicking.
   ctx.entered.forEach(el => {
     const parent = el.parentElement;
     if (!parent || !rects.has(parent) || !parent.hasAttribute('data-flip')) return;
     el.animate([
-      {opacity:0, transform:'translateY(6px) scale(.98)', filter:'blur(3px)'},
-      {opacity:getComputedStyle(el).opacity, transform:'none', filter:'blur(0)'},
+      {opacity:0, transform:'translateY(8px) scale(.97)'},
+      {opacity:getComputedStyle(el).opacity, transform:'none'},
     ], {duration:280, easing:EASE, delay:Math.min(n++, 8) * 28, fill:'backwards'});
   });
   ctx.left.forEach(el => {
@@ -189,12 +205,6 @@ function animateMorph(ctx){
       {duration:170, easing:EASE, fill:'forwards'});
     a.onfinish = () => el.remove();
     a.oncancel = () => el.remove();
-  });
-  heights.forEach((h, el) => {
-    if (!el.isConnected) return;
-    const now = el.getBoundingClientRect().height;
-    if (Math.abs(now - h) < 1) return;
-    el.animate([{height:h + 'px'}, {height:now + 'px'}], {duration:260, easing:EASE});
   });
 }
 
@@ -204,7 +214,7 @@ function enterStagger(root){
   if (!root || reduced()) return;
   [...root.querySelectorAll('.ig-grid > [data-key], .ig-list > [data-key], .ig-starter')].slice(0, 24).forEach((el, n) => {
     // Up to its own opacity: a card that's off is dimmer than the others.
-    el.animate([{opacity:0, transform:'translateY(8px)', filter:'blur(3px)'}, {opacity:getComputedStyle(el).opacity, transform:'none', filter:'blur(0)'}],
+    el.animate([{opacity:0, transform:'translateY(10px) scale(.98)'}, {opacity:getComputedStyle(el).opacity, transform:'none'}],
       {duration:340, easing:EASE, delay:Math.min(n, 12) * 30, fill:'backwards'});
   });
 }

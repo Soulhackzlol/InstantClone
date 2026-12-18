@@ -20,6 +20,9 @@ pub struct LiveState {
     pub destinations_total: usize,
     /// Whether OBS is streaming to InstantClone right now.
     pub obs_live: bool,
+    /// OBS is streaming but only to the Test destination (or nowhere):
+    /// a rehearsal. Steps that reach past this PC skip themselves.
+    pub test_stream: bool,
     pub bitrate_kbps: u64,
     /// The longest delay the buffer holds right now, in whole seconds,
     /// never past the top (`config::MAX_DELAY_MS`).

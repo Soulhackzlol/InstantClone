@@ -5,7 +5,7 @@
 const CONNECTIONS = [
   ['discord', 'bubble', 'Discord', 'Messages and live-updating cards in your server.'],
   ['twitch', 'tv', 'Twitch', 'Chat, VOD markers, clips, and follows, subs and raids.'],
-  ['chats', 'bubble', 'Chats', 'Read every chat you stream to, plus any channel you add. No login needed.'],
+  ['chats', 'users', 'Chats', 'Read every chat you stream to, plus any channel you add. No login needed.'],
   ['phone', 'bell', 'Push alerts', 'Notifications on your phone, through the free ntfy app.'],
   ['obs', 'rec', 'OBS', 'Scenes, sources and recording, through OBS\'s WebSocket.'],
   ['stream', 'screen', 'Alerts page', 'Where alerts show up on stream, and how they look.'],

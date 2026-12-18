@@ -14,6 +14,18 @@ updates:
     commit-message:
       prefix: "deps"
     labels: ["dependencies", "rust"]
+    # One weekly PR for all minor and patch bumps instead of one each, so a
+    # newer bump updates the open PR rather than superseding it. Bigger
+    # bumps still get their own PR to review alone.
+    groups:
+      cargo-minor-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # Keep windows-sys on the version tokio/mio pull in (see Cargo.toml).
+      # A newer one would build a second copy next to theirs. Lift this
+      # once tokio moves to a newer windows-sys.
+      - dependency-name: windows-sys
+        versions: [">= 0.62"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -23,3 +35,6 @@ updates:
     commit-message:
       prefix: "ci"
     labels: ["dependencies", "github-actions"]
+    groups:
+      actions-minor-patch:
+        update-types: ["minor", "patch"]

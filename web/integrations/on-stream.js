@@ -701,12 +701,23 @@ async function onClick(e){
       break;
     }
     case 'obs-retry': busy(el, () => ObsLive.tick()); break;
-    case 'catalog': Catalog.open(); break;
+    case 'catalog': Catalog.open(el.dataset.cat); break;
     case 'build': Builder.open(null); break;
     case 'import': Recipes.openImport(); break;
     case 'values': Values.open(); break;
     case 'share': Recipes.openShare(); break;
     case 'conn': Conn.open(el.dataset.tab); break;
+    case 'deck': if (typeof openDecks === 'function') openDecks(el.dataset.tab); break;
+    case 'rail': toggleRail(); break;
+    case 'rail-fold': {
+      const g = el.dataset.g;
+      if (!S.railFolded.delete(g)) S.railFolded.add(g);
+      store.set('ig-rail-folded', [...S.railFolded].join(','));
+      render();
+      break;
+    }
+    case 'folder-go': goToFolder(el.dataset.folder); break;
+    case 'notice-x': closeNotice(el.dataset.k); break;
     case 'retry': busy(el, load); break;
     case 'edit': { const i = find(el.dataset.id); if (i) openEditor(i); break; }
     case 'toggle': toggle(el.dataset.id); break;

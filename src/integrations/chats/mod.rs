@@ -12,7 +12,7 @@
 
 mod config;
 mod kick;
-mod net;
+pub(crate) mod net;
 mod tiktok;
 mod twitch;
 mod youtube;
@@ -37,6 +37,9 @@ const LIVE_GRACE: Duration = Duration::from_secs(120);
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const MAX_RETRY: Duration = Duration::from_secs(120);
+/// TikTok's waits: each try spends one of Euler's free connections.
+const TIKTOK_FIRST_RETRY: Duration = Duration::from_secs(60);
+const TIKTOK_MAX_RETRY: Duration = Duration::from_secs(1800);
 /// A connection that lasted this long was fine: the next failure starts
 /// the waits over.
 const STABLE: Duration = Duration::from_secs(60);
@@ -249,7 +252,11 @@ fn reconcile(
 
 /// Read one chat until stopped, starting over after each failure.
 async fn keep_reading(sink: Sink) {
-    let mut retry = FIRST_RETRY;
+    let (first_retry, max_retry) = match sink.platform {
+        "tiktok" => (TIKTOK_FIRST_RETRY, TIKTOK_MAX_RETRY),
+        _ => (FIRST_RETRY, MAX_RETRY),
+    };
+    let mut retry = first_retry;
     loop {
         sink.hub.set(&sink.key, "joining", "");
         let started = Instant::now();
@@ -260,7 +267,7 @@ async fn keep_reading(sink: Sink) {
             _ => twitch::read(&sink).await,
         };
         if started.elapsed() >= STABLE {
-            retry = FIRST_RETRY;
+            retry = first_retry;
         }
         let wait = match stop {
             Stop::Offline => {
@@ -270,7 +277,7 @@ async fn keep_reading(sink: Sink) {
             Stop::Failed(note) => {
                 sink.hub.set(&sink.key, "retrying", &note);
                 let wait = retry;
-                retry = (retry * 2).min(MAX_RETRY);
+                retry = (retry * 2).min(max_retry);
                 wait
             }
             Stop::Limited(note, wait) => {
@@ -301,7 +308,14 @@ impl Live {
                 .iter()
                 .find(|d| d.id == *id)
                 .map_or("", |d| d.platform.as_str());
-            self.seen.insert(group_of(platform), now);
+            // The Test destination never leaves this PC: a rehearsal
+            // brings no chat in.
+            if platform == "sink" {
+                continue;
+            }
+            if let Some(group) = group_of(platform) {
+                self.seen.insert(group, now);
+            }
             self.seen.insert("any", now);
         }
     }
@@ -315,13 +329,15 @@ impl Live {
 }
 
 /// Kick and YouTube destinations bring their own chat; Restream and a
-/// custom server bring the channels listed under them.
-fn group_of(platform: &str) -> &'static str {
+/// custom server bring the channels listed under them. Any other one
+/// (Trovo) only counts as being live.
+fn group_of(platform: &str) -> Option<&'static str> {
     match platform {
-        "kick" => "kick",
-        "youtube" => "youtube",
-        "twitch" => "twitch",
-        _ => "via",
+        "kick" => Some("kick"),
+        "youtube" => Some("youtube"),
+        "twitch" => Some("twitch"),
+        "restream" | "custom" => Some("via"),
+        _ => None,
     }
 }
 
@@ -369,6 +385,21 @@ mod tests {
                 "kick:pal"
             ]
         );
+    }
+
+    /// Restream and custom servers bring their listed channels; Trovo
+    /// only counts as live; the Test destination is skipped before this.
+    #[test]
+    fn each_destination_brings_its_own_group() {
+        for (platform, group) in [
+            ("kick", Some("kick")),
+            ("youtube", Some("youtube")),
+            ("restream", Some("via")),
+            ("custom", Some("via")),
+            ("trovo", None),
+        ] {
+            assert_eq!(group_of(platform), group, "{platform}");
+        }
     }
 
     /// A stream that just dropped keeps its chats for a while.

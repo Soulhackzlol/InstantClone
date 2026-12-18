@@ -10,7 +10,9 @@ use super::{Sink, Stop};
 use crate::integrations::twitch::irc::ChatMessage;
 use crate::integrations::ws;
 use crate::json::{self, Value};
-use std::time::Duration;
+use crate::sync::Mutex;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const SIGNER: &str = "https://api.eulerstream.com";
@@ -19,6 +21,10 @@ const LIMIT_WAIT: Duration = Duration::from_secs(600);
 const HEARTBEAT: Duration = Duration::from_secs(10);
 /// No message (TikTok answers each heartbeat) for this long: the link died.
 const QUIET: Duration = Duration::from_secs(60);
+/// Each signing spends one of Euler's free connections (100 a day): one
+/// channel signs at most this often, even when TikTok still calls a
+/// stream that just ended live, or its socket keeps dropping.
+const SIGN_GAP: Duration = Duration::from_secs(180);
 const LOOKUP_LIMIT: usize = 512 * 1024;
 const SIGN_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -69,6 +75,12 @@ pub(super) async fn read(sink: &Sink) -> Stop {
         Ok(_) => return Stop::Offline,
         Err(why) => return Stop::Failed(why),
     };
+    if let Some(wait) = sign_wait(&sink.channel, Instant::now()) {
+        return Stop::Limited(
+            "waiting a few minutes to save TikTok's free connections".to_string(),
+            wait,
+        );
+    }
     let signed = match sign(&room.id).await {
         Ok(signed) => signed,
         Err(stop) => return stop,
@@ -77,6 +89,22 @@ pub(super) async fn read(sink: &Sink) -> Stop {
         Ok(()) => Stop::Offline,
         Err(why) => Stop::Failed(why),
     }
+}
+
+/// How long `channel` must wait before it may sign again; None (and the
+/// signing noted) when it may now.
+fn sign_wait(channel: &str, now: Instant) -> Option<Duration> {
+    static SIGNED_AT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let mut signed = SIGNED_AT.lock();
+    let signed = signed.get_or_insert_with(HashMap::new);
+    if let Some(at) = signed.get(channel) {
+        let since = now.saturating_duration_since(*at);
+        if since < SIGN_GAP {
+            return Some(SIGN_GAP - since);
+        }
+    }
+    signed.insert(channel.to_string(), now);
+    None
 }
 
 /// The socket address and cookie Euler signed for the room.
@@ -424,6 +452,8 @@ fn chat_message(data: &[u8]) -> Option<ChatMessage> {
         is_vip: false,
         is_sub: subscriber,
         from_shared_chat: false,
+        emotes: Vec::new(),
+        room: String::new(),
     })
 }
 
@@ -521,6 +551,24 @@ fn put_bytes_field(out: &mut Vec<u8>, no: u32, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A channel signs once per gap; another channel isn't held back.
+    #[test]
+    fn a_channel_signs_at_most_once_per_gap() {
+        let start = Instant::now();
+        assert_eq!(sign_wait("gap_test_a", start), None);
+        let soon = start + Duration::from_secs(60);
+        assert_eq!(
+            sign_wait("gap_test_a", soon),
+            Some(SIGN_GAP - Duration::from_secs(60))
+        );
+        assert_eq!(sign_wait("gap_test_b", soon), None, "its own gap");
+        assert_eq!(
+            sign_wait("gap_test_a", start + SIGN_GAP),
+            None,
+            "after the gap"
+        );
+    }
 
     fn bytes(no: u32, b: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();

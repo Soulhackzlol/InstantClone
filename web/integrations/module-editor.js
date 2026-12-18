@@ -623,7 +623,7 @@ const Editor = {
       case 'reply':
         return `<div class="ic-label">Reply as</div>${segHtml([['', 'Your account'], ['bot', 'Bot account']], step.params.as || '', 'set-as')}
           ${t.type.startsWith('chat') ? `<label class="crash-check"><input type="checkbox" data-bind="reply" ${step.params.reply === 'yes' ? 'checked' : ''}><span><span class="crash-check-title">Reply in the viewer's thread</span><span class="muted">Twitch shows it as an answer to their message</span></span></label>` : ''}
-          ${t.type.startsWith('chat') && hasOtherChats(t) ? `<label class="crash-check"><input type="checkbox" data-bind="elsewhere" ${step.params.elsewhere === 'stream' ? 'checked' : ''}><span><span class="crash-check-title">Show it on stream when asked on Kick, YouTube or TikTok</span><span class="muted">Only Twitch lets InstantClone post. It waits out your delay, so it lines up with what viewers see.</span></span></label>` : ''}
+          ${t.type.startsWith('chat') && hasOtherChats(t) ? `<label class="crash-check"><input type="checkbox" data-bind="elsewhere" ${step.params.elsewhere === 'stream' ? 'checked' : ''}><span><span class="crash-check-title">Show it on stream when asked on Kick, YouTube or TikTok</span><span class="muted">Only Twitch lets InstantClone post, so elsewhere it shows as a card: one every 10 seconds at most.</span></span></label>` : ''}
           ${S.data.twitch.bot.login ? '' : '<div class="muted">No bot account yet: <a href="#" data-act="conn" data-tab="twitch">connect one</a>, or messages go out as you.</div>'}`;
       case 'light': {
         const light = firstStep(h, 'light');

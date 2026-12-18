@@ -1,128 +1,156 @@
 <section class="tab-pane" data-pane="integrations" hidden>
-  <!-- Two pages: the integrations themselves (drawn by web/integrations),
-       and Decks, the keys that run them: the phone deck and the Stream Deck. -->
-  <nav class="sub-tabs section-tabs" id="ig-sub-tabs" role="tablist" aria-label="Integrations pages">
-    <span class="sub-tab-ind"></span>
-    <button class="sub-tab on" data-subtab="list" role="tab">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
-      <span>Integrations</span></button>
-    <button class="sub-tab" data-subtab="decks" role="tab">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
-      <span>Decks</span></button>
-  </nav>
+  <!-- The integrations, drawn by web/integrations. Its side panel lists the
+       phone deck and the Stream Deck with the other connections; each
+       opens its card in the dialog below (phone-deck.js, openDecks). -->
+  <div id="ig-root"><div class="muted">Loading integrations…</div></div>
 
-  <div class="sub-pane" data-subpane="list">
-    <div id="ig-root"><div class="muted">Loading integrations…</div></div>
+  <div class="ic-modal" id="decks-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="decks-title" data-show="pd">
+    <div class="ic-modal-backdrop" onclick="closeDecks()"></div>
+    <div class="ic-modal-card decks-card">
+      <div class="ic-modal-head">
+        <div>
+          <div class="ic-modal-title"><span id="decks-title">Phone deck</span><span class="tag" id="decks-exp" hidden>Experimental</span></div>
+          <div class="ic-modal-sub">Keys that work the delay and run your integrations. A Deck key step lights a key up, flashes it or puts a word on it.</div>
+        </div>
+        <button class="ic-btn-tiny" type="button" onclick="closeDecks()" title="Close (Esc)" aria-label="Close">✕</button>
+      </div>
+      <div class="decks-body">
+        <!-- How the decks work: four steps on the first visit, one line once
+             hidden (remembered in this browser). The line also shows the last
+             key pressed, and the spark runs from it to the integration it ran. -->
+        <div class="dk-flow" id="dk-flow">
+          <div class="dk-flow-card" id="dk-flow-card">
+            <div class="dk-flow-t"><b>How the decks work</b><span>They're part of Integrations: a key runs an integration, and its steps can answer back on the key.</span></div>
+            <div class="dk-flow-steps">
+              <span class="dk-node"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2"/></svg></i><span><b>You press a key</b><small>On your phone or Stream Deck</small></span></span><span class="dk-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="dk-node"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg></i><span><b>It runs an integration</b><small>The one picked for the key</small></span></span><span class="dk-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="dk-node"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg></i><span><b>Steps do the work</b><small>Clip, chat, a scene, a light</small></span></span><span class="dk-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="dk-node"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg></i><span><b>The key answers back</b><small>A Deck key step lights it</small></span></span>
+            </div>
+            <button class="ic-btn-tiny dk-flow-x" type="button" onclick="decksFlow(false)" aria-label="Hide this" title="Hide this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </div>
+          <div class="dk-flow-line" id="dk-flow-line" hidden>
+            <span class="dk-flow-say"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span id="dk-flow-say">Keys run your integrations. Press one to see which.</span></span>
+            <button class="dk-flow-more" type="button" onclick="decksFlow(true)">How it works</button>
+          </div>
+          <div class="dk-last" id="dk-last" hidden>
+            <span class="dk-last-k" id="dk-last-key" translate="no"></span>
+            <i class="dk-track" id="dk-track" aria-hidden="true"><i></i></i>
+            <button class="dk-last-ig" id="dk-last-ig" type="button" onclick="openLastPressed()" translate="no"></button>
+            <span class="dk-last-meta"><span id="dk-last-deck"></span><span id="dk-last-at"></span><span id="dk-last-outcome"></span></span>
+          </div>
+        </div>
+
+        <!-- Phone deck (src/phone): the deck and the delay on a phone. Off, its
+             switch and what it is; on, the code to scan, then the phones that are
+             in. The link and the code are hidden on stream until Show. -->
+        <div class="dk pd" id="pd" data-deck="pd" data-title="Phone deck" data-find="phone deck mobile qr code remote keys">
+          <div class="pd-h">
+            <span class="pd-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2"/></svg></span>
+            <div class="pd-t"><b>Phone deck</b><span id="pd-lead">Your deck and the delay, on your phone. Turn it on when you start streaming.</span></div>
+            <span class="pd-wait" id="pd-wait" hidden><i></i><span id="pd-wait-text">Waiting for a phone</span></span>
+            <button class="ic-btn ic-btn-ghost pd-edit" type="button" onclick="openDeckEditor()">Edit deck</button>
+            <button class="ig-switch" id="pd-switch" type="button" role="switch" aria-checked="false" aria-label="Phone deck" onclick="phoneDeckSwitch(this)"><span></span></button>
+          </div>
+          <div class="pd-problem" id="pd-problem" role="alert" hidden></div>
+          <div class="pd-body" id="pd-body" hidden>
+            <!-- Two equal ways in: some phone cameras read the QR as plain
+                 text, so typing is never tucked away. People click the blur
+                 first, so the blur itself shows the code. -->
+            <div class="pd-pair" id="pd-pair">
+              <div class="pd-ways" id="pd-ways">
+                <div class="pd-way">
+                  <span class="pd-way-h">Scan with the phone's camera</span>
+                  <div class="pd-qr-box">
+                    <div class="pd-qr blur-secret" id="pd-qr"></div>
+                    <span class="pd-qr-tag" id="pd-qr-tag" hidden>Blurs again in 30 s</span>
+                    <button class="pd-cover" id="pd-cover" type="button" onclick="phoneDeckShowCode(true)">
+                      <span class="ic-btn ic-btn-primary pd-cover-pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Show code</span>
+                    </button>
+                  </div>
+                </div>
+                <span class="pd-or">or</span>
+                <div class="pd-way pd-way-type" onclick="phoneDeckShowCode(true)">
+                  <span class="pd-way-h">Open this in the phone's browser</span>
+                  <code class="pd-address mono blur-secret" id="pd-address" translate="no"></code>
+                  <span class="pd-way-h">and type the code</span>
+                  <b class="pd-short mono blur-secret" id="pd-short" translate="no" aria-label="6-digit code"></b>
+                </div>
+              </div>
+              <div class="pd-pair-foot">
+                <span class="pd-note">Same Wi-Fi as this PC. Each code works once.</span>
+                <button class="ic-btn ic-btn-ghost" id="pd-hide" type="button" onclick="phoneDeckShowCode(false)" hidden>Hide code</button>
+                <button class="ic-btn ic-btn-ghost" type="button" onclick="copyText(this, phoneDeckUrl(), 'the link')">Copy link</button>
+              </div>
+              <span class="pd-line" id="pd-pw-line"></span>
+              <details class="pd-help">
+                <summary>Phone can't connect?</summary>
+                <p>Windows Firewall may be blocking it, above all on a network Windows calls Public. Allow InstantClone on private networks, or set this Wi-Fi to Private. Some guest and office Wi-Fi keep devices apart: use your home Wi-Fi or a hotspot.</p>
+              </details>
+            </div>
+            <div class="pd-phones" id="pd-phones"></div>
+            <div class="pd-foot" id="pd-foot" hidden>
+              <span id="pd-foot-text"></span>
+              <button class="ic-btn ic-btn-ghost" type="button" onclick="phoneDeckAddPhone()">Add a phone</button>
+            </div>
+          </div>
+          <div class="dk-how" id="pd-how">
+            <span><b>1</b>Turn it on and scan the code with your phone's camera, or type its 6-digit code.</span>
+            <span><b>2</b>Pick a ready-made deck, or start empty.</span>
+            <span><b>3</b>Press Edit on the phone, or Edit deck here, to move, resize and restyle keys.</span>
+          </div>
+        </div>
+
+        <!-- Stream Deck plugin, carried inside the app (src/streamdeck.rs). On
+             this PC, Install opens the file and the deck's app installs it; from
+             another PC the same button downloads it. See stream-deck.js. -->
+        <div class="dk sd" id="s-deck-section" data-deck="sd" data-title="Stream Deck" data-find="stream deck elgato ajazz mirabox stream dock plugin keys">
+          <div class="pd-h">
+            <span class="pd-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7.5 9.5h2M11 9.5h2M14.5 9.5h2M7.5 14.5h2M11 14.5h2M14.5 14.5h2"/></svg></span>
+            <div class="pd-t"><b>Stream Deck</b><span>Keys that run your integrations and work the delay, and show what is live.</span></div>
+          </div>
+          <div class="sd-rows">
+            <div class="sd-row">
+              <div class="pd-t"><b>Elgato Stream Deck</b><span id="deck-elgato-sub">Needs the Stream Deck app, version 6.5 or newer.</span></div>
+              <button class="ic-btn ic-btn-primary" id="deck-elgato-btn" type="button" onclick="deckInstall('elgato', this)">Install</button>
+            </div>
+            <div class="sd-row">
+              <div class="pd-t"><b>Ajazz / Mirabox Stream Dock</b><span id="deck-streamdock-sub">Needs the Stream Dock app, version 3.10.188 or newer.</span></div>
+              <button class="ic-btn ic-btn-ghost" id="deck-streamdock-btn" type="button" onclick="deckInstall('streamdock', this)">Install</button>
+            </div>
+          </div>
+          <div class="dk-how">
+            <span><b>1</b>Install the plugin for your deck's app.</span>
+            <span><b>2</b>In the app, drag InstantClone's Integration onto a key and pick what it runs.</span>
+            <span><b>3</b>Delay, Cut to live and Cut after this airs work the delay.</span>
+          </div>
+          <!-- A deck on this PC finds InstantClone by itself. A deck on
+               another PC needs this link pasted once, in any key's settings. -->
+          <div class="hk-note sd-link" id="deck-link-note" hidden>
+            <p>For a deck on another PC: open any key's settings there, then paste this link under Other PC. Every key uses it.</p>
+            <p class="sd-link-lan" id="deck-link-lan" hidden>Another PC can't reach this one yet: first turn on Allow LAN to access Web UI. <button class="dk-flow-more" type="button" onclick="openWebAccess()">Open Access</button></p>
+            <div class="wizard-obs-copy-row">
+              <code class="mono" id="deck-link"></code>
+              <button class="ic-btn ic-btn-ghost" id="deck-link-toggle" type="button" onclick="toggleSecret('deck-link',this)">Show</button>
+              <button class="ic-btn ic-btn-ghost" type="button" onclick="copyEl(this,'deck-link','plugin link')">Copy</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <div class="sub-pane decks" data-subpane="decks" hidden>
-    <div class="tab-head">
-      <div>
-        <div class="tab-title">Decks</div>
-        <div class="tab-sub">Keys on your phone and your Stream Deck that work the delay and run your integrations. A Deck key step lights a key up, flashes it or puts a word on it.</div>
-      </div>
-    </div>
-
-    <!-- Phone deck (src/phone): the deck and the delay on a phone. Off, its
-         switch and what it is; on, the code to scan, then the phones that are
-         in. The link and the code are hidden on stream until Show. -->
-    <div class="dk pd" id="pd" data-title="Phone deck" data-find="phone deck mobile qr code remote keys">
-      <div class="pd-h">
-        <span class="pd-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2"/></svg></span>
-        <div class="pd-t"><b>Phone deck</b><span id="pd-lead">Your deck and the delay, on your phone. Turn it on when you start streaming.</span></div>
-        <span class="pd-wait" id="pd-wait" hidden><i></i><span id="pd-wait-text">Waiting for a phone</span></span>
-        <button class="ic-btn ic-btn-ghost pd-edit" type="button" onclick="openDeckEditor()">Edit deck</button>
-        <button class="ig-switch" id="pd-switch" type="button" role="switch" aria-checked="false" aria-label="Phone deck" onclick="phoneDeckSwitch(this)"><span></span></button>
-      </div>
-      <div class="pd-problem" id="pd-problem" role="alert" hidden></div>
-      <div class="pd-body" id="pd-body" hidden>
-        <div class="pd-pair" id="pd-pair">
-          <div class="pd-qr-col">
-            <span class="pd-wifi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.5h.01"/></svg>Same Wi-Fi as this PC</span>
-            <div class="pd-qr-box">
-              <div class="pd-qr blur-secret" id="pd-qr"></div>
-              <span class="pd-qr-tag" id="pd-qr-tag" hidden>Blurs again in 30 s</span>
-            </div>
-            <button class="ic-btn ic-btn-ghost" id="pd-reveal" type="button" onclick="phoneDeckReveal()">Show code</button>
-            <span class="pd-note">Works once. A new code shows after a phone joins.</span>
-          </div>
-          <div class="pd-side">
-            <span class="ic-label">Or open this link on the phone</span>
-            <div class="pd-link">
-              <code class="mono blur-secret" id="pd-link"></code>
-              <button class="ic-btn ic-btn-ghost" id="pd-link-toggle" type="button" onclick="toggleSecret('pd-link',this)">Show</button>
-              <button class="ic-btn ic-btn-ghost" type="button" onclick="copyText(this, phoneDeckUrl(), 'the link')">Copy</button>
-            </div>
-            <span class="pd-line" id="pd-pw-line"></span>
-            <details class="pd-help">
-              <summary>Phone can't connect?</summary>
-              <p>Windows Firewall may be blocking it, above all on a network Windows calls Public. Allow InstantClone on private networks, or set this Wi-Fi to Private. Some guest and office Wi-Fi keep devices apart: use your home Wi-Fi or a hotspot.</p>
-            </details>
-          </div>
+  <!-- The phone deck's editor on this PC: the phone's own page, served at
+       /phone/deck behind the dashboard's sign-in, in a phone-sized frame.
+       It loads only while open (phone-deck.js), so nothing runs shut. -->
+  <div class="ic-modal" id="pd-editor" hidden role="dialog" aria-modal="true" aria-labelledby="pd-editor-title">
+    <div class="ic-modal-backdrop" onclick="closeDeckEditor()"></div>
+    <div class="ic-modal-card pd-editor-card">
+      <div class="ic-modal-head">
+        <div>
+          <div class="ic-modal-title" id="pd-editor-title">Phone deck</div>
+          <div class="ic-modal-sub">The same deck your phone shows. Edit it here, and its keys work here too.</div>
         </div>
-        <div class="pd-phones" id="pd-phones"></div>
-        <div class="pd-foot" id="pd-foot" hidden>
-          <span id="pd-foot-text"></span>
-          <button class="ic-btn ic-btn-ghost" type="button" onclick="phoneDeckAddPhone()">Add a phone</button>
-        </div>
+        <button class="ic-btn-tiny" type="button" onclick="closeDeckEditor()" title="Close (Esc)" aria-label="Close">✕</button>
       </div>
-      <div class="dk-how" id="pd-how">
-        <span><b>1</b>Turn it on and scan the code with your phone's camera.</span>
-        <span><b>2</b>Pick a ready-made deck, or start empty.</span>
-        <span><b>3</b>Press Edit on the phone, or Edit deck here, to move, resize and restyle keys.</span>
-      </div>
-    </div>
-
-    <!-- The phone deck's editor on this PC: the phone's own page, served at
-         /phone/deck behind the dashboard's sign-in, in a phone-sized frame.
-         It loads only while open (phone-deck.js), so nothing runs shut. -->
-    <div class="ic-modal" id="pd-editor" hidden role="dialog" aria-modal="true" aria-labelledby="pd-editor-title">
-      <div class="ic-modal-backdrop" onclick="closeDeckEditor()"></div>
-      <div class="ic-modal-card pd-editor-card">
-        <div class="ic-modal-head">
-          <div>
-            <div class="ic-modal-title" id="pd-editor-title">Phone deck</div>
-            <div class="ic-modal-sub">The same deck your phone shows. Edit it here, and its keys work here too.</div>
-          </div>
-          <button class="ic-btn-tiny" type="button" onclick="closeDeckEditor()" title="Close (Esc)" aria-label="Close">✕</button>
-        </div>
-        <iframe class="pd-editor-frame" id="pd-editor-frame" title="Phone deck"></iframe>
-      </div>
-    </div>
-
-    <!-- Stream Deck plugin, carried inside the app (src/streamdeck.rs). On
-         this PC, Install opens the file and the deck's app installs it; from
-         another PC the same button downloads it. See stream-deck.js. -->
-    <div class="dk sd" id="s-deck-section" data-title="Stream Deck" data-find="stream deck elgato ajazz mirabox stream dock plugin keys">
-      <div class="pd-h">
-        <span class="pd-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7.5 9.5h2M11 9.5h2M14.5 9.5h2M7.5 14.5h2M11 14.5h2M14.5 14.5h2"/></svg></span>
-        <div class="pd-t"><b>Stream Deck</b><span>Keys that run your integrations and work the delay, and show what is live.</span></div>
-      </div>
-      <div class="sd-rows">
-        <div class="sd-row">
-          <div class="pd-t"><b>Elgato Stream Deck</b><span id="deck-elgato-sub">Needs the Stream Deck app, version 6.5 or newer.</span></div>
-          <button class="ic-btn ic-btn-primary" id="deck-elgato-btn" type="button" onclick="deckInstall('elgato', this)">Install</button>
-        </div>
-        <div class="sd-row">
-          <div class="pd-t"><b>Ajazz / Mirabox Stream Dock</b><span>Needs the Stream Dock app, version 3.10.188 or newer.</span></div>
-          <button class="ic-btn ic-btn-ghost" id="deck-streamdock-btn" type="button" onclick="deckInstall('streamdock', this)">Install</button>
-        </div>
-      </div>
-      <div class="dk-how">
-        <span><b>1</b>Install the plugin for your deck's app.</span>
-        <span><b>2</b>In the app, drag InstantClone's Integration onto a key and pick what it runs.</span>
-        <span><b>3</b>Delay, Cut to live and Cut after this airs work the delay.</span>
-      </div>
-      <!-- A deck on this PC finds InstantClone by itself. A deck on
-           another PC needs this link pasted once, in any key's settings. -->
-      <div class="hk-note sd-link" id="deck-link-note" hidden>
-        <p>For a deck on another PC: open any key's settings there, then paste this link under Other PC. Every key uses it.</p>
-        <div class="wizard-obs-copy-row">
-          <code class="mono" id="deck-link"></code>
-          <button class="ic-btn ic-btn-ghost" id="deck-link-toggle" type="button" onclick="toggleSecret('deck-link',this)">Show</button>
-          <button class="ic-btn ic-btn-ghost" type="button" onclick="copyEl(this,'deck-link','plugin link')">Copy</button>
-        </div>
-      </div>
+      <iframe class="pd-editor-frame" id="pd-editor-frame" title="Phone deck"></iframe>
     </div>
   </div>
 </section>

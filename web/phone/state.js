@@ -37,12 +37,19 @@ const S = {
   sel: '',
   /** Edits not saved yet. */
   dirty: false,
+  /** Undo while editing: decks to go back and forward to, the deck as it
+   * stands, and the field last typed in (typing in it is one step). */
+  undo: [],
+  redo: [],
+  snap: '',
+  merge: '',
+  mergeAt: 0,
 };
 
 const $ = id => document.getElementById(id);
 
 // Where the deck's calls live: the root on a phone, /phone/deck in the PC's
-// editor (Integrations, Decks), which is already signed in.
+// editor (Integrations, Phone deck), which is already signed in.
 const BASE = location.pathname.replace(/\/+$/, '');
 
 /** Ask InstantClone. Never throws: `ok` false with an `error` to show. */

@@ -72,6 +72,7 @@ mod pieced;
 mod portcheck;
 mod revisions;
 mod rtmp;
+mod secret;
 mod self_update;
 mod sha256;
 #[cfg(windows)]
@@ -1013,6 +1014,10 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
                 state
                     .egress_vertical
                     .store(dest.wants_vertical(), std::sync::atomic::Ordering::Relaxed);
+                state.is_test_sink.store(
+                    dest.platform == "sink",
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 state.vertical_primary_track.store(
                     vertical_track.unwrap_or(0xFF),
                     std::sync::atomic::Ordering::Relaxed,

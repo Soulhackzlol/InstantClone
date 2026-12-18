@@ -11,7 +11,8 @@
 // over any other tab.
 const FIND_LIMIT = 7;
 // Sections searched: System's, and any other tab's that asks to be found.
-const FIND_SECTIONS = '[data-pane="system"] .sub-pane > [data-find], .tab-pane:not([data-pane="system"]) [data-find]';
+// The decks' cards are in a dialog that leaves the tab's panel once opened.
+const FIND_SECTIONS = '[data-pane="system"] .sub-pane > [data-find], .tab-pane:not([data-pane="system"]) [data-find], #decks-dialog [data-find]';
 function findTitle(section){
   if (section.dataset.title) return section.dataset.title;
   const label = section.querySelector('.ic-label');
@@ -37,7 +38,7 @@ function findSections(words){
       if (!words.every(word => haystack.includes(word))) return null;
       const score = words.reduce((sum, word) =>
         sum + (findStartsAWord(title, word) ? 2 : findStartsAWord(keywords, word) ? 1 : 0), 0);
-      const pane = section.closest('.tab-pane').dataset.pane;
+      const pane = section.dataset.deck ? 'integrations' : section.closest('.tab-pane').dataset.pane;
       const subPane = section.closest('.sub-pane');
       const subtab = subPane ? subPane.dataset.subpane : '';
       const tab = subtab && document.querySelector(`[data-pane="${pane}"] .sub-tabs [data-subtab="${subtab}"]`);
@@ -76,8 +77,12 @@ function findGo(match){
   if (match.kind === 'tab') return showTab(match.pane);
   if (match.kind === 'integration'){
     showTab('integrations');
-    showSubTab('integrations', 'list');
     Integrations.open(match.id);
+    return;
+  }
+  if (match.section.dataset.deck){
+    showTab('integrations');
+    openDecks(match.section.dataset.deck);
     return;
   }
   if (match.pane !== 'system') showTab(match.pane);

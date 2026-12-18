@@ -3,7 +3,8 @@
 //! while it is switched on (see `server`).
 //!
 //! Getting in: the dashboard shows a QR code (and a link) holding a
-//! single-use code. The phone trades it for a cookie; with a dashboard
+//! single-use code, and a 6-digit code to type for phones whose camera
+//! shows a local address as text. The phone trades either for a cookie; with a dashboard
 //! password, the phone must type that too. A phone's pass lasts until the
 //! deck switches off: by hand, or by itself 10 minutes after the stream
 //! ends (12 hours if no stream starts). A phone remembered with the
@@ -43,6 +44,17 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 const MAX_SESSIONS: usize = 8;
 /// Ports tried after the configured one when it is taken.
 const PORT_TRIES: u16 = 10;
+/// Digits in the code typed on the phone.
+const SHORT_CODE_LEN: usize = 6;
+/// Wrong typed codes, from any phone, before both codes change: six digits
+/// are few enough to guess at, so the misses count across addresses too.
+const MAX_SHORT_MISSES: u32 = 5;
+/// After those misses, typed codes stop working for everyone for this long,
+/// doubling each time up to `MAX_SHORT_PAUSE_MS`. New codes alone would not
+/// slow a guesser: each guess has the same one-in-a-million chance. With the
+/// pauses, a deck left on for 12 hours takes under a hundred guesses.
+const SHORT_PAUSE_MS: u64 = 60_000;
+const MAX_SHORT_PAUSE_MS: u64 = 3_600_000;
 /// What the delay log says pressed a key.
 pub const SOURCE: &str = "phone deck";
 
@@ -80,8 +92,8 @@ struct State {
     /// Whether the stream was live at the last check: the card's line about
     /// when the deck ends changes when this does.
     was_live: bool,
-    /// The code the next phone can join with.
-    code: String,
+    /// The codes the next phone can join with.
+    codes: JoinCodes,
     sessions: Vec<Session>,
     listening: Option<SocketAddrV4>,
     listener: Option<JoinHandle<()>>,
@@ -109,8 +121,75 @@ fn now_ms() -> u64 {
     crate::integrations::twitch::unix_ms()
 }
 
-fn new_code() -> String {
-    crate::crypto::random_token()[..24].to_string()
+/// The codes the next phone can join with: the long one rides in the QR
+/// code, the short one is typed. Both work once and change together.
+#[derive(Default)]
+struct JoinCodes {
+    long: String,
+    short: String,
+    /// Wrong typed codes since they last changed.
+    short_misses: u32,
+    /// Times too many wrong codes paused typing since the deck switched on.
+    short_pauses: u32,
+    /// Until when typed codes don't work (ms since the epoch).
+    short_paused_until_ms: u64,
+}
+
+impl JoinCodes {
+    fn renew(&mut self) {
+        let random = crate::crypto::random_token();
+        self.long = random[..24].to_string();
+        // 64 random bits folded into six digits: the skew is far too small
+        // to help a guess.
+        let number = u64::from_str_radix(&random[24..40], 16).unwrap_or_default();
+        self.short = format!("{:0width$}", number % 1_000_000, width = SHORT_CODE_LEN);
+        self.short_misses = 0;
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// While typing is paused: how long until it works again.
+    fn short_paused(&self, sent: &str, now_ms: u64) -> Option<u64> {
+        if !is_short_code(sent) || now_ms >= self.short_paused_until_ms {
+            return None;
+        }
+        Some(self.short_paused_until_ms - now_ms)
+    }
+
+    /// Compared in constant time. No code means no way in.
+    fn matches(&self, sent: &str) -> bool {
+        let code = if is_short_code(sent) {
+            &self.short
+        } else {
+            &self.long
+        };
+        !code.is_empty() && crate::crypto::constant_time_eq(code.as_bytes(), sent.as_bytes())
+    }
+
+    /// Count a wrong typed code. When that was one too many, both codes
+    /// change and typing pauses: gives how long the pause lasts.
+    fn missed(&mut self, sent: &str, now_ms: u64) -> Option<u64> {
+        if !is_short_code(sent) || self.short.is_empty() {
+            return None;
+        }
+        self.short_misses += 1;
+        if self.short_misses < MAX_SHORT_MISSES {
+            return None;
+        }
+        self.renew();
+        let pause = SHORT_PAUSE_MS
+            .saturating_mul(1 << self.short_pauses.min(10))
+            .min(MAX_SHORT_PAUSE_MS);
+        self.short_pauses += 1;
+        self.short_paused_until_ms = now_ms + pause;
+        Some(pause)
+    }
+}
+
+fn is_short_code(sent: &str) -> bool {
+    sent.len() == SHORT_CODE_LEN && sent.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn hash(token: &str) -> String {
@@ -181,7 +260,7 @@ pub fn sign_out_all() {
     let mut state = phone.state.lock();
     state.sessions.clear();
     if state.on {
-        state.code = new_code();
+        state.codes.renew();
     }
     drop(state);
     changed();
@@ -207,16 +286,29 @@ pub enum Refused {
     Why(String),
 }
 
-fn too_many(wait: std::time::Duration) -> Refused {
-    Refused::Why(format!(
-        "Too many tries. Wait {} s, then scan the code again.",
-        wait.as_secs().max(1)
-    ))
+/// Why a code didn't work, in the words of how it was sent.
+fn wrong_code_message(sent: &str) -> String {
+    let text = if is_short_code(sent) {
+        "That code isn't right, or was used already. Check the one on your PC."
+    } else {
+        "This code was used already. Scan the new one on your PC."
+    };
+    text.to_string()
 }
 
-/// The one-time code, compared in constant time. No code means no way in.
-fn code_matches(code: &str, sent: &str) -> bool {
-    !code.is_empty() && crate::crypto::constant_time_eq(code.as_bytes(), sent.as_bytes())
+/// Typed codes are paused for everyone after too many wrong ones.
+fn short_paused_message(wait_ms: u64) -> String {
+    format!(
+        "Too many wrong codes. Wait {} min, or scan the QR code on your PC.",
+        wait_ms.div_ceil(60_000).max(1)
+    )
+}
+
+fn too_many(wait: std::time::Duration) -> Refused {
+    Refused::Why(format!(
+        "Too many tries. Wait {} s, then try the code again.",
+        wait.as_secs().max(1)
+    ))
 }
 
 impl Phone {
@@ -239,12 +331,12 @@ impl Phone {
             let now = now_ms();
             state.since_ms = now;
             state.live_ms = if self.ctrl.ingest_alive() { now } else { 0 };
-            state.code = new_code();
+            state.codes.renew();
             state.problem.clear();
             self.wake.notify_one();
         } else {
             state.sessions.clear();
-            state.code.clear();
+            state.codes.clear();
             drop(state);
             if self.settings.borrow().phone_stay_on {
                 let _ = self.change_settings(|s| {
@@ -375,18 +467,24 @@ impl Phone {
             return Err(too_many(wait));
         }
         {
-            let state = self.state.lock();
+            let mut state = self.state.lock();
             if !state.on {
                 return Err(Refused::Why(
                     "The phone deck is off. Switch it on in InstantClone.".to_string(),
                 ));
             }
-            if !code_matches(&state.code, join.code) {
+            if let Some(wait) = state.codes.short_paused(join.code, now_ms()) {
+                return Err(Refused::Why(short_paused_message(wait)));
+            }
+            if !state.codes.matches(join.code) {
+                let paused = state.codes.missed(join.code, now_ms());
                 drop(state);
                 self.joins.record_failure(join.peer_ip);
-                return Err(Refused::Why(
-                    "This code was used already. Scan the new one on your PC.".to_string(),
-                ));
+                if let Some(wait) = paused {
+                    changed();
+                    return Err(Refused::Why(short_paused_message(wait)));
+                }
+                return Err(Refused::Why(wrong_code_message(join.code)));
             }
         }
         let stored = self.settings.borrow().dashboard_password_hash.clone();
@@ -434,13 +532,11 @@ impl Phone {
         let id = session.id.clone();
         {
             let mut state = self.state.lock();
-            if !state.on || !code_matches(&state.code, code) {
-                return Err(Refused::Why(
-                    "This code was used already. Scan the new one on your PC.".to_string(),
-                ));
+            if !state.on || !state.codes.matches(code) {
+                return Err(Refused::Why(wrong_code_message(code)));
             }
-            // The code works once: whoever scans it next needs a new one.
-            state.code = new_code();
+            // The codes work once: the next phone needs new ones.
+            state.codes.renew();
             if state.sessions.len() >= MAX_SESSIONS {
                 if let Some(oldest) = state.sessions.iter().position(|s| !s.remembered) {
                     state.sessions.remove(oldest);
@@ -605,15 +701,19 @@ impl Phone {
     }
 
     /// Everything the dashboard's Phone deck card shows. Admin only: it
-    /// holds the code.
+    /// holds the codes.
     pub fn status_json(&self) -> Value {
         let s = self.settings.borrow();
         let has_password = !s.dashboard_password_hash.is_empty();
         let stays = self.stays_on(&s);
         let state = self.state.lock();
-        let url = match (state.on, state.listening) {
-            (true, Some(addr)) => format!("http://{addr}/#k={}", state.code),
-            _ => String::new(),
+        let (url, address, short) = match (state.on, state.listening) {
+            (true, Some(addr)) => (
+                format!("http://{addr}/#k={}", state.codes.long),
+                format!("http://{addr}"),
+                state.codes.short.clone(),
+            ),
+            _ => Default::default(),
         };
         let phones = state.sessions.iter().map(|p| {
             json::obj([
@@ -642,6 +742,8 @@ impl Phone {
         json::obj([
             ("on", Value::Bool(state.on)),
             ("url", json::str(url)),
+            ("address", json::str(address)),
+            ("short", json::str(short)),
             ("problem", json::str(&state.problem)),
             ("password", Value::Bool(has_password)),
             ("port", Value::Num(f64::from(s.phone_port))),
@@ -756,5 +858,100 @@ mod tests {
                        (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
         assert_eq!(device_name(android), "Android, Chrome");
         assert_eq!(device_name(""), "Phone");
+    }
+
+    #[test]
+    fn either_code_lets_a_phone_in_and_both_change_together() {
+        let mut codes = JoinCodes::default();
+        assert!(!codes.matches(""), "no codes before the deck is on");
+        codes.renew();
+        assert_eq!(codes.long.len(), 24);
+        assert!(is_short_code(&codes.short), "six digits: {}", codes.short);
+        assert!(codes.matches(&codes.long.clone()));
+        assert!(codes.matches(&codes.short.clone()));
+        let old_long = codes.long.clone();
+        codes.renew();
+        assert!(!codes.matches(&old_long), "a used code no longer works");
+    }
+
+    #[test]
+    fn wrong_typed_codes_change_both_codes_after_a_few() {
+        let mut codes = JoinCodes::default();
+        codes.renew();
+        let long = codes.long.clone();
+        let wrong = if codes.short == "000000" {
+            "111111"
+        } else {
+            "000000"
+        };
+        for _ in 1..MAX_SHORT_MISSES {
+            assert_eq!(codes.missed(wrong, 0), None);
+        }
+        assert_eq!(
+            codes.missed(wrong, 0),
+            Some(SHORT_PAUSE_MS),
+            "the last miss changes the codes"
+        );
+        assert_ne!(codes.long, long);
+        assert_eq!(codes.short_misses, 0);
+        // A wrong QR code is not a guess at the typed one.
+        assert_eq!(codes.missed("0123456789abcdef01234567", 0), None);
+        assert_eq!(codes.short_misses, 0);
+    }
+
+    #[test]
+    fn typing_pauses_for_everyone_longer_each_time() {
+        let mut codes = JoinCodes::default();
+        codes.renew();
+        let mut now = 0;
+        let mut pauses = Vec::new();
+        for _ in 0..8 {
+            let wrong = if codes.short == "000000" {
+                "111111"
+            } else {
+                "000000"
+            };
+            let pause = (0..MAX_SHORT_MISSES)
+                .find_map(|_| codes.missed(wrong, now))
+                .unwrap();
+            // Even the right code waits, and so does any address.
+            let right = codes.short.clone();
+            assert_eq!(codes.short_paused(&right, now + 1), Some(pause - 1));
+            // The QR code still works during a pause.
+            assert_eq!(codes.short_paused(&codes.long.clone(), now + 1), None);
+            pauses.push(pause);
+            now += pause;
+            assert_eq!(
+                codes.short_paused(&right, now),
+                None,
+                "typing works again after"
+            );
+        }
+        let minutes: Vec<u64> = pauses.iter().map(|p| p / 60_000).collect();
+        assert_eq!(minutes, [1, 2, 4, 8, 16, 32, 60, 60]);
+        codes.clear();
+        codes.renew();
+        let wrong = if codes.short == "000000" {
+            "111111"
+        } else {
+            "000000"
+        };
+        let pause = (0..MAX_SHORT_MISSES)
+            .find_map(|_| codes.missed(wrong, now))
+            .unwrap();
+        assert_eq!(
+            pause, SHORT_PAUSE_MS,
+            "switching the deck off and on starts over"
+        );
+    }
+
+    #[test]
+    fn a_switched_off_deck_takes_no_code() {
+        let mut codes = JoinCodes::default();
+        codes.renew();
+        let short = codes.short.clone();
+        codes.clear();
+        assert!(!codes.matches(&short));
+        assert_eq!(codes.missed(&short, 0), None, "nothing to count once off");
     }
 }

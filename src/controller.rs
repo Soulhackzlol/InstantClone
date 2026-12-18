@@ -343,6 +343,10 @@ pub struct DestinationState {
     /// Twitch always gets native dual-canvas passthrough). When true the
     /// pump forwards only `vertical_primary_track`, flattened.
     pub egress_vertical: AtomicBool,
+    /// True when this destination is the built-in Test destination
+    /// (platform `sink`): what it gets never leaves the PC. Set by the
+    /// supervisor every tick; see `Controller::is_test_stream`.
+    pub is_test_sink: AtomicBool,
     /// The OneTrack TrackId of the vertical-canvas primary, discovered by
     /// `h264::detect_vertical_primary_track` from the per-track seq-header
     /// cache and refreshed whenever that cache changes. `0xFF` means
@@ -458,6 +462,9 @@ impl DestinationState {
             audio_passthrough: AtomicBool::new(false),
             audio_track: AtomicU8::new(0),
             egress_vertical: AtomicBool::new(false),
+            // Default: a real platform, until the supervisor says otherwise.
+            // Erring this way keeps integrations live on a real stream.
+            is_test_sink: AtomicBool::new(false),
             // 0xFF = unresolved until a portrait track is detected.
             vertical_primary_track: AtomicU8::new(0xFF),
             vod_fetch_pending: AtomicBool::new(false),
@@ -1375,6 +1382,19 @@ impl Controller {
         map.entry(id.to_string())
             .or_insert_with(|| Arc::new(DestinationState::new(id.to_string())))
             .clone()
+    }
+
+    /// Whether OBS is streaming but nothing reaches a real platform: every
+    /// switched-on destination is the Test destination, or none is on.
+    /// Integrations use it to keep a rehearsal off Twitch chat, Discord
+    /// and the rest.
+    pub fn is_test_stream(&self) -> bool {
+        self.ingest_alive()
+            && self
+                .destinations
+                .read()
+                .values()
+                .all(|d| d.is_test_sink.load(Ordering::Relaxed))
     }
 
     /// Drop a destination's state - call when the user removes it.

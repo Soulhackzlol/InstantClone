@@ -146,12 +146,24 @@ impl KeyLook {
     }
 }
 
+/// The last key pressed on either deck, for the decks dialog's live line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Press {
+    pub at_ms: u64,
+    pub integration_id: String,
+    pub key: String,
+    pub source: Option<DeckSource>,
+    /// How its run went (`ok`, `failed`, ...), blank until it ends.
+    pub outcome: &'static str,
+}
+
 /// Every key's look, by the id of the integration it runs.
 #[derive(Default)]
 pub struct KeyStates {
     keys: Mutex<BTreeMap<String, KeyLook>>,
     /// Bumped on every change, for a feed to notice cheaply.
     rev: AtomicU64,
+    last_press: Mutex<Press>,
 }
 
 impl KeyStates {
@@ -197,6 +209,29 @@ impl KeyStates {
             look.outcome = status;
             look.outcome_until_ms = now_ms + OUTCOME_MS;
         });
+        let mut last = self.last_press.lock();
+        if last.integration_id == integration_id && last.outcome.is_empty() {
+            last.outcome = status;
+            drop(last);
+            crate::revisions::bump(crate::revisions::Topic::Decks);
+        }
+    }
+
+    /// A key on a deck started integration `integration_id`.
+    pub fn note_press(&self, integration_id: &str, key: &str, source: DeckSource, now_ms: u64) {
+        *self.last_press.lock() = Press {
+            at_ms: now_ms,
+            integration_id: integration_id.to_string(),
+            key: key.chars().take(MAX_LABEL).collect(),
+            source: Some(source),
+            outcome: "",
+        };
+        crate::revisions::bump(crate::revisions::Topic::Decks);
+    }
+
+    /// The last press, or a blank one (`at_ms` 0) when no key was pressed.
+    pub fn last_press(&self) -> Press {
+        self.last_press.lock().clone()
     }
 
     /// Forget every key whose integration is gone.
@@ -357,5 +392,21 @@ mod tests {
         states.keep_only(&["kept"]);
         assert!(look(&states, "gone", 0).is_none());
         assert!(look(&states, "kept", 0).is_some());
+    }
+
+    #[test]
+    fn the_last_press_keeps_how_its_run_went() {
+        let states = KeyStates::default();
+        assert_eq!(states.last_press().at_ms, 0);
+        states.note_press("clip", "Clip it", DeckSource::StreamDeck, 5);
+        states.note_outcome("other", "failed", 6);
+        assert_eq!(states.last_press().outcome, "");
+        states.note_outcome("clip", "ok", 7);
+        states.note_outcome("clip", "cooldown", 8);
+        let press = states.last_press();
+        assert_eq!(
+            (press.at_ms, press.key.as_str(), press.outcome, press.source),
+            (5, "Clip it", "ok", Some(DeckSource::StreamDeck))
+        );
     }
 }

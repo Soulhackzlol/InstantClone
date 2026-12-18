@@ -56,18 +56,25 @@ impl DeckApp {
             Self::StreamDock => STREAM_DOCK_FILE,
         }
     }
+
+    /// Where the app keeps its plugins, under %APPDATA%. Stream Dock is
+    /// Mirabox's app (Ajazz decks run it too), from their company HotSpot.
+    fn plugins_dir(self) -> &'static [&'static str] {
+        match self {
+            Self::Elgato => &["Elgato", "StreamDeck", "Plugins"],
+            Self::StreamDock => &["HotSpot", "StreamDock", "plugins"],
+        }
+    }
 }
 
-/// The plugin version the Elgato app has installed, read from the
-/// manifest in its plugins folder; None when it isn't installed.
-pub fn installed_elgato_version() -> Option<String> {
+/// The plugin version a deck app has installed, read from the manifest in
+/// its plugins folder; None when it isn't installed.
+pub fn installed_version(app: DeckApp) -> Option<String> {
     let appdata = std::env::var_os("APPDATA")?;
-    let manifest = PathBuf::from(appdata)
-        .join("Elgato")
-        .join("StreamDeck")
-        .join("Plugins")
-        .join(format!("{PLUGIN_ID}.sdPlugin"))
-        .join("manifest.json");
+    let mut manifest = PathBuf::from(appdata);
+    manifest.extend(app.plugins_dir());
+    manifest.push(format!("{PLUGIN_ID}.sdPlugin"));
+    manifest.push("manifest.json");
     let text = std::fs::read_to_string(manifest).ok()?;
     let parsed = crate::json::parse(&text).ok()?;
     parsed.get("Version")?.as_str().map(str::to_string)

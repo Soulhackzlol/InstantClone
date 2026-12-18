@@ -7,6 +7,7 @@
 
 use super::net::{self, Request};
 use super::{Sink, Stop};
+use crate::integrations::chat_log::{push_emote, Emote};
 use crate::integrations::twitch::irc::ChatMessage;
 use crate::json::{self, Value};
 use std::time::Duration;
@@ -156,15 +157,17 @@ async fn follow(sink: &Sink, video: &str) -> Result<(), String> {
         request.body = Some(body.to_json());
         let answer = match request.send("YouTube").await {
             Ok(answer) if answer.status == 200 => answer,
-            Ok(answer) => {
+            // A hiccup, refused or lost, gets the same few tries.
+            outcome => {
                 failed += 1;
                 if failed >= MAX_FAILED_POLLS {
-                    return Err(format!("YouTube's chat answered {}", answer.status));
+                    return Err(outcome
+                        .map(|answer| format!("YouTube's chat answered {}", answer.status))
+                        .unwrap_or_else(|why| why));
                 }
                 tokio::time::sleep(SLOWEST_POLL).await;
                 continue;
             }
-            Err(why) => return Err(why),
         };
         failed = 0;
         let v = json::parse(&answer.text())
@@ -223,19 +226,14 @@ fn messages(chat: &Value) -> Vec<ChatMessage> {
 }
 
 fn chat_message(m: &Value) -> Option<ChatMessage> {
+    let mut emotes = Vec::new();
     let text: String = m
         .path("message.runs")
         .and_then(Value::as_array)
         .unwrap_or(&[])
         .iter()
         .map(|run| match run.get("emoji") {
-            Some(emoji) => emoji
-                .path("shortcuts")
-                .and_then(Value::as_array)
-                .and_then(|s| s.first())
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| emoji.str_or("emojiId", ""))
-                .to_string(),
+            Some(emoji) => emoji_text(emoji, &mut emotes),
             None => run.str_or("text", "").to_string(),
         })
         .collect();
@@ -273,7 +271,35 @@ fn chat_message(m: &Value) -> Option<ChatMessage> {
         is_vip: false,
         is_sub: member,
         from_shared_chat: false,
+        emotes,
+        room: String::new(),
     })
+}
+
+/// An emoji run as text: a standard emoji is its own character, and a
+/// channel's emoji is its `:name:`, with its picture.
+fn emoji_text(emoji: &Value, emotes: &mut Vec<Emote>) -> String {
+    let id = emoji.str_or("emojiId", "");
+    let shortcut = emoji
+        .path("shortcuts")
+        .and_then(Value::as_array)
+        .and_then(|s| s.first())
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let custom = emoji.get("isCustomEmoji").and_then(Value::as_bool) == Some(true);
+    if !custom {
+        // Standard emoji carry the emoji itself as their id.
+        return if id.is_ascii() { shortcut } else { id }.to_string();
+    }
+    let picture = emoji
+        .path("image.thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|t| t.last())
+        .map(|t| t.str_or("url", "").to_string());
+    if let Some(url) = picture {
+        push_emote(emotes, Emote::new(shortcut, url));
+    }
+    shortcut.to_string()
 }
 
 /// The few entities a channel name shows up with in a page's head.
@@ -311,6 +337,25 @@ mod tests {
         assert_eq!(msgs[0].user_login, "miss_jmx");
         assert!(msgs[0].is_mod && msgs[0].is_sub && !msgs[0].is_broadcaster);
         assert_eq!(next_poll(&v), Some(("NEXT".to_string(), SLOWEST_POLL)));
+    }
+
+    /// A standard emoji reads as itself; a channel's emoji as its name,
+    /// with its picture.
+    #[test]
+    fn emoji_read_as_characters_or_pictures() {
+        let v = json::parse(
+            r#"{"id":"a2","authorName":{"simpleText":"Ana"},"message":{"runs":[
+              {"emoji":{"emojiId":"👋","shortcuts":[":waving_hand:"]}},
+              {"text":" hi "},
+              {"emoji":{"emojiId":"UC1/abc","shortcuts":[":yt:"],"isCustomEmoji":true,
+                "image":{"thumbnails":[{"url":"https://yt3.ggpht.com/a=w24-h24"},{"url":"https://yt3.ggpht.com/a=w48-h48"}]}}}]}}"#,
+        )
+        .unwrap();
+        let msg = chat_message(&v).unwrap();
+        assert_eq!(msg.text, "\u{1F44B} hi :yt:");
+        assert_eq!(msg.emotes.len(), 1);
+        assert_eq!(msg.emotes[0].name, ":yt:");
+        assert_eq!(msg.emotes[0].url, "https://yt3.ggpht.com/a=w48-h48");
     }
 
     /// The chat page's menu: "Top chat" first, "Live chat" (all) second.

@@ -66,6 +66,8 @@
 .gate p{margin:0;font-size:14px;line-height:1.5;color:var(--fg-2)}
 .gate form{display:flex;flex-direction:column;gap:10px;padding:18px;border-radius:18px;border:1px solid var(--line);background:var(--surface)}
 .gate .err{font-size:13px;color:var(--warn);min-height:18px}
+.gate label[for]{font-size:13.5px;color:var(--fg-2)}
+.gate-code{font-size:26px;font-weight:700;letter-spacing:.3em;text-align:center;font-variant-numeric:tabular-nums}
 .check{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--fg-2);min-height:44px}
 .check input{width:20px;height:20px;accent-color:var(--accent)}
 .fine{margin:0;text-align:center;font-size:12px;line-height:1.5;color:var(--fg-3)}

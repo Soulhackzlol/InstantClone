@@ -20,10 +20,32 @@ function gateHead(mark, title, text, warn) {
     + `<h1>${esc(title)}</h1><p>${esc(text)}</p></div>`;
 }
 
-/** No pass yet and no code: the way in is the code on the PC. */
-function gateScan() {
-  showScreen(`<div class="gate">${gateHead(svg('scan'), 'Scan the code on your PC', 'In InstantClone, switch on Phone deck, then scan its code with this phone\'s camera.')}`
+/** The code typed from the PC, for phones whose camera shows the deck's
+ * local address as text instead of opening it. */
+const SHORT_CODE = /^[0-9]{6}$/;
+
+/** No pass yet and no code: scan the code on the PC, or type its 6 digits. */
+function gateScan(error) {
+  const screen = showScreen(`<div class="gate">${gateHead(svg('scan'), 'Scan the code on your PC', 'In InstantClone, switch on Phone deck, then scan its code with this phone\'s camera.')}`
+    + '<form id="gate-form" novalidate>'
+    + '<label for="gate-code">Or type the 6-digit code shown beside it</label>'
+    + '<input class="ic-input gate-code" id="gate-code" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" translate="no">'
+    + `<span class="err" id="gate-err" role="alert">${esc(error || '')}</span>`
+    + '<button type="submit" class="ic-btn ic-btn-primary">Open the deck</button></form>'
     + '<p class="fine">This phone and your PC need to be on the same Wi-Fi.</p></div>');
+  const form = screen.querySelector('#gate-form');
+  const input = screen.querySelector('#gate-code');
+  // Digits only, so a pasted "123 456" still works.
+  input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 6); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!SHORT_CODE.test(input.value)) {
+      screen.querySelector('#gate-err').textContent = 'Type the 6 digits shown on your PC.';
+      return;
+    }
+    form.querySelector('button').disabled = true;
+    await joinWith(input.value, '', false);
+  });
 }
 
 /** Turned away, or the deck ended: say why, with a way back in. */
@@ -62,6 +84,8 @@ async function joinWith(code, password, remember) {
   if (r.ok) return openDeck();
   // Asked for the password, or it was wrong: the form, with why.
   if (r.data.need === 'password') return gatePassword(code, password ? r.error : '');
+  // A typed code that didn't work: type it again, with why.
+  if (SHORT_CODE.test(code)) return gateScan(r.error);
   gateMessage("Couldn't get in", r.error);
 }
 

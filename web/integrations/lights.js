@@ -301,7 +301,7 @@ function buttonAddressHtml(t){
       <button class="ic-btn ic-btn-ghost ig-small" data-act="btn-token-clear">Remove</button></div></div>`;
 }
 // InstantClone's own Stream Deck key, the easy way to press a button there.
-const STREAM_DECK_NOTE = '<div class="muted">On a Stream Deck: drag InstantClone\'s <b>Integration</b> onto a key and pick this one. Its Deck key steps light the key up. Get the plugin in Integrations › Decks.</div>';
+const STREAM_DECK_NOTE = '<div class="muted">On a Stream Deck: drag InstantClone\'s <b>Integration</b> onto a key and pick this one. Its Deck key steps light the key up. Get the plugin in Integrations › Stream Deck.</div>';
 function shortcutHtml(t){
   if (!S.data.shortcuts.available){
     return warnHtml('Hotkeys and MIDI pads work on Windows only. Here, press it through its address instead.') + STREAM_DECK_NOTE + buttonAddressHtml(t)

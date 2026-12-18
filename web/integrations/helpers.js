@@ -77,6 +77,7 @@ const PATHS = {
   pulse:'M22 12h-4l-3 9L9 3l-3 9H2',
   list:'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
   columns:'M4 5h6v14H4zM14 5h6v14h-6z',
+  sidebar:'M3 4h18v16H3zM9 4v16',
   rows:'M4 5h16v14H4z',
   refresh:'M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5',
   mic:'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3',

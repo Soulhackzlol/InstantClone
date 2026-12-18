@@ -3,6 +3,13 @@
 const S = {
   data:null, visible:false, filter:'all', search:'', peek:null,
   view: store.get('ig-view') === 'list' ? 'list' : 'grid',
+  // The side panel (connections, filters, folders), shown unless hidden.
+  rail: store.get('ig-rail') !== 'off',
+  // The side panel's groups folded shut: 'conns', 'shows', 'folders'.
+  railFolded: new Set((store.get('ig-rail-folded') || '').split(',').filter(Boolean)),
+  // Failure notices closed with their x, by failure (noticeKey): one comes
+  // back when that integration fails again.
+  noticesClosed: new Set((store.get('ig-notices-closed') || '').split(',').filter(Boolean)),
   pollTimer:null, activityOpen:false,
   // The page of the Overlay tab that is showing ('alerts' or 'goals'), and
   // what its last redraw was drawn from.

@@ -73,7 +73,10 @@ impl Request {
     }
 
     fn send_now(self, peer: &str) -> Result<Answer, String> {
-        let agent = crate::https::https_agent_with_timeout(HTTP_TIMEOUT);
+        // One client for every chat: YouTube polls every few seconds, and
+        // its kept-alive connection skips a TLS handshake each time.
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        let agent = AGENT.get_or_init(|| crate::https::https_agent_with_timeout(HTTP_TIMEOUT));
         let reached = match &self.body {
             Some(body) => {
                 let mut request = agent

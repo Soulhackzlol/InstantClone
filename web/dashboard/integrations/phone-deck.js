@@ -1,9 +1,10 @@
-// - Phone deck card (Integrations > Decks) -------------------------
+// - Phone deck card (Integrations, side panel) ----------------------
 // Switch the phone deck on, show the code a phone scans (and the same
 // link), then the phones that are in. While it is on, a pill in the top bar
-// says so and leads here. Fed by GET /phone, fetched again whenever the
-// `phone` counter moves (src/phone/mod.rs). The link holds a one-time code,
-// so it and the QR stay blurred until Show.
+// says so and leads here. The card shows in the decks dialog, which the
+// Integrations side panel opens (openDecks, deckRows). Fed by GET /phone,
+// fetched again whenever the `phone` counter moves (src/phone/mod.rs). The
+// link holds a one-time code, so it and the QR stay blurred until Show.
 
 const PD_REBLUR_MS = 30000;
 // Relative times ("4 min ago") move on their own: redrawn this often.
@@ -67,6 +68,7 @@ function renderPhoneDeck(){
   $('pd-wait-text').textContent = phones.length === 0 ? 'Waiting for a phone'
     : phones.length === 1 ? '1 phone in' : `${phones.length} phones in`;
   renderPhoneDeckAccess(s);
+  notifyDeckRows();
   if (!s.on){ pd.pairOpen = false; pdStopTick(); return; }
   renderPhoneDeckCode(s);
   // Once a phone is in, the code folds away until Add a phone.
@@ -96,22 +98,80 @@ function renderPhoneDeckPill(s){
     : phones === 0 ? 'Waiting' : phones === 1 ? '1 phone' : `${phones} phones`;
 }
 
-/** Integrations > Decks, from the top bar's pill. */
+/** The phone deck's card, from the top bar's pill. */
 function openPhoneDeck(){
   showTab('integrations');
-  showSubTab('integrations', 'decks');
+  openDecks('pd');
 }
 
-/** The QR and link, drawn again only for a new code. */
+// - The decks dialog -
+// One dialog for both decks' cards; `which` is 'pd' (phone) or 'sd'
+// (Stream Deck). The Integrations side panel opens it from their rows.
+const DECK_TITLES = {pd:'Phone deck', sd:'Stream Deck'};
+
+function openDecks(which){
+  const dialog = $('decks-dialog');
+  // Out of the tab's panel, whose own layer would clip a dialog over the page.
+  if (dialog.parentNode !== document.body) document.body.appendChild(dialog);
+  dialog.dataset.show = which;
+  $('decks-title').textContent = DECK_TITLES[which];
+  // Tested on an Ajazz deck only so far.
+  $('decks-exp').hidden = which !== 'sd';
+  renderDecksFlow();
+  renderLastPressed(false);
+  if (which === 'sd' && lastConfig) loadDeckStatus(lastConfig);
+  dialog.hidden = false;
+  document.addEventListener('keydown', decksKey);
+}
+
+function closeDecks(){
+  $('decks-dialog').hidden = true;
+  // The code never stays shown behind a closed dialog.
+  phoneDeckShowCode(false);
+  document.removeEventListener('keydown', decksKey);
+}
+
+function decksKey(e){
+  // The deck editor opens over this dialog: Esc closes that one first.
+  if (e.key === 'Escape' && $('pd-editor').hidden) closeDecks();
+}
+
+/** How the two decks stand, as the Integrations side panel lists them:
+    [{id, name, cls, words}], cls as for connections (ok, warn, todo, ''). */
+function deckRows(){
+  const s = pd.status;
+  const phones = s ? (s.phones || []).length : 0;
+  const phone = !s ? ['', '…'] : !s.on ? ['todo', 'Turn on'] : s.problem ? ['warn', 'needs a look']
+    : ['ok', phones === 0 ? 'waiting' : phones === 1 ? '1 phone' : `${phones} phones`];
+  // Installed in either deck app, or a key pressed this session.
+  const pressed = Boolean(dk.last && dk.last.deck === 'Stream Deck key');
+  const deck = deckInstalled ? ['ok', 'installed'] : pressed ? ['ok', 'in use'] : ['todo', 'Install'];
+  return [{id:'pd', name:'Phone deck', cls:phone[0], words:phone[1]},
+    {id:'sd', name:'Stream Deck', cls:deck[0], words:deck[1]}];
+}
+
+// The side panel is drawn by web/integrations: it draws again only when a
+// deck's row would read differently.
+let deckRowsSeen = '';
+function notifyDeckRows(){
+  const now = JSON.stringify(deckRows());
+  if (now === deckRowsSeen) return;
+  deckRowsSeen = now;
+  if (window.Integrations) Integrations.redraw();
+}
+
+/** The QR and the typed code, drawn again only for a new code. */
 function renderPhoneDeckCode(s){
   if (s.url === pd.url) return;
   pd.url = s.url;
   $('pd-qr').innerHTML = qrSvg(s.url, 'QR code for the phone deck');
-  $('pd-link').textContent = s.url;
+  // The scheme reads quieter: phones add it, but it must stay copyable.
+  const address = (s.address || '').match(/^(https?:\/\/)?(.*)$/);
+  setHtml($('pd-address'), `<span>${escAttr(address[1] || '')}</span>${escAttr(address[2])}`);
+  // Split in two halves, as people read a 6-digit code out.
+  $('pd-short').textContent = (s.short || '').replace(/^(\d{3})(\d{3})$/, '$1 $2');
   // A new code starts hidden again.
-  phoneDeckHide();
-  $('pd-link').classList.remove('revealed');
-  $('pd-link-toggle').textContent = 'Show';
+  phoneDeckShowCode(false);
 }
 
 function renderPhoneDeckPhones(s, phones){
@@ -184,22 +244,19 @@ async function phoneDeckSwitch(btn){
   btn.disabled = false;
 }
 
-/** Show the QR for 30 s, then blur it again: it lets a phone in. */
-function phoneDeckReveal(){
-  const qr = $('pd-qr');
-  if (qr.classList.contains('revealed')){ phoneDeckHide(); return; }
-  qr.classList.add('revealed');
-  $('pd-qr-tag').hidden = false;
-  $('pd-reveal').textContent = 'Hide code';
+/** Show the QR, the address and the code for 30 s, then blur them again:
+ * the code lets a phone in, and the address is this PC's home network. */
+function phoneDeckShowCode(shown){
   clearTimeout(pd.reblur);
-  pd.reblur = setTimeout(phoneDeckHide, PD_REBLUR_MS);
-}
-
-function phoneDeckHide(){
-  clearTimeout(pd.reblur);
-  $('pd-qr').classList.remove('revealed');
-  $('pd-qr-tag').hidden = true;
-  $('pd-reveal').textContent = 'Show code';
+  const ways = $('pd-ways');
+  if (ways.classList.contains('shown') === shown) return;
+  // Keyboard focus follows the control that took the place of the one pressed.
+  const moveFocus = document.activeElement === (shown ? $('pd-cover') : $('pd-hide'));
+  ways.classList.toggle('shown', shown);
+  $('pd-qr-tag').hidden = !shown;
+  $('pd-hide').hidden = !shown;
+  if (moveFocus) (shown ? $('pd-hide') : $('pd-cover')).focus();
+  if (shown) pd.reblur = setTimeout(() => phoneDeckShowCode(false), PD_REBLUR_MS);
 }
 
 function phoneDeckAddPhone(){
@@ -240,4 +297,69 @@ async function closeDeckEditor(){
 
 function deckEditorKey(e){
   if (e.key === 'Escape') closeDeckEditor();
+}
+
+// - How the decks work, and the last key pressed -
+// The four steps show until hidden, then fold into one line; this
+// browser remembers it. The last press is read once at start and again
+// only when a deck key runs something, so an unused deck costs nothing.
+const DK_FLOW_KEY = 'ic-decks-flow';
+const DK_OUTCOMES = {ok:['ok', 'Done'], failed:['bad', 'Failed'], busy:['warn', 'Busy'], cooldown:['warn', 'Too soon'], off:['warn', 'Integration off']};
+const dk = {last:null, spark:0};
+
+function decksFlow(open){
+  try { open ? localStorage.removeItem(DK_FLOW_KEY) : localStorage.setItem(DK_FLOW_KEY, 'folded'); } catch(_){ /* private mode */ }
+  renderDecksFlow();
+}
+
+function renderDecksFlow(){
+  let folded = false;
+  try { folded = localStorage.getItem(DK_FLOW_KEY) === 'folded'; } catch(_){ /* private mode */ }
+  $('dk-flow-card').hidden = folded;
+  $('dk-flow-line').hidden = !folded;
+}
+
+/** `live`: a key was just pressed, so the spark runs. */
+async function loadLastPressed(live){
+  let p = null;
+  try {
+    const r = await fetch('/integrations/decks/last');
+    if (!r.ok) return;
+    p = await r.json();
+  } catch(_){ return; }
+  const fresh = !!live && p.at_ms > 0 && (!dk.last || dk.last.at_ms !== p.at_ms);
+  dk.last = p;
+  renderLastPressed(fresh);
+  notifyDeckRows();
+}
+
+function renderLastPressed(fresh){
+  const p = dk.last, box = $('dk-last');
+  box.hidden = !p || !p.at_ms;
+  if (box.hidden) return;
+  // Names are the streamer's own: shown as typed. A blank one reads in
+  // words, which do get translated.
+  const key = $('dk-last-key'), ig = $('dk-last-ig');
+  key.textContent = p.key || 'A key';
+  key.translate = !p.key;
+  ig.textContent = p.name || 'An integration since removed';
+  ig.translate = !p.name;
+  ig.disabled = !p.name;
+  // Separate pieces, so each is translated on its own.
+  const [cls, word] = DK_OUTCOMES[p.outcome] || ['', ''];
+  $('dk-last-deck').textContent = p.deck;
+  $('dk-last-at').textContent = pdTime(p.at_ms);
+  const outcome = $('dk-last-outcome');
+  outcome.textContent = word;
+  outcome.className = cls;
+  if (!fresh) return;
+  // Two names, so a second press restarts the run mid-way.
+  dk.spark++;
+  $('dk-track').className = 'dk-track go-' + (dk.spark % 2 ? 'a' : 'b');
+  ig.classList.remove('ping-a', 'ping-b');
+  ig.classList.add(dk.spark % 2 ? 'ping-a' : 'ping-b');
+}
+
+function openLastPressed(){
+  if (dk.last && dk.last.id) Integrations.open(dk.last.id);
 }

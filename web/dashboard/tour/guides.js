@@ -36,7 +36,8 @@ function guideCatalog({cat, query} = {}){
   }, 120);
 }
 
-const IG = {tab:'integrations', sub:'list'};
+// Integrations steps point at its side panel too: it opens for them.
+const IG = {tab:'integrations', rail:true};
 const IN_MODAL = {modal:true};
 const GUIDE_FOLDERS = [
   {id:'start', title:'Getting started', guides:[
@@ -64,7 +65,7 @@ const GUIDE_FOLDERS = [
   {id:'integrations', title:'Integrations', guides:[
     {id:'ig-first', title:() => igCount() ? 'Add another integration' : 'Your first integration', suggest:() => !igCount(), steps:[
       {...IG, target:'.ig-conns', skip:() => igCount() > 0,
-        text:'These are the accounts integrations use. Green is connected; a pill that says Connect still needs you.'},
+        text:'These are the accounts integrations use. Green is connected; one that says Connect still needs you.'},
       {...IG, target:'#ig-root [data-act="catalog"]',
         text:() => igCount() ? 'New ones come from the catalog, like the ones you have.' : 'Every integration starts in the catalog.',
         act:{label:'Open it', run:() => guideCatalog()}, wait:() => guideShown('.ig-cat')},
@@ -104,7 +105,7 @@ const GUIDE_FOLDERS = [
         text:'Post in picks the channel. Each integration can use a different one.'},
     ]},
     {id:'ig-chat', title:'Chat commands', steps:[
-      {...IG, target:'.ig-toolbar [data-f="chat"]', text:'Chat integrations answer commands like !delay or !discord, and react to channel point rewards.'},
+      {...IG, target:'.ig-shows [data-f="chat"]', text:'Chat integrations answer commands like !delay or !discord, and react to channel point rewards.'},
       {...IG, target:'#ig-root [data-act="catalog"]', text:'The catalog has ready ones.',
         act:{label:'Show them', run:() => guideCatalog({cat:'chat'})}, wait:() => guideShown('.ig-cat')},
       {...IN_MODAL, target:'.ig-cat-grid .ig-cat-tile', text:'Each one shows what a viewer types and what comes back. Add one and change its words.',
@@ -135,8 +136,8 @@ const GUIDE_FOLDERS = [
     ]},
     {id:'ig-organize', title:'Folders, search and undo', suggest:() => igCount() >= 8, steps:[
       {...IG, target:'#ig-search', text:'Search your integrations by name.'},
-      {...IG, target:'.ig-toolbar .ig-seg', text:'Or filter by kind: alerts, chat, automation, or the ones you built.'},
-      {...IG, target:'.ig-toolbar [data-act="folder-new"]', text:'Make a folder, then drag cards into it. While you drag, a drop zone floats at the top for a new one.'},
+      {...IG, target:'.ig-shows', text:'Or filter by kind: alerts, chat, automation, or the ones you built.'},
+      {...IG, target:'.ig-rail [data-act="folder-new"]', text:'Make a folder, then drag cards into it. While you drag, a drop zone floats at the top for a new one.'},
       {...IG, target:'#ig-root .ig-card', skip:() => !guideShown('#ig-root .ig-card'),
         text:'Each card has its switch. Moved, removed or switched one by mistake? Ctrl+Z undoes it.'},
     ]},
@@ -301,6 +302,7 @@ async function guideTarget(step){
   // entrance and reloads it on every step.
   if (step.tab && !document.querySelector(`.tab[data-tab="${step.tab}"].on`)) showTab(step.tab);
   if (step.sub) showSubTab(step.tab, step.sub);
+  if (step.rail && window.Integrations) Integrations.openRail();
   for (let waited = 0; waited <= GUIDE_LOOK_MS; waited += 100){
     const el = guideFind(step.target);
     if (el && el.getClientRects().length) return el;

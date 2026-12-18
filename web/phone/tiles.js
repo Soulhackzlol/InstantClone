@@ -231,13 +231,58 @@ function nameHue(name) {
   return h;
 }
 
+// Chat lines the feed sent, newest last. The feed sends each line once
+// (its `chat` event), so the deck keeps them here for redrawn panels.
+let chatLines = [];
+// Bumped when the lines start over (a new feed): panels redraw from scratch.
+let chatGen = 0;
+let chatFresh = true;
+
+/** A new feed: its first chat lines replace the old ones, since the app
+ * may have restarted and numbered them again. */
+function chatFeedOpened() {
+  chatFresh = true;
+}
+
+function takeChat(lines) {
+  if (chatFresh) {
+    chatFresh = false;
+    chatLines = [];
+    chatGen++;
+  }
+  chatLines = chatLines.concat(lines).slice(-CHAT_KEEP);
+}
+
+/** A line's text, its emotes as pictures. The app sends each emote's
+ * word and picture; a channel emoji (`:name:`) may touch other text. */
+function lineHtml(l) {
+  const emotes = new Map(l.emotes || []);
+  if (!emotes.size) return esc(l.text);
+  const pic = name => `<img class="em" src="${esc(emotes.get(name))}" alt="${esc(name)}" title="${esc(name)}" decoding="async" referrerpolicy="no-referrer">`;
+  return l.text.split(/(\s+)/).map(word => {
+    if (emotes.has(word)) return pic(word);
+    if (!word.includes(':')) return esc(word);
+    return word.split(/(:[^:\s]+:)/).map(part => emotes.has(part) ? pic(part) : esc(part)).join('');
+  }).join('');
+}
+
+// An emote picture that can't load shows its name instead.
+document.addEventListener('error', e => {
+  if (e.target instanceof HTMLImageElement && e.target.classList.contains('em')) e.target.replaceWith(e.target.alt);
+}, true);
+
 /** New chat lines are added at the bottom; the list only follows them
  * while it is scrolled to the bottom, so reading back isn't interrupted. */
 function updateChat(el, t) {
   const chat = S.feed.panels?.chat;
   if (!chat) return;
   const body = el.querySelector('.pn-body');
-  const lines = (chat.lines || []).filter(l => !(t.hidecmd && l.text.startsWith('!')));
+  if (el._chatGen !== chatGen) {
+    el._chatGen = chatGen;
+    el._chatLast = 0;
+    body.textContent = '';
+  }
+  const lines = chatLines.filter(l => !(t.hidecmd && l.text.startsWith('!')));
   const last = el._chatLast || 0;
   const fresh = lines.filter(l => l.id > last);
   const platforms = new Set(lines.map(l => l.platform));
@@ -245,7 +290,7 @@ function updateChat(el, t) {
   if (fresh.length) {
     const stick = body.scrollTop + body.clientHeight >= body.scrollHeight - 24;
     const html = fresh.map(l => `<div class="cm r-${l.role || 'none'}"><i class="cm-p p-${esc(l.platform)}" aria-label="${esc(l.platform)}"></i>`
-      + `<b translate="no" style="--nh:${nameHue(l.user)}">${esc(l.user)}</b>${l.via ? ` <i class="cm-v" translate="no">· ${esc(l.via)}</i>` : ''} <span translate="no">${esc(l.text)}</span></div>`).join('');
+      + `<b translate="no" style="--nh:${nameHue(l.user)}">${esc(l.user)}</b>${l.via ? ` <i class="cm-v" translate="no">· ${esc(l.via)}</i>` : ''} <span translate="no">${lineHtml(l)}</span></div>`).join('');
     body.insertAdjacentHTML('beforeend', html);
     while (body.childElementCount > CHAT_KEEP) body.firstElementChild.remove();
     el._chatLast = fresh[fresh.length - 1].id;

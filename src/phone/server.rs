@@ -29,19 +29,24 @@ const READ_DEADLINE: Duration = Duration::from_secs(15);
 /// quiet before a heartbeat.
 const FEED_TICK: Duration = Duration::from_millis(250);
 const FEED_HEARTBEAT: Duration = Duration::from_secs(10);
+/// A chat line wakes a phone's feed before its tick, at most this often,
+/// so a busy chat arrives in batches.
+const FEED_CHAT_GAP: Duration = Duration::from_millis(100);
 /// How long a phone's cookie lives in the browser. The server decides
 /// whether it still works: it stops when the deck switches off.
 const COOKIE_MAX_AGE_SECS: u32 = 400 * 24 * 60 * 60;
 /// What the delay keys' plus and minus change it by.
 const DELAY_STEP_MS: u32 = 5_000;
-/// Lines the Chat panel gets, and events the Alerts panel gets: enough to
-/// fill the tallest panel.
+/// Chat lines a phone gets when its feed opens, and events the Alerts
+/// panel gets: enough to fill the tallest panel.
 const CHAT_LINES: usize = 40;
 const ALERT_LINES: usize = 20;
 /// Locks the page to itself: no other site's scripts, frames or posts.
 const PAGE_HEADERS: &str = "Content-Security-Policy: default-src 'self'; \
      script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
+     img-src 'self' data: https://static-cdn.jtvnw.net https://files.kick.com \
+     https://yt3.ggpht.com https://yt4.ggpht.com \
+     https://cdn.7tv.app https://cdn.betterttv.net https://cdn.frankerfacez.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
      form-action 'self'\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\
      X-Content-Type-Options: nosniff\r\n";
 
@@ -269,7 +274,9 @@ const PC_SESSION: &str = "pc";
 /// The PC's editor shows in a frame on the dashboard, and only there.
 const PC_PAGE_HEADERS: &str = "Content-Security-Policy: default-src 'self'; \
      script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; \
+     img-src 'self' data: https://static-cdn.jtvnw.net https://files.kick.com \
+     https://yt3.ggpht.com https://yt4.ggpht.com \
+     https://cdn.7tv.app https://cdn.betterttv.net https://cdn.frankerfacez.com; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; \
      form-action 'self'\r\nX-Frame-Options: SAMEORIGIN\r\nReferrer-Policy: no-referrer\r\n\
      X-Content-Type-Options: nosniff\r\n";
 
@@ -763,8 +770,10 @@ impl Drop for FeedOpen<'_> {
     }
 }
 
-/// What a phone's feed sends: sent again whenever any of it changes. The
-/// PC's editor has no `session`: its feed runs until its page closes.
+/// What a phone's feed sends: sent again whenever any of it changes. Chat
+/// lines go on their own (`event: chat`), each once, so a frame sent for
+/// anything else never carries them again. The PC's editor has no
+/// `session`: its feed runs until its page closes.
 async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -> io::Result<()> {
     let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
                    Cache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: keep-alive\r\n\r\n\
@@ -778,6 +787,11 @@ async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -
         }
     });
     let mut cached = (String::new(), Value::Null);
+    let mut shows_chat = false;
+    let handle = phone.ctrl.integrations().cloned();
+    let mut chat_news = handle.as_ref().map(|h| h.chat_log.subscribe());
+    let mut chat_sent_to = 0;
+    let mut chat_sent_at = tokio::time::Instant::now();
     let mut last = String::new();
     let mut last_sent = tokio::time::Instant::now();
     loop {
@@ -790,6 +804,7 @@ async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -
             let settings = phone.settings.borrow();
             if settings.phone_deck != cached.0 {
                 let parsed = json::parse(&settings.phone_deck).unwrap_or(Value::Null);
+                shows_chat = deck::tiles(&parsed).any(|t| t.str_or("type", "") == "chat");
                 cached = (settings.phone_deck.clone(), parsed);
             }
         }
@@ -802,7 +817,33 @@ async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -
             last = now;
             last_sent = tokio::time::Instant::now();
         }
-        tokio::time::sleep(FEED_TICK).await;
+        if let (true, Some(handle)) = (shows_chat, &handle) {
+            let (lines, newest) =
+                crate::integrations::api::chat_lines_after(handle, chat_sent_to, CHAT_LINES);
+            if newest != chat_sent_to {
+                let frame = format!("event: chat\ndata: {}\n\n", lines.to_json());
+                if sock.write_all(frame.as_bytes()).await.is_err() {
+                    return Ok(());
+                }
+                chat_sent_to = newest;
+                chat_sent_at = tokio::time::Instant::now();
+            }
+        }
+        match (&mut chat_news, shows_chat) {
+            (Some(news), true) => {
+                tokio::select! {
+                    changed = news.changed() => {
+                        let wait = match changed {
+                            Ok(()) => FEED_CHAT_GAP.saturating_sub(chat_sent_at.elapsed()),
+                            Err(_) => FEED_TICK,
+                        };
+                        tokio::time::sleep(wait).await;
+                    }
+                    () = tokio::time::sleep(FEED_TICK) => {}
+                }
+            }
+            _ => tokio::time::sleep(FEED_TICK).await,
+        }
     }
 }
 
@@ -875,13 +916,10 @@ fn panels_json(
     has_chats: bool,
 ) -> Value {
     let chat = match uses("chat") {
-        true => json::obj([
-            (
-                "signed_in",
-                Value::Bool(handle.twitch.signed_in() || has_chats),
-            ),
-            ("lines", handle.chat_log.to_json(CHAT_LINES)),
-        ]),
+        true => json::obj([(
+            "signed_in",
+            Value::Bool(handle.twitch.signed_in() || has_chats),
+        )]),
         false => Value::Null,
     };
     let alerts = match uses("alerts") {
@@ -911,6 +949,24 @@ fn panels_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_deck_pages_allow_every_emote_host_and_no_other() {
+        for headers in [PAGE_HEADERS, PC_PAGE_HEADERS] {
+            let img = headers
+                .split("img-src")
+                .nth(1)
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap();
+            let hosts: Vec<&str> = img
+                .split_whitespace()
+                .filter_map(|h| h.strip_prefix("https://"))
+                .collect();
+            assert_eq!(hosts, crate::integrations::chat_log::EMOTE_HOSTS);
+        }
+    }
 
     #[test]
     fn headers_are_read_by_name_whatever_their_case() {

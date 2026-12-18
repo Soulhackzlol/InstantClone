@@ -12,8 +12,9 @@ function takeTurns(list){
 }
 const Catalog = {
   cat:'rec', added:null, query:'',
-  open(){
-    this.cat = 'rec';
+  // `cat`: the category to open on (none: Recommended).
+  open(cat){
+    this.cat = cat || 'rec';
     this.added = null;
     this.query = '';
     this.reopen();

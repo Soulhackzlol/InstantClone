@@ -35,6 +35,7 @@ pub mod chats;
 pub mod clock;
 pub mod deck;
 pub mod effects;
+pub mod emote_sets;
 pub mod engine;
 pub mod event;
 pub mod feed;

@@ -4,6 +4,66 @@ All notable changes will land here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - Phone deck, Stream Deck and every chat in one place
+
+### Phone deck
+
+- **Your integrations in your hand.** Switch the phone deck on, scan the
+  code, and your phone shows keys that run your integrations and work the
+  delay, over your own network. No app to install.
+- Phone camera shows the link as text? Type the address in the phone's
+  browser, then the 6-digit code shown beside the QR code.
+- Keys, switches, scenes, counters, goals, timers, and **chat and alerts
+  panels**, on tabs you arrange. Drag to move, resize, pick an icon, an
+  emoji or a picture, and undo anything while you edit.
+- Integrations answer back: the new **Deck key** step lights a key up,
+  flashes it or puts a word on it.
+- A phone's pass ends with your stream. With a dashboard password, a phone
+  can be remembered, and forgotten again in System, Access.
+
+### Stream Deck (experimental)
+
+- **A plugin for Elgato Stream Deck and Ajazz / Mirabox Stream Dock**,
+  installed from the dashboard. Keys for the delay, Cut now, and any
+  integration, in five themes.
+- On the same PC it finds InstantClone by itself, whatever the port or
+  password.
+
+### Every chat
+
+- **Kick, YouTube and TikTok chats** of the places you stream to join by
+  themselves, next to your Twitch chat, with no login. Extra chats (a
+  friend's, a co-stream) can be added by pasting a link.
+- Chat commands can run on every chat, or only the ones you pick. Where
+  InstantClone can't post an answer, it shows it on stream instead.
+- One chat view for the OBS dock, a popout and the phone deck. Messages
+  show the moment InstantClone hears them, and a quiet chat sends nothing.
+- Emotes show as pictures: Twitch, Kick and YouTube's own, and 7TV,
+  BetterTTV and FrankerFaceZ emotes on Twitch (7TV on Kick too). Each line
+  has an icon for its platform and for the broadcaster, mods, VIPs and subs.
+
+### Integrations
+
+- A **side panel** with your connections, filters and folders. It folds
+  away, and so does each group in it.
+- A failing integration's notice can be dismissed until it fails again.
+- **Rehearse safely**: while OBS streams only to the Test destination,
+  integrations don't post to chat, Discord or anywhere else outside your
+  PC.
+- The Phone connection is now called **Push alerts**.
+
+### Setup and security
+
+- **OBS on another PC or a server** can be set up from the first-run
+  wizard.
+- **Your keys are encrypted on disk.** On Windows, stream keys, webhooks,
+  access keys and Twitch logins are now encrypted for your Windows account.
+  Going back to an older version means entering them again.
+- **Starts on a clean Windows**: the exe no longer needs the Visual C++
+  runtime installed.
+- Error messages say what failed, with a link to the logs.
+- The privacy policy covers the new features.
+
 ## [0.2.1] - Friendlier with antivirus, and screens that move
 
 ### Windows Defender and antivirus

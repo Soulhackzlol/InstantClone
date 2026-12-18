@@ -139,11 +139,12 @@ function emptyChoices(type) {
 }
 
 function wireTileSheet(sheet, t, runs) {
-  const edit = change => {
+  // `merge` names a field typed in: its letters undo as one step.
+  const edit = (change, merge) => {
     Object.assign(t, change);
-    changed();
+    changed(merge);
   };
-  sheet.querySelector('#f-label').addEventListener('input', e => edit({ label: e.target.value.slice(0, 40) }));
+  sheet.querySelector('#f-label').addEventListener('input', e => edit({ label: e.target.value.slice(0, 40) }, `label:${t.id}`));
   sheet.querySelector('#f-icon')?.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -159,7 +160,7 @@ function wireTileSheet(sheet, t, runs) {
     if (/[\p{L}\p{N}<>&"']/u.test(emoji)) return;
     sheet.querySelectorAll('#f-icon button').forEach(x => x.classList.toggle('on', !emoji && x.dataset.v === t.icon));
     sheet.querySelector('#f-pic').classList.remove('on');
-    edit(emoji ? { emoji, img: '' } : { emoji: '' });
+    edit(emoji ? { emoji, img: '' } : { emoji: '' }, `emoji:${t.id}`);
   });
   sheet.querySelector('#f-pic')?.addEventListener('click', () => sheet.querySelector('#f-file').click());
   sheet.querySelector('#f-file')?.addEventListener('change', async e => {
@@ -369,7 +370,7 @@ function openTabSheet(i) {
   openSheet(html, sheet => {
     sheet.querySelector('#tab-name').addEventListener('input', e => {
       tab.name = e.target.value.slice(0, 20) || 'Tab';
-      changed();
+      changed(`tab:${tab.id}`);
     });
     sheet.querySelector('#tab-icon').addEventListener('click', e => {
       const b = e.target.closest('button');

@@ -29,7 +29,6 @@ function showSubTab(paneName, subName){
   try { localStorage.setItem('ic-subtab-' + paneName, subName); } catch(e){}
   if (paneName === 'overlay') overlaySubShown(subName);
   if (paneName === 'obs') obsTabPickApp(subName);
-  if (paneName === 'integrations' && subName === 'decks' && lastConfig) loadDeckStatus(lastConfig);
   if (paneName !== 'system') return;
   updateSaveBar();
   if (subName === 'about') aboutMaybeAutoCheck();

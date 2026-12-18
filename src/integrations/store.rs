@@ -29,12 +29,14 @@ pub struct TwitchAccount {
 }
 
 impl TwitchAccount {
+    /// The tokens are sealed on disk (crate::secret). A login whose refresh
+    /// token can't be opened here is dropped: the user logs in again.
     fn to_json(&self) -> Value {
         json::obj([
             ("login", json::str(&self.login)),
             ("user_id", json::str(&self.user_id)),
-            ("access", json::str(&self.access)),
-            ("refresh", json::str(&self.refresh)),
+            ("access", json::str(crate::secret::seal(&self.access))),
+            ("refresh", json::str(crate::secret::seal(&self.refresh))),
             ("expires_at_ms", Value::Num(self.expires_at_ms as f64)),
         ])
     }
@@ -43,8 +45,8 @@ impl TwitchAccount {
         let account = TwitchAccount {
             login: v.str_or("login", "").to_string(),
             user_id: v.str_or("user_id", "").to_string(),
-            access: v.str_or("access", "").to_string(),
-            refresh: v.str_or("refresh", "").to_string(),
+            access: crate::secret::open(v.str_or("access", "")).unwrap_or_default(),
+            refresh: crate::secret::open(v.str_or("refresh", "")).unwrap_or_default(),
             expires_at_ms: v.u64_or("expires_at_ms", 0),
         };
         (!account.login.is_empty() && !account.refresh.is_empty()).then_some(account)

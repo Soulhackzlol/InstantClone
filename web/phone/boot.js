@@ -67,7 +67,18 @@ function setConn(ok) {
 function openFeed() {
   if (feed) return;
   feed = new EventSource(BASE + '/events');
-  feed.onopen = () => setConn(true);
+  feed.onopen = () => {
+    setConn(true);
+    chatFeedOpened();
+  };
+  // Only new chat lines, each once: a frame for anything else never
+  // carries them again.
+  feed.addEventListener('chat', e => {
+    let lines;
+    try { lines = JSON.parse(e.data); } catch (err) { return; }
+    takeChat(lines);
+    if (S.feed && S.deck) renderLive();
+  });
   feed.onmessage = e => {
     let frame;
     try { frame = JSON.parse(e.data); } catch (err) { return; }

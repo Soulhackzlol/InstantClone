@@ -303,6 +303,7 @@ pub async fn route(
         }
         ("POST", "/connections/phone") => save_phone(&req(), settings, cfg_path),
         ("GET", "/connections/chats") => ok(chats_json(&handle, &settings.borrow())),
+        ("GET", "/integrations/decks/last") => ok(last_press_json(&handle, &settings.borrow())),
         ("POST", "/connections/chats") => match super::chats::sanitize(&req()) {
             Ok(text) => update(settings, cfg_path, |s| {
                 s.chats = text;
@@ -424,21 +425,65 @@ pub fn chat_feed(ctrl: &Arc<Controller>, settings: &Settings, query: &str) -> Op
         .find_map(|kv| kv.strip_prefix("after="))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    let config = super::chats::Config::parse(&settings.chats);
+    let (chats, twitch) = chat_status(handle, settings);
     Some(ok(json::obj([
-        (
-            "lines",
-            handle.chat_log.to_json_after(after, CHAT_PAGE_LINES),
-        ),
-        ("chats", handle.chats.to_json(&config)),
-        ("twitch", Value::Bool(handle.twitch.signed_in())),
+        ("lines", chat_lines_after(handle, after, CHAT_PAGE_LINES).0),
+        ("chats", chats),
+        ("twitch", twitch),
     ])))
 }
 
+/// How each chat is doing, and whether Twitch is signed in: what a chat
+/// page shows besides the lines.
+pub fn chat_status(handle: &super::Handle, settings: &Settings) -> (Value, Value) {
+    let config = super::chats::Config::parse(&settings.chats);
+    (
+        handle.chats.to_json(&config),
+        Value::Bool(handle.twitch.signed_in()),
+    )
+}
+
+/// The lines a page that shows up to `after` (an id) is missing, at most
+/// `limit`, and the newest id among them (`after` when none is new). An
+/// id past the newest one means the app restarted under an open page: it
+/// gets everything.
+pub fn chat_lines_after(handle: &super::Handle, after: u64, limit: usize) -> (Value, u64) {
+    let after = if after > handle.chat_log.newest_id() {
+        0
+    } else {
+        after
+    };
+    let lines = handle.chat_log.to_json_after(after, limit);
+    let newest = lines
+        .as_array()
+        .and_then(|lines| lines.last())
+        .map_or(after, |line| line.u64_or("id", after));
+    (lines, newest)
+}
+
 /// Lines a chat page asks for at most at once.
-const CHAT_PAGE_LINES: usize = 100;
+pub const CHAT_PAGE_LINES: usize = 100;
 
 /// The chats set up, as saved, and how each is doing.
+/// The last deck key press, with its integration's name: `at_ms` 0 when
+/// none yet, `name` blank when that integration is gone.
+fn last_press_json(handle: &super::Handle, s: &Settings) -> Value {
+    let press = handle.deck_keys.last_press();
+    let name = s
+        .integrations
+        .iter()
+        .find(|i| i.id == press.integration_id)
+        .map_or("", |i| i.name.as_str());
+    json::obj([
+        ("at_ms", Value::Num(press.at_ms as f64)),
+        ("id", json::str(&press.integration_id)),
+        ("name", json::str(name)),
+        ("key", json::str(&press.key)),
+        ("deck", json::str(press.source.map_or("", |d| d.trigger()))),
+        ("outcome", json::str(press.outcome)),
+    ])
+}
+
 fn chats_json(handle: &super::Handle, s: &Settings) -> Value {
     let config = super::chats::Config::parse(&s.chats);
     json::obj([
