@@ -35,9 +35,11 @@ function showDeck() {
   openFeed();
 }
 
-/** The deck changed somewhere else (another phone, the PC): take it. */
-async function loadDeck() {
+/** The deck changed somewhere else (another phone, the PC): take it.
+ * Editing that began meanwhile is kept, unless `overEdits`. */
+async function loadDeck(overEdits = false) {
   const r = await call('GET', '/deck');
+  if (!overEdits && (S.editing || S.dirty)) return;
   if (r.status === 401) return gateScan();
   if (!r.ok) return toast(r.error, true);
   takeInfo(r.data);
@@ -45,6 +47,7 @@ async function loadDeck() {
   S.deck = r.data.deck;
   S.rev = r.data.rev;
   S.dirty = false;
+  S.tab = Math.min(S.tab, S.deck.tabs.length - 1);
   renderDeck();
   renderLive();
 }

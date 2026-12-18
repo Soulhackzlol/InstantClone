@@ -323,11 +323,6 @@ fn not_a_channel(platform: &str, raw: &str) -> String {
 /// `None` when it can't be a channel there.
 pub fn clean_channel(platform: &str, raw: &str) -> Option<String> {
     let raw = raw.trim();
-    let without_scheme = raw
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_start_matches("www.")
-        .trim_start_matches("m.");
     let host = match platform {
         "twitch" => "twitch.tv/",
         "kick" => "kick.com/",
@@ -335,7 +330,12 @@ pub fn clean_channel(platform: &str, raw: &str) -> Option<String> {
         "tiktok" => "tiktok.com/",
         _ => return None,
     };
-    let path = without_scheme.strip_prefix(host).unwrap_or(without_scheme);
+    // A handle may start with "m." itself: only a link loses it.
+    let path = ["", "www.", "m."]
+        .iter()
+        .flat_map(|sub| ["", "https://", "http://"].map(|scheme| format!("{scheme}{sub}{host}")))
+        .find_map(|start| strip_prefix_any_case(raw, &start))
+        .unwrap_or(raw);
     // youtube.com/channel/<id>
     let path = path.strip_prefix("channel/").unwrap_or(path);
     let name = path.split(['/', '?', '#']).next().unwrap_or("");
@@ -357,6 +357,13 @@ pub fn clean_channel(platform: &str, raw: &str) -> Option<String> {
     };
     let fits = (min..=max).contains(&name.len()) && name.chars().all(allowed);
     fits.then_some(name)
+}
+
+fn strip_prefix_any_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let start = text.get(..prefix.len())?;
+    start
+        .eq_ignore_ascii_case(prefix)
+        .then(|| &text[prefix.len()..])
 }
 
 fn is_youtube_channel_id(name: &str) -> bool {
@@ -417,6 +424,15 @@ mod tests {
         assert_eq!(
             clean_channel("twitch", "twitch.tv/luna_plays?x=1").as_deref(),
             Some("luna_plays")
+        );
+        assert_eq!(
+            clean_channel("twitch", "https://m.Twitch.tv/Luna_Plays").as_deref(),
+            Some("luna_plays")
+        );
+        assert_eq!(
+            clean_channel("tiktok", "m.smith").as_deref(),
+            Some("m.smith"),
+            "part of the handle, not of a link"
         );
         assert_eq!(clean_channel("twitch", "no spaces please"), None);
         assert_eq!(clean_channel("kick", "ab"), None);

@@ -378,25 +378,43 @@ function addTab() {
   setTimeout(() => openTabSheet(S.tab), 200);
 }
 
-/** Send the edited deck. Another screen saving first wins: this one reloads. */
-async function saveDeck() {
-  if (!S.deck) return;
-  const r = await call('POST', '/deck', { deck: S.deck, rev: S.rev });
-  if (r.ok) {
-    S.deck = r.data.deck;
+let saving = null;
+
+/** Save the edited deck, one send at a time: two at once would look like
+ * another screen's edit to each other. */
+function saveDeck() {
+  saving = saving || sendDeck().finally(() => { saving = null; });
+  return saving;
+}
+
+/** Send the edited deck, again if it was edited meanwhile. Another screen
+ * saving first wins: this one reloads. */
+async function sendDeck() {
+  while (S.deck && S.dirty) {
+    const sent = snapshot();
+    const r = await call('POST', '/deck', { deck: S.deck, rev: S.rev });
+    if (!r.ok) {
+      toast(r.error, true);
+      if (r.status === 409) await takeOtherDeck();
+      return;
+    }
     S.rev = r.data.rev;
+    if (snapshot() !== sent) continue;
     S.dirty = false;
-    // Saved mid-edit (the phone left): the saved deck is where undo stands.
-    if (S.editing) S.snap = snapshot();
+    // Saved mid-edit (the phone left, or opened its photo picker): keep the
+    // tiles as they are, since an open settings sheet still edits them.
+    if (S.editing) return;
+    S.deck = r.data.deck;
     renderDeck();
-    return;
   }
-  toast(r.error, true);
-  if (r.status === 409) {
-    S.dirty = false;
-    await loadDeck();
-    if (S.editing) startHistory();
-  }
+}
+
+/** Another screen saved first: show its deck, and edit on from there. */
+async function takeOtherDeck() {
+  S.dirty = false;
+  closeSheet();
+  await loadDeck(true);
+  if (S.editing) startHistory();
 }
 
 /** Save edits not saved yet. The PC's editor calls this before it closes. */

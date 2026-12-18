@@ -367,9 +367,13 @@ impl Phone {
             last => now.saturating_sub(last) > GRACE_MS,
         };
         if over && !stays {
+            let why = if state.live_ms == 0 {
+                "no stream in 12 hours"
+            } else {
+                "the stream ended 10 minutes ago"
+            };
             drop(state);
-            self.ctrl
-                .log("[phone deck] off: the stream ended 10 minutes ago");
+            self.ctrl.log(format!("[phone deck] off: {why}"));
             self.switch(false);
         } else if over {
             // Remembered phones stay; the others' passes end with the stream.
@@ -405,7 +409,9 @@ impl Phone {
         let wanted = self.settings.borrow().phone_port;
         match server::bind(ip, wanted, PORT_TRIES).await {
             Ok((listener, addr)) => {
-                self.ctrl.log(format!("[phone deck] on at http://{addr}"));
+                // No address: the log is on the dashboard, which may be on stream.
+                self.ctrl
+                    .log(format!("[phone deck] on, port {}", addr.port()));
                 let task = tokio::spawn(server::accept(listener, self.clone()));
                 let mut state = self.state.lock();
                 state.listening = Some(addr);
@@ -630,18 +636,21 @@ impl Phone {
     /// End one phone's pass. A remembered phone is forgotten too, or it
     /// would come straight back.
     pub fn end(&self, session_id: &str) -> Result<(), String> {
-        self.state.lock().sessions.retain(|s| s.id != session_id);
-        changed();
         let remembered = self
             .settings
             .borrow()
             .phone_devices
             .iter()
             .any(|d| d.id == session_id);
-        if remembered {
-            self.forget(session_id)?;
-        }
-        Ok(())
+        // Forgotten first: a request from it in between would bring it back.
+        let forgotten = if remembered {
+            self.forget(session_id)
+        } else {
+            Ok(())
+        };
+        self.state.lock().sessions.retain(|s| s.id != session_id);
+        changed();
+        forgotten
     }
 
     /// Remember a phone that is in (it keeps its pass and keeps the deck
@@ -703,9 +712,18 @@ impl Phone {
     /// Everything the dashboard's Phone deck card shows. Admin only: it
     /// holds the codes.
     pub fn status_json(&self) -> Value {
-        let s = self.settings.borrow();
-        let has_password = !s.dashboard_password_hash.is_empty();
-        let stays = self.stays_on(&s);
+        // Let go of the settings before locking `state`: `session_for` reads
+        // them with `state` locked, and the two orders could wait on each
+        // other for good.
+        let (has_password, stays, port, devices) = {
+            let s = self.settings.borrow();
+            (
+                !s.dashboard_password_hash.is_empty(),
+                self.stays_on(&s),
+                s.phone_port,
+                s.phone_devices.clone(),
+            )
+        };
         let state = self.state.lock();
         let (url, address, short) = match (state.on, state.listening) {
             (true, Some(addr)) => (
@@ -727,7 +745,7 @@ impl Phone {
                 ("remembered", Value::Bool(p.remembered)),
             ])
         });
-        let remembered = s.phone_devices.iter().map(|d| {
+        let remembered = devices.iter().map(|d| {
             json::obj([
                 ("id", json::str(&d.id)),
                 ("name", json::str(&d.name)),
@@ -746,7 +764,7 @@ impl Phone {
             ("short", json::str(short)),
             ("problem", json::str(&state.problem)),
             ("password", Value::Bool(has_password)),
-            ("port", Value::Num(f64::from(s.phone_port))),
+            ("port", Value::Num(f64::from(port))),
             ("stays_on", Value::Bool(stays)),
             ("live", Value::Bool(self.ctrl.ingest_alive())),
             ("ends_ms", Value::Num(ends_ms as f64)),

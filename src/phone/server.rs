@@ -172,6 +172,15 @@ fn header<'a>(head: &'a str, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// This address as a browser writes it in Host and Origin: without the
+/// port when it is 80, the one browsers leave out.
+fn own_host(local: SocketAddrV4) -> String {
+    match local.port() {
+        80 => local.ip().to_string(),
+        _ => local.to_string(),
+    }
+}
+
 async fn serve(
     mut sock: TcpStream,
     phone: Arc<Phone>,
@@ -184,7 +193,7 @@ async fn serve(
     };
     // Only this address, as typed or scanned: a name pointing here (DNS
     // rebinding) is turned away.
-    let own = local.to_string();
+    let own = own_host(local);
     if header(&req.head, "host") != own {
         return write(&mut sock, fail("421 Misdirected Request", "Wrong address.")).await;
     }
@@ -966,6 +975,13 @@ mod tests {
                 .collect();
             assert_eq!(hosts, crate::integrations::chat_log::EMOTE_HOSTS);
         }
+    }
+
+    #[test]
+    fn the_address_is_the_one_a_browser_sends() {
+        let at = |port| own_host(SocketAddrV4::new([192, 168, 1, 5].into(), port));
+        assert_eq!(at(7801), "192.168.1.5:7801");
+        assert_eq!(at(80), "192.168.1.5", "browsers leave :80 out");
     }
 
     #[test]

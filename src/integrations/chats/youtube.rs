@@ -72,7 +72,8 @@ pub async fn lookup(channel: &str) -> Result<Channel, String> {
 /// is searched: the start was searched on earlier calls.
 fn holds_live_flag(body: &[u8]) -> bool {
     let tail = &body[body.len().saturating_sub(32 * 1024)..];
-    tail.windows(12).any(|w| w == b"\"isLiveNow\":")
+    // With its value ("false," is 6 bytes): a read can end right after it.
+    tail.windows(18).any(|w| w.starts_with(b"\"isLiveNow\":"))
 }
 
 pub(super) async fn read(sink: &Sink) -> Stop {
@@ -366,7 +367,11 @@ mod tests {
             {"title":"Live chat","continuation":{"reloadContinuationData":{"continuation":"ALL"}}}]}"#;
         assert_eq!(every_chat(page), Some("ALL"));
         assert_eq!(every_chat("no menu"), None);
-        assert!(holds_live_flag(b"...\"isLiveNow\":true"));
+        assert!(holds_live_flag(b"...\"isLiveNow\":true,\"x\":1"));
+        assert!(
+            !holds_live_flag(b"...\"isLiveNow\":"),
+            "its value is still on the way"
+        );
         assert_eq!(html_unescape("Tom &amp; Jerry"), "Tom & Jerry");
     }
 }

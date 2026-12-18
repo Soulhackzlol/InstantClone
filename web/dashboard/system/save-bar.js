@@ -95,12 +95,11 @@ function showSettingsError(text){
   });
 })();
 
-// Hotkeys and MIDI are Windows-only; the Stream Deck section shows everywhere,
-// so Controls hides only if a page leaves all three out.
+// Hotkeys and MIDI are Windows-only; with neither, Controls has nothing in it.
 function syncControlsTab(){
   const tab = document.querySelector('#sys-sub-tabs [data-subtab="controls"]');
   if (!tab) return;
-  tab.hidden = ['s-hotkeys-section', 's-midi-section', 's-deck-section'].every(id => $(id).hidden);
+  tab.hidden = $('s-hotkeys-section').hidden && $('s-midi-section').hidden;
   if (tab.hidden && tab.classList.contains('on')) showSubTab('system', 'general');
   moveSubTabInd(tab.closest('.tab-pane'));
 }

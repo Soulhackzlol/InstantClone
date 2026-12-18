@@ -2015,9 +2015,6 @@ fn json_field(body: &str, path: &str) -> Option<String> {
     doc.path(path).map(|v| v.to_display())
 }
 
-/// The variables a chat command or chat message brings, with the samples
-/// previews use. `arg4` to `arg9` exist too; they are left out here so the
-/// editor's list stays short.
 /// True when a URL points at this PC or the home network: a loopback or
 /// private address, `localhost`, a `.local`/`.lan`/`.home.arpa` name, or a
 /// bare name with no dots (a LAN machine). Anything else is the internet.
@@ -2060,6 +2057,9 @@ fn is_local_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// The variables a chat command or chat message brings, with the samples
+/// previews use. `arg4` to `arg9` exist too; they are left out here so the
+/// editor's list stays short.
 pub const CHAT_VARS: &[(&str, &str)] = &[
     ("user", "Nat"),
     ("user_login", "nat"),

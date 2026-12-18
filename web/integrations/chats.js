@@ -272,8 +272,11 @@ const Chats = {
       }
       case 'ch-del': case 'ch-via-del': {
         if (!armConfirm(el, 'Remove?')) return true;
-        (a === 'ch-del' ? cfg.extra : cfg.via).splice(Number(el.dataset.i), 1);
-        await busy(el, () => this.save(cfg, 'Chat removed'));
+        const at = Number(el.dataset.i);
+        (a === 'ch-del' ? cfg.extra : cfg.via).splice(at, 1);
+        // An edit open on a chat below it follows that chat up.
+        const moveEdit = () => { if (a === 'ch-del' && this.form && this.form.index > at) this.form.index--; };
+        await busy(el, () => this.save(cfg, 'Chat removed', moveEdit));
         return true;
       }
       case 'ch-own-edit': this.editing = el.dataset.p; Conn.render(); focusField('ch-own-' + el.dataset.p); return true;

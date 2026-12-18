@@ -163,7 +163,8 @@
                   <p>In OBS, set <b>Service: Custom</b> and paste these.</p>
                   <div class="wizard-obs-copy-row">
                     <span class="muted">Server</span>
-                    <code class="mono" id="wiz-remote-srv"></code>
+                    <code class="mono blur-secret" id="wiz-remote-srv"></code>
+                    <button class="ic-btn ic-btn-ghost" onclick="toggleSecret('wiz-remote-srv',this)">Show</button>
                     <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-remote-srv','Server URL')">Copy</button>
                   </div>
                   <div class="wizard-obs-copy-row">

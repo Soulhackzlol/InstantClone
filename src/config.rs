@@ -887,8 +887,6 @@ impl Settings {
     /// whole config: the other integrations and settings still load.
     /// One `integration_value.<name>=<json>` line. A broken or repeated
     /// one is skipped, like a broken integration.
-    /// A `goal.<id>=<json>` line. One that doesn't read, or repeats an
-    /// id, is left out.
     /// The phone deck's lines: its port, whether it stays on, its layout
     /// and the remembered phones, each written only when set.
     fn write_phone_lines(&self, f: &mut impl Write) -> io::Result<()> {
@@ -941,6 +939,8 @@ impl Settings {
         }
     }
 
+    /// A `goal.<id>=<json>` line. One that doesn't read, or repeats an
+    /// id, is left out.
     fn load_goal(&mut self, value: &str) {
         use crate::integrations::goals::{Goal, MAX_GOALS};
         let read = json::parse(value).ok().and_then(|v| Goal::from_json(&v));

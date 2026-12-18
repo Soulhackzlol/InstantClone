@@ -464,7 +464,6 @@ pub fn chat_lines_after(handle: &super::Handle, after: u64, limit: usize) -> (Va
 /// Lines a chat page asks for at most at once.
 pub const CHAT_PAGE_LINES: usize = 100;
 
-/// The chats set up, as saved, and how each is doing.
 /// The last deck key press, with its integration's name: `at_ms` 0 when
 /// none yet, `name` blank when that integration is gone.
 fn last_press_json(handle: &super::Handle, s: &Settings) -> Value {
@@ -484,6 +483,7 @@ fn last_press_json(handle: &super::Handle, s: &Settings) -> Value {
     ])
 }
 
+/// The chats set up, as saved, and how each is doing.
 fn chats_json(handle: &super::Handle, s: &Settings) -> Value {
     let config = super::chats::Config::parse(&s.chats);
     json::obj([
