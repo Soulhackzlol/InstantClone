@@ -21,6 +21,7 @@
 .obs-flow.no-obs .obs-node[data-state="active"] .obs-node-head,
 .obs-flow.no-obs .obs-node[data-node="verify"][data-state="locked"]{display:none}
 .obs-flow.no-obs .obs-advance[hidden]{display:none}
+#wiz-remote-allow[hidden]{display:none}
 .obs-node-head{appearance:none;background:none;border:0;padding:2px 0;width:100%;text-align:left;
   cursor:pointer;display:flex;flex-direction:column;gap:3px;color:var(--fg);font:inherit;border-radius:6px}
 .obs-node-head:focus-visible{outline:1px solid var(--accent);outline-offset:2px}

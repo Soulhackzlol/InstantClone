@@ -110,7 +110,7 @@ pub enum Trigger {
         kind: EventKind,
         filters: BTreeMap<String, String>,
     },
-    /// `!command` in Twitch chat.
+    /// `!command` in chat.
     ChatCommand {
         command: String,
         aliases: Vec<String>,
@@ -119,15 +119,20 @@ pub enum Trigger {
         /// What to answer a viewer who is still waiting that cooldown out
         /// (`{cooldown_left}` says how long). Blank: say nothing.
         cooldown_reply: String,
+        /// The streamer's chats it runs in (`twitch`, `kick`...). Empty:
+        /// all of them. Extra chats go by what each allows instead.
+        platforms: Vec<String>,
     },
     /// Steps other triggers of the same integration run by name, with a
     /// "Run a block" step. Never starts on its own.
     Block { name: String },
-    /// Any chat message that matches.
+    /// Any chat message that matches, in the streamer's own chats.
     ChatMessage {
         pattern: String,
         mode: MatchMode,
         roles: Roles,
+        /// As for `ChatCommand`.
+        platforms: Vec<String>,
     },
     /// Every `every_ms`, optionally only while OBS is streaming.
     Timer { every_ms: u64, only_live: bool },
@@ -324,10 +329,13 @@ pub enum StepKind {
     /// Add a line to the OBS dock's events list, with the alert the run
     /// showed to replay (see `feed`).
     Dock,
+    /// Light, flash or relabel the phone deck keys that run this
+    /// integration (see `deck`).
+    DeckKey,
 }
 
 impl StepKind {
-    pub const ALL: [StepKind; 28] = [
+    pub const ALL: [StepKind; 29] = [
         StepKind::Discord,
         StepKind::Chat,
         StepKind::Phone,
@@ -356,6 +364,7 @@ impl StepKind {
         StepKind::Channel,
         StepKind::Goal,
         StepKind::Dock,
+        StepKind::DeckKey,
     ];
 
     pub fn id(self) -> &'static str {
@@ -388,6 +397,7 @@ impl StepKind {
             StepKind::Channel => "channel",
             StepKind::Goal => "goal",
             StepKind::Dock => "dock",
+            StepKind::DeckKey => "deck_key",
         }
     }
 
@@ -402,7 +412,7 @@ impl StepKind {
             // A card needs any one of its parts: see `validate_steps`.
             StepKind::Discord => &[("connection", "pick a Discord channel")],
             StepKind::Chat => &[("text", "write the chat message")],
-            StepKind::Phone => &[("text", "write the phone message")],
+            StepKind::Phone => &[("text", "write the push message")],
             StepKind::Http => &[("url", "add the web address")],
             StepKind::Wait => &[("ms", "set how long to wait")],
             StepKind::If => &[
@@ -417,6 +427,7 @@ impl StepKind {
             StepKind::EditText => &[("op", "pick how to change the text")],
             StepKind::Timeline => &[("text", "write the timeline line")],
             StepKind::Dock => &[("text", "write the event's line")],
+            StepKind::DeckKey => &[("action", "pick what the key does")],
             StepKind::Obs => &[("action", "pick what to do in OBS")],
             StepKind::Light => &[
                 ("device", "pick the light or plug"),
@@ -495,6 +506,14 @@ pub fn visit_steps<'a>(steps: &'a [Step], f: &mut dyn FnMut(&'a Step)) {
 }
 
 impl Integration {
+    /// Whether a deck key (phone or Stream Deck) can run it: it starts with
+    /// A button (a shortcut trigger).
+    pub fn has_key_trigger(&self) -> bool {
+        self.handlers
+            .iter()
+            .any(|h| matches!(h.trigger, Trigger::Shortcut { .. }))
+    }
+
     /// Problems that stop it being saved, worded for the dashboard.
     /// Every problem, for switching it on: it must be complete and valid.
     pub fn validate(&self) -> Vec<String> {
@@ -927,6 +946,38 @@ pub fn valid_command(c: &str) -> bool {
         && !c[1..].contains(|ch: char| ch.is_whitespace() || ch == '!')
 }
 
+/// A Deck key step: a known action, a label to show, a fixed color.
+fn deck_key_problems(step: &Step, missing: &mut Vec<String>, errors: &mut Vec<String>) {
+    let action = step.param("action");
+    if !action.is_empty() && !DECK_KEY_ACTIONS.contains(&action) {
+        errors.push(format!("a Deck key step can't \"{action}\""));
+    }
+    if action == "label" && step.param("text").trim().is_empty() {
+        missing.push("write what the key says".to_string());
+    }
+    let color = step.param("color");
+    if !color.is_empty() && !is_deck_color(color) {
+        errors.push("a deck key's color is one of the deck's colors or #rrggbb".to_string());
+    }
+}
+
+/// What a Deck key step can do to its keys.
+pub const DECK_KEY_ACTIONS: &[&str] = &["flash", "light", "off", "label"];
+
+/// The deck's named colors, the same on the phone and in the builder.
+pub const DECK_COLORS: &[&str] = &["cyan", "violet", "amber", "green", "pink", "red"];
+
+/// A named deck color or `#rrggbb`. Never a variable: chat doesn't paint keys.
+pub fn is_deck_color(color: &str) -> bool {
+    if DECK_COLORS.contains(&color) {
+        return true;
+    }
+    let Some(hex) = color.strip_prefix('#') else {
+        return false;
+    };
+    hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn validate_steps(
     steps: &[Step],
     depth: usize,
@@ -1013,6 +1064,9 @@ fn validate_steps(
         }
         if step.kind == StepKind::Call && step.param("block").contains('{') {
             errors.push("a block's name can't use variables".to_string());
+        }
+        if step.kind == StepKind::DeckKey {
+            deck_key_problems(step, missing, errors);
         }
         // Where a program runs, a file is written or a request goes must be
         // fixed by the streamer, never filled in from chat or a web call:
@@ -1214,6 +1268,22 @@ fn roles_json(r: Roles) -> Value {
     ])
 }
 
+/// The known chat platforms listed, each once.
+fn platforms_from_json(v: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in v
+        .and_then(Value::as_array)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(Value::as_str)
+    {
+        if super::chats::PLATFORMS.contains(&p) && !out.iter().any(|o| o == p) {
+            out.push(p.to_string());
+        }
+    }
+    out
+}
+
 fn roles_from_json(v: Option<&Value>) -> Roles {
     match v {
         Some(v) => Roles {
@@ -1253,9 +1323,14 @@ fn trigger_json(t: &Trigger) -> Value {
             roles,
             user_cooldown_ms,
             cooldown_reply,
+            platforms,
         } => json::obj([
             ("type", json::str("chat_command")),
             ("cooldown_reply", json::str(cooldown_reply)),
+            (
+                "platforms",
+                Value::Arr(platforms.iter().map(json::str).collect()),
+            ),
             ("command", json::str(command)),
             (
                 "aliases",
@@ -1271,11 +1346,16 @@ fn trigger_json(t: &Trigger) -> Value {
             pattern,
             mode,
             roles,
+            platforms,
         } => json::obj([
             ("type", json::str("chat_message")),
             ("pattern", json::str(pattern)),
             ("mode", json::str(mode.id())),
             ("roles", roles_json(*roles)),
+            (
+                "platforms",
+                Value::Arr(platforms.iter().map(json::str).collect()),
+            ),
         ]),
         Trigger::Timer {
             every_ms,
@@ -1387,6 +1467,7 @@ fn trigger_from_json(v: &Value) -> Result<Trigger, String> {
             roles: roles_from_json(v.get("roles")),
             user_cooldown_ms: v.u64_or("user_cooldown_ms", 0),
             cooldown_reply: v.str_or("cooldown_reply", "").trim().to_string(),
+            platforms: platforms_from_json(v.get("platforms")),
         }),
         "block" => Ok(Trigger::Block {
             name: v.str_or("name", "").trim().to_string(),
@@ -1395,6 +1476,7 @@ fn trigger_from_json(v: &Value) -> Result<Trigger, String> {
             pattern: v.str_or("pattern", "").to_string(),
             mode: MatchMode::from_id(v.str_or("mode", "")),
             roles: roles_from_json(v.get("roles")),
+            platforms: platforms_from_json(v.get("platforms")),
         }),
         "timer" => Ok(Trigger::Timer {
             every_ms: v.u64_or("every_ms", 0),
@@ -1646,6 +1728,7 @@ mod tests {
                         roles: Roles::MODS,
                         user_cooldown_ms: 30_000,
                         cooldown_reply: "Wait {cooldown_left}.".into(),
+                        platforms: vec![],
                     },
                     steps: vec![Step::new(StepKind::Clip, &[])],
                 },
@@ -1674,6 +1757,7 @@ mod tests {
                 roles,
                 user_cooldown_ms: 0,
                 cooldown_reply: String::new(),
+                platforms: vec![],
             };
             i.handlers[1].steps = vec![Step::new(StepKind::Chat, &[("text", text)])];
             i.validate().iter().any(|e| e.starts_with(says))
@@ -1765,6 +1849,7 @@ mod tests {
             roles: Roles::EVERYONE,
             user_cooldown_ms: 60_000,
             cooldown_reply: "No more {my.coins} for {cooldown_left}. {army.size}".into(),
+            platforms: vec![],
         };
         assert_eq!(user_values_used(&[i]), ["flip_chance", "coin", "coins"]);
         let kept = UserValue::from_json(&json::obj([
@@ -1816,6 +1901,7 @@ mod tests {
             roles: Roles::EVERYONE,
             user_cooldown_ms: 0,
             cooldown_reply: String::new(),
+            platforms: vec![],
         };
         bad.handlers[1].enabled = true;
         let errors = bad.validate();

@@ -87,5 +87,16 @@
         <span id="lan-warn-text"></span>
       </div>
     </section>
+    <section class="sys-section" data-find="phone deck port remembered phones forget mobile">
+      <div class="ic-label">Phone deck</div>
+      <div class="tab-sub">Phones open the deck on this port, over your Wi-Fi. Turn the deck on at the top of the dashboard. Pick another port if something else uses this one or your firewall only lets one through.</div>
+      <div class="sec-row" style="margin-top:12px">
+        <input id="pd-port" class="ic-input mono" type="number" min="1024" max="65535" aria-label="Phone deck port" style="max-width:140px">
+        <button class="ic-btn ic-btn-primary" onclick="phoneDeckSavePort(this)">Save port</button>
+      </div>
+      <div class="ic-label" style="margin-top:16px">Remembered phones</div>
+      <div class="tab-sub" id="pd-known-note">These phones get back in without the code. Changing or turning off the dashboard password forgets them all.</div>
+      <div class="pd-known" id="pd-known"></div>
+    </section>
   </div>
 

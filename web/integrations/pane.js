@@ -113,20 +113,17 @@ function render(){
   const sub = empty ? 'Alerts, chat commands and automations.'
     : `<span class="ig-num" data-tick>${on}</span> of ${d.integrations.length} running`
       + (failing.length ? ` · <span class="ig-num" data-tick>${failing.length}</span> ${failing.length === 1 ? 'needs attention.' : 'need attention.'}` : '.');
-  morph(root, `<div class="ig-pane" data-flip>
-      <div class="tab-head" data-key="head">
-        <div><div class="tab-title">Integrations</div><div class="tab-sub ig-sub">${sub}</div></div>
-        <div class="ig-head-actions">
-          ${empty ? '' : '<button class="ic-btn ic-btn-ghost" data-act="share">Share</button>'}
-          <button class="ic-btn ic-btn-ghost" data-act="values">Your values</button>
-          <button class="ic-btn dest-add-btn" data-act="catalog">${svg('plus')}<span>Add</span></button>
-        </div>
+  const rows = railConnections();
+  morph(root, `<div class="ig-pane${S.rail ? '' : ' rail-off'}" data-flip>
+      ${S.rail ? railHtml(rows, empty) : ''}
+      <div class="ig-main" data-key="main" data-flip>
+        ${headHtml(sub, empty, rows)}
+        <div class="ig-notices" data-key="notices" data-flip>${noticesHtml(failing)}</div>
+        ${empty ? emptyHtml() : `<div class="ig-items" data-key="items-${S.view}" data-flip>${itemsHtml()}</div>`}
+        ${activityHtml()}
       </div>
-      <div class="ig-notices" data-key="notices" data-flip>${noticesHtml(failing)}</div>
-      ${connectionsHtml()}
-      ${empty ? emptyHtml() : toolbarHtml() + `<div class="ig-items" data-key="items-${S.view}" data-flip>${itemsHtml()}</div>`}
-      ${activityHtml()}
     </div>`);
+  placeRailInd(root);
   if (typeof fitPaneCard === 'function') fitPaneCard();
 }
 
@@ -148,22 +145,152 @@ function noticesHtml(failing){
       <span class="ig-notice-text">Twitch needs your OK before InstantClone hears <b>${esc(twitchNouns(consent))}</b>: your login is from before these events.</span>
       <button class="ic-btn ic-btn-ghost ig-small" data-act="conn" data-tab="twitch">Allow</button></div>`);
   }
-  failing.slice(0, 2).forEach(i => {
-    const rec = (d.activity || []).find(r => r.integration_id === i.id && r.status === 'failed');
-    const step = rec && rec.steps.find(s => s.status === 'failed');
-    out.push(`<div class="lan-warn ig-notice" data-key="n-${esc(i.id)}"><span class="lw-ic">⚠</span>
-      <span class="ig-notice-text"><b translate="no">${esc(i.name)}</b> ${step ? 'failed: ' + esc(step.detail) : 'is failing'}. Nothing else is affected.</span>
-      <button class="ic-btn ic-btn-ghost ig-small" data-act="edit" data-id="${esc(i.id)}">Fix</button></div>`);
-  });
+  failing.map(i => ({i, rec:lastFailure(i.id)}))
+    .filter(n => !S.noticesClosed.has(noticeKey(n.i, n.rec)))
+    .slice(0, 2)
+    .forEach(({i, rec}) => {
+      const step = rec && rec.steps.find(s => s.status === 'failed');
+      out.push(`<div class="lan-warn ig-notice" data-key="n-${esc(i.id)}"><span class="lw-ic">⚠</span>
+        <span class="ig-notice-text"><b translate="no">${esc(i.name)}</b> ${step ? 'failed: ' + esc(step.detail) : 'is failing'}. Nothing else is affected.</span>
+        <button class="ic-btn ic-btn-ghost ig-small" data-act="edit" data-id="${esc(i.id)}">Fix</button>
+        <button class="ig-notice-x" type="button" data-act="notice-x" data-k="${esc(noticeKey(i, rec))}"
+          title="Dismiss until it fails again" aria-label="Dismiss until it fails again">✕</button></div>`);
+    });
   return out.join('');
 }
 
-function connectionsHtml(){
-  const pills = CONNECTIONS.map(([id, , name]) => {
+const lastFailure = id => (S.data.activity || []).find(r => r.integration_id === id && r.status === 'failed');
+
+// One failure: the integration and when its last failed run was, so a
+// closed notice comes back on the next failure. Without that run in the
+// activity, its count of failures in a row stands in.
+function noticeKey(i, rec){
+  const st = stat(i);
+  return `${i.id}@${rec ? rec.at_ms : 'n' + (st ? st.failing : 0)}`;
+}
+
+// Closes a failure notice. Only the failures still showing are kept, so the
+// stored list never grows.
+function closeNotice(key){
+  S.noticesClosed.add(key);
+  const live = new Set(S.data.integrations.filter(i => cardInfo(i).failing).map(i => noticeKey(i, lastFailure(i.id))));
+  S.noticesClosed = new Set([...S.noticesClosed].filter(k => live.has(k)));
+  store.set('ig-notices-closed', [...S.noticesClosed].join(','));
+  render();
+}
+
+// ---------------------------------------------------------------- the rail
+
+// The panel button, and "[" anywhere on the tab while nothing is typed in.
+function toggleRail(){
+  S.rail = !S.rail;
+  store.set('ig-rail', S.rail ? 'on' : 'off');
+  render();
+}
+document.addEventListener('keydown', e => {
+  if (e.key !== '[' || e.ctrlKey || e.metaKey || e.altKey || !S.visible || !S.data) return;
+  if (e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (document.querySelector('.ic-modal:not([hidden])')) return;
+  e.preventDefault();
+  toggleRail();
+});
+
+// The filters, in the rail's Show group: [id, label].
+const FILTERS = [['all', 'All'], ['alerts', 'Alerts'], ['chat', 'Chat'], ['auto', 'Automation'], ['own', 'Your own']];
+
+// Every connection, the two decks among them, as the rail lists them: in
+// use first, then what isn't set up yet, one line each. The decks' cards
+// live on the dashboard (phone-deck.js, stream-deck.js), which says how
+// they stand through deckRows().
+// A deck's row opens its card (act 'deck'); the others, their connection.
+function railConnections(){
+  const rows = CONNECTIONS.map(([id, icon, name]) => {
     const [cls, words] = connState(id);
-    return `<button class="ic-pill ${cls}" data-act="conn" data-tab="${id}"><span class="dot"></span><span class="ic-pill-k">${name}</span><span class="ic-pill-v">${esc(words)}</span></button>`;
-  }).join('');
-  return `<div class="ig-conns" data-key="conns"><span class="ic-label">Connections</span>${pills}</div>`;
+    return {act:'conn', id, icon, name, cls, words};
+  });
+  const decks = typeof deckRows === 'function' ? deckRows() : [];
+  const deckIcon = {pd:'phone', sd:'deck'};
+  decks.forEach(d => rows.push({act:'deck', id:d.id, icon:deckIcon[d.id], name:d.name, cls:d.cls, words:d.words}));
+  const later = c => c.cls === 'todo' ? 1 : 0;
+  return rows.sort((a, b) => later(a) - later(b));
+}
+
+const railClass = cls => `ig-rail-row${cls ? ' ' + cls : ''}`;
+
+// A group's title, which folds it. Folded, it says in a word what it holds.
+function railHead(id, label, summary){
+  const open = !S.railFolded.has(id);
+  return `<button class="ig-rail-h" type="button" data-key="h" data-act="rail-fold" data-g="${id}" aria-expanded="${open}">
+    <span class="ic-label">${label}</span>${open || !summary ? '' : `<span class="ig-rail-sum">${summary}</span>`}${svg('chev', ' class="ig-rail-chev"')}</button>`;
+}
+
+// Connections folded: one icon each, its dot saying how it stands.
+function railIconsHtml(rows){
+  return `<div class="ig-rail-icons" data-key="icons">${rows.map(c => `<button class="ig-rail-icon ${c.cls}" type="button" data-act="${c.act}" data-tab="${c.id}" title="${c.name}" aria-label="${c.name}">
+    ${svg(c.icon)}<i class="ig-rail-dot"></i></button>`).join('')}</div>`;
+}
+
+// Connections, then (once there are integrations) the filters and the
+// folders. Hidden with the button in the header, remembered in this browser;
+// each group folds on its own, and the panel scrolls apart from the page.
+function railHtml(rows, empty){
+  const conns = S.railFolded.has('conns') ? railIconsHtml(rows) : rows.map(c => `<button class="${railClass(c.cls)}" type="button" data-key="c-${c.id}" data-act="${c.act}" data-tab="${c.id}">
+    <i class="ig-rail-dot"></i><span class="ig-rail-k">${c.name}</span><span class="ig-rail-v">${esc(c.words)}</span></button>`).join('');
+  const counts = filterCounts();
+  const shows = FILTERS.map(([id, label]) => `<button class="${railClass(S.filter === id ? 'on' : '')}" type="button" data-key="f-${id}" data-act="filter" data-f="${id}" aria-pressed="${S.filter === id}">
+    <span class="ig-rail-k">${label}</span><span class="ig-rail-v" data-tick>${counts[id] || 0}</span></button>`).join('');
+  const folders = folderNames().map(f => `<button class="ig-rail-row" type="button" data-key="d-${esc(f)}" data-act="folder-go" data-folder="${esc(f)}">
+    ${svg('folder', ' class="ig-rail-ic"')}<span class="ig-rail-k" translate="no">${esc(f)}</span>
+    <span class="ig-rail-v" data-tick>${S.data.integrations.filter(i => i.folder === f).length}</span></button>`).join('');
+  const add = `<button class="ig-rail-row add" type="button" data-key="add" data-act="folder-new" title="New folder, then drag integrations into it">
+    ${svg('plus', ' class="ig-rail-ic"')}<span class="ig-rail-k">New folder</span></button>`;
+  const shown = FILTERS.find(([id]) => id === S.filter) || FILTERS[0];
+  const nFolders = folderNames().length;
+  // Groups slide when one above folds; a group's own rows fade in and out
+  // while its height follows (morph: data-flip, data-autoh).
+  const group = (id, cls, inner) => `<div class="ig-rail-g ${cls}" data-key="g-${id}" data-flip data-autoh>${inner}</div>`;
+  const ind = '<span class="ig-rail-ind" data-key="ind" data-keep-style aria-hidden="true"></span>';
+  return `<aside class="ig-rail" data-key="rail" data-flip aria-label="Connections, filters and folders">
+    ${group('conns', 'ig-conns', railHead('conns', 'Connections', '') + conns)}
+    ${empty ? '' : group('shows', 'ig-shows', railHead('shows', 'Show', shown[1]) + (S.railFolded.has('shows') ? '' : ind + shows))
+      + group('folders', 'ig-rail-folders', railHead('folders', 'Folders', `<span data-tick>${nFolders}</span>`) + (S.railFolded.has('folders') ? '' : folders + add))}
+  </aside>`;
+}
+
+// The active filter's highlight glides to it instead of jumping. Placed
+// once without the glide, so it never flies in from the top; --go turns
+// the glide on in its style, which redraws keep (data-keep-style).
+function placeRailInd(root){
+  const ind = root.querySelector('.ig-rail-ind');
+  const on = root.querySelector('.ig-shows .ig-rail-row.on');
+  if (!ind) return;
+  if (!on){ ind.style.opacity = '0'; return; }
+  ind.style.transform = `translateY(${on.offsetTop}px)`;
+  ind.style.height = on.offsetHeight + 'px';
+  ind.style.opacity = '1';
+  if (!ind.style.getPropertyValue('--go')) requestAnimationFrame(() => ind.style.setProperty('--go', '1'));
+}
+
+// One line: the rail's button, the title and its count, search, views and
+// the actions. With the rail hidden, a filter in use shows here instead, so
+// a short list always says why, and a connection that needs a look marks
+// the button.
+function headHtml(sub, empty, rows){
+  const tip = S.rail ? 'Hide the side panel ([)' : 'Show the side panel ([)';
+  const warn = !S.rail && rows.some(c => c.cls === 'warn');
+  const filter = FILTERS.find(([id]) => id === S.filter);
+  const chip = !S.rail && S.filter !== 'all' && filter
+    ? `<button class="ic-pill ig-filter-chip" data-act="filter" data-f="all" title="Show all">${filter[1]}${svg('x')}</button>` : '';
+  return `<div class="tab-head ig-head" data-key="head">
+      <button class="ic-btn-tiny ig-rail-btn${warn ? ' warn' : ''}" data-act="rail" aria-expanded="${S.rail}" aria-label="${tip}" title="${tip}">${svg('sidebar')}</button>
+      <div class="ig-head-t"><div class="tab-title">Integrations</div><div class="tab-sub ig-sub">${sub}</div></div>
+      ${chip}${empty ? '' : searchHtml() + viewsHtml()}
+      <div class="ig-head-actions">
+        ${empty ? '' : '<button class="ic-btn ic-btn-ghost" data-act="share">Share</button>'}
+        <button class="ic-btn ic-btn-ghost" data-act="values">Your values</button>
+        <button class="ic-btn dest-add-btn" data-act="catalog">${svg('plus')}<span>Add</span></button>
+      </div>
+    </div>`;
 }
 // Whether an integration talks to OBS: a scene trigger or an OBS step,
 // switched on. Mirrors Engine::update_obs_want.
@@ -180,28 +307,39 @@ function hasStepOn(h, type){
   return found;
 }
 
-function toolbarHtml(){
+function filterCounts(){
   const counts = {all:S.data.integrations.length};
   S.data.integrations.forEach(i => { const c = categoryOf(i); counts[c] = (counts[c] || 0) + 1; });
-  const tab = (id, label) => `<button class="sub-tab${S.filter === id ? ' on' : ''}" role="tab" aria-selected="${S.filter === id}"
-    data-act="filter" data-f="${id}">${label} <span class="ig-count" data-tick>${counts[id] || 0}</span></button>`;
+  return counts;
+}
+
+function searchHtml(){
+  return `<input class="ic-input ig-search" id="ig-search" type="search" placeholder="Search" aria-label="Search integrations" value="${esc(S.search)}" autocomplete="off">`;
+}
+
+function viewsHtml(){
   const view = (id, icon, label) => `<button class="sub-tab${S.view === id ? ' on' : ''}" data-act="view" data-v="${id}" aria-label="${label}" aria-pressed="${S.view === id}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icon}"/></svg></button>`;
-  return `<div class="ig-toolbar" data-key="toolbar">
-    <div class="sub-tabs ig-seg" role="tablist">
-      ${tab('all', 'All')}${tab('alerts', 'Alerts')}${tab('chat', 'Chat')}${tab('auto', 'Automation')}${tab('own', 'Your own')}${SEG_IND}
-    </div>
-    <input class="ic-input ig-search" id="ig-search" type="search" placeholder="Search" aria-label="Search integrations" value="${esc(S.search)}" autocomplete="off">
-    <button class="ic-btn ic-btn-ghost ig-small ig-new-folder" data-act="folder-new" aria-label="New folder" title="New folder, then drag integrations into it">${svg('folder', ' class="ig-btn-ic"')}<span>New folder</span></button>
-    <div class="sub-tabs ig-seg ig-views">
+  return `<div class="sub-tabs ig-seg ig-views">
       ${view('grid', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', 'Grid')}${view('list', 'M4 6h16M4 12h16M4 18h16', 'List')}${SEG_IND}
-    </div>
-  </div>`;
+    </div>`;
+}
+
+// What an empty list says: the search that found nothing, or the kind
+// shown, with where to get some.
+const NONE_YET = {alerts:'No alerts yet.', chat:'No chat integrations yet.', auto:'No automations yet.', own:'Nothing of your own yet.'};
+function noneHtml(){
+  if (S.search) return `<div class="ig-none" data-key="none">Nothing matches "${esc(S.search)}".</div>`;
+  const say = NONE_YET[S.filter];
+  if (!say) return '<div class="ig-none" data-key="none">Nothing here yet.</div>';
+  const go = S.filter === 'own' ? '<button class="ic-btn ic-btn-ghost ig-small" data-act="build">Build your own</button>'
+    : `<button class="ic-btn ic-btn-ghost ig-small" data-act="catalog" data-cat="${S.filter}">Find some in the catalog</button>`;
+  return `<div class="ig-none" data-key="none"><span>${say}</span>${go}<button class="ig-none-all" data-act="filter" data-f="all">Show all</button></div>`;
 }
 
 function itemsHtml(){
   const items = visibleIntegrations();
-  const none = items.length ? '' : `<div class="ig-none" data-key="none">Nothing here${S.search ? ' matches "' + esc(S.search) + '"' : ' yet'}.</div>`;
+  const none = items.length ? '' : noneHtml();
   const draw = S.view === 'grid' ? gridHtml : listHtml;
   const folders = folderNames();
   // Shown while a card is dragged: drop it here for a folder of its own.

@@ -207,6 +207,36 @@ pub struct Settings {
     /// During Twitch Shared Chat, messages from the partner channels'
     /// viewers trigger chat integrations too. Off: only this channel's.
     pub twitch_shared_chat: bool,
+    /// Phone deck: the port its page is served on, at this PC's network
+    /// address, while it is on (see `crate::phone`).
+    pub phone_port: u16,
+    /// The phone deck stays on across streams and restarts. Set when a
+    /// phone is remembered; switching the deck off clears it.
+    pub phone_stay_on: bool,
+    /// The phone deck's layout, as `phone::deck::sanitize` keeps it. Empty
+    /// until a deck is made.
+    pub phone_deck: String,
+    /// Phones remembered with the dashboard password.
+    pub phone_devices: Vec<PhoneDevice>,
+    /// The chats InstantClone reads besides Twitch's, as
+    /// `integrations::chats::sanitize` keeps them. Empty: none.
+    pub chats: String,
+}
+
+/// Where the phone deck is served unless the user picks another port.
+pub const DEFAULT_PHONE_PORT: u16 = 7801;
+/// Most phones remembered at once.
+pub const MAX_PHONE_DEVICES: usize = 16;
+
+/// A phone remembered with the dashboard password: it opens the deck
+/// without a code. Only a hash of its secret is kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhoneDevice {
+    pub id: String,
+    pub name: String,
+    /// SHA-256 (hex) of the phone's cookie.
+    pub token_hash: String,
+    pub added_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -807,7 +837,7 @@ impl Settings {
                 f,
                 "connection.discord.{}={}",
                 one_line(&c.id),
-                one_line(&v.to_json())
+                sealed(&v.to_json())
             )?;
         }
         if self.phone != PhoneConnection::default() {
@@ -815,7 +845,7 @@ impl Settings {
                 ("server", json::str(&self.phone.server)),
                 ("topic", json::str(&self.phone.topic)),
             ]);
-            writeln!(f, "connection.phone={}", one_line(&v.to_json()))?;
+            writeln!(f, "connection.phone={}", sealed(&v.to_json()))?;
         }
         if self.alerts_look != Default::default() {
             let look = self.alerts_look.to_json().to_json();
@@ -857,6 +887,58 @@ impl Settings {
     /// whole config: the other integrations and settings still load.
     /// One `integration_value.<name>=<json>` line. A broken or repeated
     /// one is skipped, like a broken integration.
+    /// The phone deck's lines: its port, whether it stays on, its layout
+    /// and the remembered phones, each written only when set.
+    fn write_phone_lines(&self, f: &mut impl Write) -> io::Result<()> {
+        if self.phone_port != DEFAULT_PHONE_PORT {
+            writeln!(f, "phone_port={}", self.phone_port)?;
+        }
+        if self.phone_stay_on {
+            writeln!(f, "phone_stay_on=true")?;
+        }
+        if !self.phone_deck.is_empty() {
+            writeln!(f, "phone_deck={}", one_line(&self.phone_deck))?;
+        }
+        if !self.chats.is_empty() {
+            writeln!(f, "chats={}", one_line(&self.chats))?;
+        }
+        for d in &self.phone_devices {
+            let v = json::obj([
+                ("name", json::str(&d.name)),
+                ("token_hash", json::str(&d.token_hash)),
+                ("added_ms", json::Value::Num(d.added_ms as f64)),
+            ]);
+            writeln!(
+                f,
+                "phone_device.{}={}",
+                one_line(&d.id),
+                one_line(&v.to_json())
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A `phone_device.<id>=<json>` line. The hash goes into a lookup only,
+    /// but one that isn't 64 hex digits can never match, so it is dropped.
+    fn load_phone_device(&mut self, id: &str, value: &str) {
+        let Ok(v) = json::parse(value) else {
+            return;
+        };
+        let token_hash = v.str_or("token_hash", "");
+        let id_ok = !id.is_empty() && id.len() <= 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        let hash_ok = token_hash.len() == 64 && token_hash.bytes().all(|b| b.is_ascii_hexdigit());
+        let fits = self.phone_devices.len() < MAX_PHONE_DEVICES
+            && !self.phone_devices.iter().any(|d| d.id == id);
+        if id_ok && hash_ok && fits {
+            self.phone_devices.push(PhoneDevice {
+                id: id.to_string(),
+                name: v.str_or("name", "Phone").chars().take(60).collect(),
+                token_hash: token_hash.to_string(),
+                added_ms: v.u64_or("added_ms", 0),
+            });
+        }
+    }
+
     /// A `goal.<id>=<json>` line. One that doesn't read, or repeats an
     /// id, is left out.
     fn load_goal(&mut self, value: &str) {
@@ -1060,6 +1142,11 @@ impl Settings {
             integrations_migrated: false,
             twitch_client_id: String::new(),
             twitch_shared_chat: false,
+            phone_port: DEFAULT_PHONE_PORT,
+            phone_stay_on: false,
+            phone_deck: String::new(),
+            phone_devices: Vec::new(),
+            chats: String::new(),
         }
     }
 
@@ -1080,7 +1167,9 @@ impl Settings {
                 continue;
             }
             if let Some((k, v)) = line.split_once('=') {
-                s.apply_field(k.trim(), v.trim());
+                // Sealed secrets (crate::secret) open here; one that can't be
+                // opened reads as empty, and startup tells the user.
+                s.apply_field(k.trim(), &crate::secret::open(v.trim()).unwrap_or_default());
             }
         }
         // Defensive: drop empty-name profiles (hand-edit error tolerance).
@@ -1186,8 +1275,11 @@ impl Settings {
     ) -> io::Result<StartupConfig> {
         let mut attempt = 1;
         let error = loop {
+            let unreadable_before = crate::secret::unreadable_count();
             match load(path) {
-                Ok(settings) => return Ok(StartupConfig::loaded(settings)),
+                Ok(settings) => {
+                    return Ok(StartupConfig::opened(path, settings, unreadable_before))
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     let settings = Self::defaults().with_smart_defaults();
                     let _ = settings.save(path);
@@ -1290,19 +1382,19 @@ impl Settings {
         writeln!(
             f,
             "stream_key={}",
-            one_line(mirror.map(|d| d.stream_key.as_str()).unwrap_or(""))
+            sealed(mirror.map(|d| d.stream_key.as_str()).unwrap_or(""))
         )?;
         writeln!(
             f,
             "custom_egress_url={}",
-            one_line(mirror.map(|d| d.custom_egress_url.as_str()).unwrap_or(""))
+            sealed(mirror.map(|d| d.custom_egress_url.as_str()).unwrap_or(""))
         )?;
         writeln!(f, "ingest_port={}", self.ingest_port)?;
         writeln!(f, "ingest_bind_all={}", self.ingest_bind_all)?;
         // Secret: only written when set, so a default install's config never
         // carries an empty key line and a downgrade stays clean.
         if !self.ingest_key.is_empty() {
-            writeln!(f, "ingest_key={}", one_line(&self.ingest_key))?;
+            writeln!(f, "ingest_key={}", sealed(&self.ingest_key))?;
         }
         writeln!(f, "web_port={}", self.web_port)?;
         writeln!(f, "web_bind_all={}", self.web_bind_all)?;
@@ -1316,7 +1408,7 @@ impl Settings {
             )?;
         }
         if !self.dock_token.is_empty() {
-            writeln!(f, "dock_token={}", self.dock_token)?;
+            writeln!(f, "dock_token={}", sealed(&self.dock_token))?;
         }
         writeln!(f, "buffer_mb={}", self.buffer_mb)?;
         writeln!(
@@ -1329,7 +1421,7 @@ impl Settings {
         writeln!(
             f,
             "discord_webhook_url={}",
-            one_line(&self.discord_webhook_url)
+            sealed(&self.discord_webhook_url)
         )?;
         writeln!(
             f,
@@ -1402,6 +1494,7 @@ impl Settings {
         if self.twitch_shared_chat {
             writeln!(f, "twitch_shared_chat=true")?;
         }
+        self.write_phone_lines(&mut f)?;
         // MIDI bindings, same only-when-bound rule.
         if !self.midi_device.is_empty() {
             writeln!(f, "midi_device={}", one_line(&self.midi_device))?;
@@ -1424,17 +1517,12 @@ impl Settings {
             writeln!(f, "destination.{}.name={}", i, one_line(&d.name))?;
             writeln!(f, "destination.{}.enabled={}", i, d.enabled)?;
             writeln!(f, "destination.{}.platform={}", i, one_line(&d.platform))?;
-            writeln!(
-                f,
-                "destination.{}.stream_key={}",
-                i,
-                one_line(&d.stream_key)
-            )?;
+            writeln!(f, "destination.{}.stream_key={}", i, sealed(&d.stream_key))?;
             writeln!(
                 f,
                 "destination.{}.custom_egress_url={}",
                 i,
-                one_line(&d.custom_egress_url)
+                sealed(&d.custom_egress_url)
             )?;
             // one_line, like every other free-text field here: these two are
             // written into a newline-delimited config file that is parsed back
@@ -1565,6 +1653,17 @@ impl Settings {
             "midi_device" => self.midi_device = sanitize_device_name(value),
             "twitch_client_id" => self.twitch_client_id = value.trim().to_string(),
             "twitch_shared_chat" => self.twitch_shared_chat = value == "true",
+            "phone_port" => {
+                if let Ok(port) = value.parse::<u16>() {
+                    self.phone_port = port.max(1);
+                }
+            }
+            "phone_stay_on" => self.phone_stay_on = value == "true",
+            "phone_deck" => self.phone_deck = value.into(),
+            "chats" => self.chats = value.into(),
+            k if k.starts_with("phone_device.") => {
+                self.load_phone_device(&k["phone_device.".len()..], value)
+            }
             // midi.<action>=<signature>. `set` validates and drops anything
             // malformed, so a hand-edited config can't load a bad signature.
             k if k.starts_with("midi.") => {
@@ -2279,6 +2378,11 @@ fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// A secret's value for the settings file: one line, sealed (crate::secret).
+fn sealed(s: &str) -> String {
+    crate::secret::seal(&one_line(s))
+}
+
 pub(crate) fn json_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -2321,6 +2425,27 @@ impl StartupConfig {
             may_save: true,
             notice: None,
         }
+    }
+
+    /// Settings read at startup. When sealed secrets in the file can't be
+    /// opened (it was made on another PC or Windows account), a copy of the
+    /// file is kept and the user is told what to enter again.
+    fn opened(path: &Path, settings: Settings, unreadable_before: usize) -> Self {
+        let mut loaded = Self::loaded(settings);
+        if crate::secret::unreadable_count() == unreadable_before {
+            return loaded;
+        }
+        let copy = match copy_aside(path, "sealed") {
+            Ok(copy) => format!("A copy of the old file was saved as:\n{}", copy.display()),
+            Err(e) => format!("A copy of the old file could not be saved: {e}"),
+        };
+        loaded.notice = Some(format!(
+            "Some keys in your settings were encrypted on another PC or Windows account, \
+             so InstantClone can't read them here.\n\nEnter them again: stream keys, \
+             custom server addresses, Discord webhooks, the push alert topic and the access \
+             keys.\n\n{copy}"
+        ));
+        loaded
     }
 }
 
@@ -3402,6 +3527,65 @@ mod tests {
         assert!(written, "a fresh install writes its config file");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn secrets_are_sealed_on_disk_and_read_back() {
+        let (_scratch, path) = scratch_config("sealed");
+        let mut s = Settings::defaults();
+        s.destinations = vec![test_destination("a", "twitch", "live_SECRET_KEY_1")];
+        s.ingest_key = "INGEST_SECRET_2".into();
+        s.dock_token = "d0c5ec3e7d0c5ec3".into();
+        s.phone.topic = "TOPIC_SECRET_4".into();
+        s.save(&path).expect("save");
+        let text = fs::read_to_string(&path).unwrap();
+        for plain in [
+            "SECRET_KEY_1",
+            "INGEST_SECRET_2",
+            "d0c5ec3e7d0c5ec3",
+            "TOPIC_SECRET_4",
+        ] {
+            assert!(!text.contains(plain), "{plain} written in the clear");
+        }
+        assert!(text.contains("destination.0.stream_key=dpapi:"));
+        let back = Settings::load(&path).expect("load");
+        assert_eq!(back.destinations[0].stream_key, "live_SECRET_KEY_1");
+        assert_eq!(back.ingest_key, "INGEST_SECRET_2");
+        assert_eq!(back.dock_token, "d0c5ec3e7d0c5ec3");
+        assert_eq!(back.phone.topic, "TOPIC_SECRET_4");
+    }
+
+    #[test]
+    fn keys_sealed_elsewhere_start_with_a_notice_and_a_copy() {
+        // A file from another PC: its sealed key can't be opened here.
+        let (_scratch, path) = scratch_config("foreign");
+        fs::write(
+            &path,
+            "configured=true\ndestination.0.id=a\ndestination.0.platform=twitch\n\
+             destination.0.enabled=true\ndestination.0.stream_key=dpapi:AAAA\n",
+        )
+        .unwrap();
+        let startup = Settings::load_for_startup(&path).expect("load");
+        assert!(startup.may_save);
+        assert_eq!(startup.settings.destinations[0].stream_key, "");
+        let notice = startup.notice.expect("the user is told");
+        assert!(notice.contains("another PC"), "{notice}");
+        let copy = path.with_file_name("instantclone.cfg.sealed");
+        assert!(fs::read_to_string(copy).unwrap().contains("dpapi:AAAA"));
+    }
+
+    #[test]
+    fn plain_keys_from_older_versions_still_load() {
+        let (_scratch, path) = scratch_config("plain");
+        fs::write(
+            &path,
+            "destination.0.id=a\ndestination.0.stream_key=live_plain\n",
+        )
+        .unwrap();
+        let startup = Settings::load_for_startup(&path).expect("load");
+        assert!(startup.notice.is_none());
+        assert_eq!(startup.settings.destinations[0].stream_key, "live_plain");
+    }
+
     /// Stand-in for a file another process holds open: every read fails
     /// with something other than NotFound.
     fn locked_read(_: &Path) -> io::Result<Settings> {
@@ -4151,6 +4335,16 @@ Name@x"
             integrations_migrated: true,
             twitch_client_id: "abcdefghij0123456789klmnopqrst".into(),
             twitch_shared_chat: true,
+            phone_port: 7820,
+            phone_stay_on: true,
+            phone_deck: r#"{"v":1,"tabs":[{"id":"live","name":"Live","tiles":[]}]}"#.into(),
+            phone_devices: vec![PhoneDevice {
+                id: "a1b2c3d4".into(),
+                name: "iPhone, Safari".into(),
+                token_hash: "ab".repeat(32),
+                added_ms: 1_700_000_000_000,
+            }],
+            chats: r#"{"v":1,"kick":"nightowl"}"#.into(),
         }
     }
 

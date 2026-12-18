@@ -12,8 +12,9 @@ function takeTurns(list){
 }
 const Catalog = {
   cat:'rec', added:null, query:'',
-  open(){
-    this.cat = 'rec';
+  // `cat`: the category to open on (none: Recommended).
+  open(cat){
+    this.cat = cat || 'rec';
     this.added = null;
     this.query = '';
     this.reopen();
@@ -230,7 +231,7 @@ function needsHtml(needs){
       case 'discord': return c.discord.length ? ['ok', 'Discord'] : ['miss', 'Discord channel', 'You add it right after adding this'];
       case 'twitch': return t.main.login ? ['ok', 'Twitch'] : t.available ? ['miss', 'Twitch', 'Connect it in Connections']
         : ['miss', 'Twitch (set up first)', 'This copy has no Twitch login app yet: System › Twitch login app'];
-      case 'phone': return c.phone.topic ? ['ok', 'Phone'] : ['miss', 'Phone', 'Connect it in Connections'];
+      case 'phone': return c.phone.topic ? ['ok', 'Push alerts'] : ['miss', 'Push alerts', 'Connect it in Connections'];
       case 'web': return ['', 'An address', 'You paste the address it sends to'];
       case 'light': return ['', 'A light on your network', 'You pick it after adding: WiZ, LIFX, Govee, Yeelight, Kasa, Shelly or WLED'];
       case 'file': return ['', 'A file', 'You pick the file it writes'];

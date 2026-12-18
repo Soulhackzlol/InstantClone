@@ -107,6 +107,7 @@ Ctrl+↑, Ctrl+↓
 Custom…
 DELETE
 DETAILS
+DECK
 DOCK
 Del
 Delay
@@ -379,3 +380,12 @@ layout must be single-line json
 too many saved docks
 Content-Type
 textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="url"]
+Elgato Stream Deck
+Ajazz / Mirabox Stream Dock
+IC
+/chat
+/chat?view=stream
+@yourname
+luna_plays, nightowl
+twitch.tv/name, kick.com/name, youtube.com/@name
+TikTok

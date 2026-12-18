@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>InstantClone chat</title>
+<script src="/i18n.js"></script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* Every chat InstantClone reads, in one view. The same page is an OBS dock
+   (?view=dock, the default), a window on the PC (?view=popout) and a
+   browser source on stream (?view=stream: see-through, your own chats).
+   Each view keeps its own filters and text size. Tokens as the dock's. */
+:root{
+  --bg:#07080a;--bg-2:#0c0e12;--surface:#11141a;--surface-2:#171b22;--surface-3:#1f242d;
+  --line:rgba(255,255,255,.10);--line-2:rgba(255,255,255,.18);
+  --fg:oklch(0.97 0.005 230);--fg-2:oklch(0.80 0.012 230);--fg-3:oklch(0.62 0.015 230);--fg-4:oklch(0.50 0.018 230);
+  --accent:#5ac8fa;--accent-ink:#04121c;
+  --live:oklch(0.78 0.18 145);--warn:oklch(0.80 0.17 65);--danger:oklch(0.72 0.21 25);
+  --ease-out:cubic-bezier(.2,.7,.2,1);
+  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",sans-serif;
+}
+*{box-sizing:border-box}
+html{color-scheme:dark}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:13px;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+button{font-family:inherit}
+[hidden]{display:none!important}
+.app{display:flex;flex-direction:column;height:100%}
+
+/* top: one pill per chat (tap hides its lines here), then the settings */
+.top{flex:none;display:flex;align-items:center;gap:6px;padding:8px 8px 6px;border-bottom:1px solid var(--line)}
+.pills{flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.pills::-webkit-scrollbar{display:none}
+.pill{appearance:none;flex:none;position:relative;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--fg-2);font-size:12px;font-weight:600;cursor:pointer;
+  transition:background .2s,border-color .2s,color .2s,transform .12s var(--ease-out)}
+.pill:active{transform:scale(.95)}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--pc)}
+.pill.off{background:transparent;color:var(--fg-4);border-style:dashed}
+.pill.off i{background:transparent;box-shadow:inset 0 0 0 1.5px var(--pc)}
+.pill.warn::after{content:'';position:absolute;top:-2px;right:-2px;width:8px;height:8px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}
+.pill small{font-size:11px;color:var(--fg-3);font-weight:600}
+.gear{appearance:none;flex:none;width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--fg-3);
+  display:grid;place-items:center;cursor:pointer;transition:color .2s,background .2s}
+.gear:hover,.gear[aria-expanded="true"]{color:var(--fg);background:var(--surface-3)}
+.gear svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* settings sheet, under the top bar */
+.sheet{flex:none;display:grid;gap:10px;padding:10px 10px 12px;border-bottom:1px solid var(--line);background:var(--bg-2);animation:drop .18s var(--ease-out)}
+@keyframes drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--fg-2)}
+.seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--line)}
+.seg button{appearance:none;border:0;background:transparent;color:var(--fg-3);font-size:12px;font-weight:600;padding:4px 9px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--surface-3);color:var(--fg)}
+.sw{appearance:none;width:34px;height:20px;border-radius:999px;border:1px solid var(--line-2);background:var(--surface-3);position:relative;cursor:pointer;flex:none;transition:background .2s}
+.sw::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--fg-3);transition:transform .2s var(--ease-out),background .2s}
+.sw[aria-checked="true"]{background:color-mix(in oklch,var(--accent) 45%,var(--surface-3))}
+.sw[aria-checked="true"]::after{transform:translateX(14px);background:var(--fg)}
+
+/* the chat */
+.list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:6px 10px 10px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.cm{position:relative;font-size:13.5px;line-height:1.4;padding:3px 0;overflow-wrap:anywhere;color:var(--fg-2)}
+.cm.in{animation:in .18s var(--ease-out)}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.dn-compact .cm{font-size:12px;padding:1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dn-large .cm{font-size:16px;padding:5px 0}
+.cm b{font-weight:700;color:oklch(0.8 0.12 var(--nh,220))}
+.r-broadcaster{--rc:var(--danger)}.r-mod{--rc:var(--live)}.r-vip{--rc:oklch(0.76 0.17 350)}.r-sub{--rc:oklch(0.74 0.16 295)}
+.cm-v{font-style:normal;color:var(--fg-4);font-size:.86em;margin-left:4px;display:inline-block;max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.p-twitch{--pc:#a970ff}.p-kick{--pc:#53fc18}.p-youtube{--pc:#ff4e45}.p-tiktok{--pc:#25f4ee}.p-none{--pc:var(--fg-3)}
+/* Platform and role marks: each a glyph, cut from its color. */
+.cm-p{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;background:var(--pc,var(--fg-3));
+  -webkit-mask:var(--pm) center/contain no-repeat;mask:var(--pm) center/contain no-repeat}
+.p-twitch{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4.3 3 3 6.4V19h4.4v2.4h2.4L12.2 19h3.6l4.9-4.9V3zm14.8 10.4-2.8 2.8h-4.4l-2.4 2.4v-2.4H5.8V4.6h13.3zM15.2 7.3h1.6v4.8h-1.6zm-4.4 0h1.6v4.8h-1.6z'/%3E%3C/svg%3E")}
+.p-kick{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 3h5v5h2V6h2V4h2V3h5v6h-2v2h-2v2h2v2h2v6h-5v-1h-2v-2h-2v-2H9v5H4z'/%3E%3C/svg%3E")}
+.p-youtube{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12c0 1.7.1 3.3.4 4.8a2.5 2.5 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.3-1.5.4-3.1.4-4.8s-.1-3.3-.4-4.8zM10 15.1V8.9l5.3 3.1z'/%3E%3C/svg%3E")}
+.p-tiktok{--pm:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z'/%3E%3C/svg%3E")}
+.cm:not(.r-none) b::before{content:'';display:inline-block;width:11px;height:11px;margin-right:5px;vertical-align:-1px;background:var(--rc);
+  -webkit-mask:var(--ri) center/contain no-repeat;mask:var(--ri) center/contain no-repeat}
+.r-broadcaster{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 7.5A1.5 1.5 0 0 1 3.5 6h10A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 2 16.5zM16 10.2l5-3v9.6l-5-3z'/%3E%3C/svg%3E")}
+.r-mod{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6.1c0 5 3.4 9.4 8 10.9 4.6-1.5 8-5.9 8-10.9V5z'/%3E%3C/svg%3E")}
+.r-vip{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 21.5 12 12 21.5 2.5 12z'/%3E%3C/svg%3E")}
+.r-sub{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z'/%3E%3C/svg%3E")}
+/* Emotes: a line's height, so a picture loading never moves the lines. */
+.em{height:1.7em;width:auto;min-width:1.2em;max-width:7em;vertical-align:middle;margin:-.3em 0;object-fit:contain}
+.mk-line .cm{padding-left:9px}
+.mk-line .cm-p{position:absolute;left:0;top:5px;bottom:5px;width:3px;height:auto;border-radius:2px;margin:0;-webkit-mask:none;mask:none}
+.mk-off .cm-p,.one-platform .cm-p{display:none}
+.one-platform.mk-line .cm{padding-left:0}
+.note{font-size:12px;color:var(--fg-3);padding:4px 0;transition:opacity .6s}
+.note.warn{color:var(--warn)}
+.note.gone{opacity:0}
+.empty{margin:auto;padding:24px 16px;text-align:center;font-size:12.5px;line-height:1.5;color:var(--fg-3)}
+
+/* scrolled up: new lines wait behind this */
+.more{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);appearance:none;border:0;border-radius:999px;padding:6px 12px;
+  background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 8px 24px -8px #000;animation:drop .18s var(--ease-out)}
+.foot{flex:none;height:32px;display:flex;align-items:center;gap:6px;padding:0 10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--fg-4)}
+.foot i{width:6px;height:6px;border-radius:50%;background:var(--fg-4)}
+.foot.on i{background:var(--live)}
+
+/* on stream: no chrome, no background, lines fade after a while */
+.v-stream,.v-stream body{background:transparent}
+.v-stream .top,.v-stream .sheet,.v-stream .foot,.v-stream .more,.v-stream .note,.v-stream .empty{display:none!important}
+.v-stream .list{overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:12px}
+.v-stream .cm{font-size:22px;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.85);transition:opacity .8s}
+.v-stream .cm.old{opacity:0}
+@media (prefers-reduced-motion:reduce){.cm.in,.sheet,.more{animation:none}}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="top">
+    <div class="pills" id="pills" role="toolbar" aria-label="Show or hide each chat"></div>
+    <button type="button" class="gear" id="gear" aria-expanded="false" aria-label="Chat settings" title="Chat settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+    </button>
+  </div>
+  <div class="sheet" id="sheet" hidden>
+    <div class="row"><span>Text size</span><span class="seg" data-set="density"><button type="button" data-v="compact">Compact</button><button type="button" data-v="comfy">Comfy</button><button type="button" data-v="large">Large</button></span></div>
+    <div class="row"><span>Platform mark</span><span class="seg" data-set="mark"><button type="button" data-v="icon">Dot</button><button type="button" data-v="line">Line</button><button type="button" data-v="off">Off</button></span></div>
+    <div class="row"><span>Hide !commands</span><button type="button" class="sw" role="switch" data-set="hidecmd" aria-label="Hide !commands"></button></div>
+    <div class="row"><span>Hide bots</span><button type="button" class="sw" role="switch" data-set="hidebots" aria-label="Hide bots"></button></div>
+  </div>
+  <div class="list" id="list" aria-live="polite"></div>
+  <button type="button" class="more" id="more" hidden></button>
+  <div class="foot" id="foot"><i></i><span id="foot-t">Read only</span></div>
+</div>
+<script>
+'use strict';
+// The app sends each line the moment it hears it, on one held connection:
+// a quiet chat sends nothing, and nothing runs here between lines.
+const VIEW = ['dock', 'popout', 'stream'].includes(new URLSearchParams(location.search).get('view'))
+  ? new URLSearchParams(location.search).get('view') : 'dock';
+const KEY = 'ic-chat:' + VIEW;
+/** How long before connecting again once the app turned the feed away. */
+const RETRY_MS = 2000;
+const KEEP = 200;
+/** How long a line stays on stream before it fades. */
+const STREAM_FADE_MS = 30000;
+/** Bots that answer commands: hidden with "Hide bots". */
+const BOTS = new Set(['nightbot', 'streamelements', 'moobot', 'fossabot', 'streamlabs', 'soundalerts', 'wizebot',
+  'botrix', 'kickbot', 'sery_bot', 'pretzelrocks', 'commanderroot']);
+const NAMES = { twitch: 'Twitch', kick: 'Kick', youtube: 'YouTube', tiktok: 'TikTok' };
+const DEFAULTS = { density: 'comfy', mark: 'icon', hidecmd: false, hidebots: false, hidden: VIEW === 'stream' ? ['extra'] : [] };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let prefs = { ...DEFAULTS };
+try { prefs = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (_) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch (_) {} };
+
+let last = 0, unseen = 0, chats = [], twitchOn = false, failed = false;
+const states = new Map();
+const list = $('list');
+document.documentElement.classList.add('v-' + VIEW);
+
+/** A name's color: the same name always gets the same hue. */
+function nameHue(name) {
+  let h = 0;
+  for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return h % 360;
+}
+/** What a line's pill is: its platform, or "extra" for someone else's chat. */
+const groupOf = l => l.via ? 'extra' : l.platform;
+function shown(l) {
+  if (prefs.hidden.includes(groupOf(l))) return false;
+  if (prefs.hidecmd && l.text.startsWith('!')) return false;
+  if (prefs.hidebots && BOTS.has(String(l.user).toLowerCase())) return false;
+  return true;
+}
+const nearBottom = () => list.scrollTop + list.clientHeight >= list.scrollHeight - 24;
+
+function applyPrefs() {
+  const app = $('app');
+  app.classList.remove('dn-compact', 'dn-comfy', 'dn-large', 'mk-icon', 'mk-line', 'mk-off');
+  app.classList.add('dn-' + prefs.density, 'mk-' + prefs.mark);
+  document.querySelectorAll('.seg').forEach(seg => seg.querySelectorAll('button')
+    .forEach(b => b.classList.toggle('on', prefs[seg.dataset.set] === b.dataset.v)));
+  document.querySelectorAll('.sw').forEach(sw => sw.setAttribute('aria-checked', String(!!prefs[sw.dataset.set])));
+  list.querySelectorAll('.cm').forEach(el => { el.hidden = !shown(el._line); });
+  renderPills();
+}
+
+let pillsDrawn = '';
+let footShown = '';
+function renderPills() {
+  const groups = [];
+  if (twitchOn) groups.push({ id: 'twitch', name: 'Twitch', warn: false });
+  for (const c of chats) {
+    const id = c.kind === 'extra' ? 'extra' : c.platform;
+    const bad = c.state === 'retrying' || c.state === 'paused';
+    const have = groups.find(g => g.id === id);
+    if (have) { have.warn = have.warn || bad; continue; }
+    groups.push({ id, name: id === 'extra' ? 'Extra chats' : NAMES[c.platform] || c.platform, warn: bad });
+  }
+  // Marks tell platforms apart: extra chats can be on several.
+  const platforms = new Set(chats.map(c => c.platform).concat(twitchOn ? ['twitch'] : []));
+  $('app').classList.toggle('one-platform', platforms.size <= 1);
+  const reading = chats.filter(c => c.state === 'reading').length + (twitchOn ? 1 : 0);
+  $('foot').classList.toggle('on', reading > 0);
+  // Set on change only: the page translator redoes every text it sees set.
+  const foot = reading ? 'Read only' : 'Waiting for your stream';
+  if (foot !== footShown) { footShown = foot; $('foot-t').textContent = foot; }
+  // Drawn again only when they change, not on every poll.
+  const drawn = JSON.stringify([groups, prefs.hidden]);
+  if (drawn === pillsDrawn) return;
+  pillsDrawn = drawn;
+  $('pills').innerHTML = groups.map(g => `<button type="button" class="pill p-${g.id === 'extra' ? 'none' : g.id}${prefs.hidden.includes(g.id) ? ' off' : ''}${g.warn ? ' warn' : ''}"`
+    + ` data-g="${g.id}" aria-pressed="${!prefs.hidden.includes(g.id)}"><i></i>${esc(g.name)}</button>`).join('');
+}
+
+/** A line's text, its emotes as pictures. The app sends each emote's
+ * word and picture; a channel emoji (`:name:`) may touch other text. */
+function lineHtml(l) {
+  const emotes = new Map(l.emotes || []);
+  if (!emotes.size) return esc(l.text);
+  const pic = name => `<img class="em" src="${esc(emotes.get(name))}" alt="${esc(name)}" title="${esc(name)}" decoding="async" referrerpolicy="no-referrer">`;
+  return l.text.split(/(\s+)/).map(word => {
+    if (emotes.has(word)) return pic(word);
+    if (!word.includes(':')) return esc(word);
+    return word.split(/(:[^:\s]+:)/).map(part => emotes.has(part) ? pic(part) : esc(part)).join('');
+  }).join('');
+}
+
+// An emote picture that can't load shows its name instead.
+document.addEventListener('error', e => {
+  if (e.target instanceof HTMLImageElement && e.target.classList.contains('em')) e.target.replaceWith(e.target.alt);
+}, true);
+
+function addLines(lines) {
+  const stick = nearBottom();
+  const frag = document.createDocumentFragment();
+  for (const l of lines) {
+    const el = document.createElement('div');
+    el.className = `cm in r-${l.role || 'none'}`;
+    el._line = l;
+    el.hidden = !shown(l);
+    el.innerHTML = `<i class="cm-p p-${esc(l.platform)}" aria-label="${esc(NAMES[l.platform] || l.platform)}"></i>`
+      + `<b translate="no" style="--nh:${nameHue(l.user)}">${esc(l.user)}</b>`
+      + (l.via ? `<i class="cm-v" translate="no">· ${esc(l.via)}</i>` : '')
+      + ` <span translate="no">${lineHtml(l)}</span>`;
+    if (VIEW === 'stream') setTimeout(() => el.classList.add('old'), STREAM_FADE_MS);
+    frag.appendChild(el);
+    if (!el.hidden && !stick) unseen++;
+  }
+  list.querySelector('.empty')?.remove();
+  list.appendChild(frag);
+  while (list.childElementCount > KEEP) list.firstElementChild.remove();
+  if (stick || VIEW === 'stream') list.scrollTop = list.scrollHeight;
+  showMore();
+}
+
+function showMore() {
+  const more = $('more');
+  more.hidden = unseen === 0;
+  if (unseen) more.textContent = unseen === 1 ? '1 new message' : `${unseen} new messages`;
+}
+
+/** One quiet line when a chat stops, and when it is back. */
+function noteChanges() {
+  for (const c of chats) {
+    const was = states.get(c.key);
+    states.set(c.key, c.state);
+    if (was === undefined || was === c.state) continue;
+    const name = c.kind === 'extra' ? c.channel : (NAMES[c.platform] || c.platform);
+    if (c.state === 'retrying' || c.state === 'paused') note(`${name} chat stopped. Retrying.`, true);
+    else if (c.state === 'reading' && (was === 'retrying' || was === 'paused')) note(`${name} is back`, false);
+  }
+}
+function note(text, warn) {
+  const stick = nearBottom();
+  const el = document.createElement('div');
+  el.className = 'note' + (warn ? ' warn' : '');
+  el.textContent = text;
+  list.appendChild(el);
+  if (!warn) setTimeout(() => { el.classList.add('gone'); setTimeout(() => el.remove(), 700); }, 4000);
+  if (stick) list.scrollTop = list.scrollHeight;
+}
+
+function showEmpty() {
+  if (list.childElementCount) return;
+  const none = !twitchOn && !chats.length;
+  list.innerHTML = `<div class="empty">${none
+    ? 'No chats yet. Sign in to Twitch or add your chats in the dashboard: Integrations, Connections, Chats.'
+    : 'Chat is quiet. New messages show up here.'}</div>`;
+}
+
+/** One frame from the app: new lines, and how each chat is doing. */
+function takeFrame(j) {
+  failed = false;
+  chats = j.chats || [];
+  twitchOn = !!j.twitch;
+  noteChanges();
+  renderPills();
+  const lines = j.lines || [];
+  if (lines.length) {
+    last = lines[lines.length - 1].id;
+    addLines(lines);
+  }
+  showEmpty();
+}
+
+function lostApp() {
+  if (!failed) note("Can't reach InstantClone. Retrying.", true);
+  failed = true;
+}
+
+/** The browser reconnects a dropped feed by itself, from the last line it
+ * got. A feed the app turned away is asked why once: a missing token
+ * stops here, anything else tries again. */
+function openFeed() {
+  const feed = new EventSource('/dock/chat-events?after=' + last);
+  feed.onmessage = e => {
+    let j;
+    try { j = JSON.parse(e.data); } catch (_) { return; }
+    takeFrame(j);
+  };
+  feed.onerror = async () => {
+    lostApp();
+    if (feed.readyState !== EventSource.CLOSED) return;
+    feed.close();
+    try {
+      const r = await fetch('/dock/chat?after=' + last, { cache: 'no-store' });
+      if (r.status === 401) {
+        list.innerHTML = `<div class="empty">This chat link is missing its access token. Copy it again from the dashboard's OBS tab.</div>`;
+        return;
+      }
+    } catch (_) {}
+    setTimeout(openFeed, RETRY_MS);
+  };
+}
+
+$('pills').addEventListener('click', e => {
+  const pill = e.target.closest('.pill');
+  if (!pill) return;
+  const g = pill.dataset.g;
+  prefs.hidden = prefs.hidden.includes(g) ? prefs.hidden.filter(x => x !== g) : [...prefs.hidden, g];
+  save();
+  applyPrefs();
+});
+$('gear').addEventListener('click', () => {
+  const open = $('sheet').hidden;
+  $('sheet').hidden = !open;
+  $('gear').setAttribute('aria-expanded', String(open));
+});
+$('sheet').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const key = b.dataset.set || b.closest('.seg')?.dataset.set;
+  if (!key) return;
+  prefs[key] = b.classList.contains('sw') ? !prefs[key] : b.dataset.v;
+  save();
+  applyPrefs();
+});
+list.addEventListener('scroll', () => {
+  if (nearBottom() && unseen) { unseen = 0; showMore(); }
+});
+$('more').addEventListener('click', () => {
+  list.scrollTo({ top: list.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  unseen = 0;
+  showMore();
+});
+applyPrefs();
+openFeed();
+</script>
+</body>
+</html>

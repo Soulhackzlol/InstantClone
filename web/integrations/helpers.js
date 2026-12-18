@@ -29,6 +29,7 @@ const PATHS = {
   shield:'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
   bubble:'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   phone:'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2',
+  deck:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   link:'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
   bookmark:'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
@@ -76,6 +77,7 @@ const PATHS = {
   pulse:'M22 12h-4l-3 9L9 3l-3 9H2',
   list:'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
   columns:'M4 5h6v14H4zM14 5h6v14h-6z',
+  sidebar:'M3 4h18v16H3zM9 4v16',
   rows:'M4 5h16v14H4z',
   refresh:'M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5',
   mic:'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3',
@@ -95,7 +97,7 @@ const svg = (name, extra) =>
 const KINDS = {
   discord:      {label:'Discord',       tag:'SEND',   c:'#a5b4fc', icon:'bubble',   text:'text', hint:'Posts a message in one of your Discord channels.'},
   chat:         {label:'Twitch chat',   tag:'SEND',   c:'#a78bfa', icon:'bubble',   text:'text', hint:'Says something in your Twitch chat.'},
-  phone:        {label:'Phone push',    tag:'SEND',   c:'#f9a8d4', icon:'phone',    text:'text', hint:'A notification on your phone.'},
+  phone:        {label:'Push alert',    tag:'SEND',   c:'#f9a8d4', icon:'bell',     text:'text', hint:'A notification on your phone, through ntfy.'},
   http:         {label:'Web request',   tag:'SEND',   c:'#fcd34d', icon:'link',     text:'body', hint:'Calls a website or an API, and keeps its answer for later steps.'},
   wait:         {label:'Wait',          tag:'WAIT',   c:'#c3cad1', icon:'clock', hint:'Pauses before the next step.'},
   wait_delay:   {label:'Wait for the delay', tag:'WAIT', c:'#c3cad1', icon:'clock', hint:'Waits until your viewers see this moment.'},
@@ -120,6 +122,7 @@ const KINDS = {
   reward:       {label:'Channel points reward', tag:'TWITCH', c:'#a78bfa', icon:'gift', hint:'Switches a channel points reward on or off, so viewers can only redeem it when it makes sense.'},
   channel:      {label:'Stream title and category', tag:'TWITCH', c:'#a78bfa', icon:'tv', hint:'Sets your stream\'s title, its category, or both, on Twitch.'},
   goal:         {label:'Goal or timer', tag:'STREAM', c:'#86efac', icon:'target', hint:'Adds to a goal, or starts, pauses or adds time to a timer.'},
+  deck_key:     {label:'Deck key', tag:'DECK', c:'#5ac8fa', icon:'deck', hint:'Flashes, lights or relabels the keys that run this integration, on your phone deck and your Stream Deck.'},
   obs:          {label:'OBS',           tag:'OBS',    c:'#86efac', icon:'layers', hint:'Switches a scene, shows or hides a source, records, saves a replay, mutes, switches a filter, plays media or presses an OBS hotkey.'},
 };
 // The icon a catalog module wears: what it is about, not how it sends.
@@ -144,6 +147,10 @@ const RULES = {
   words:['Saying these words', '% of messages', 'Share of messages with one of the words'],
 };
 const TIMELINE_KINDS = {note:'A line', chapter:'A chapter', highlight:'A highlight'};
+// What a Deck key step does, and the deck's colors. Mirror model::DECK_KEY_ACTIONS
+// and model::DECK_COLORS (the phone page names the colors the same way).
+const DECK_KEY_ACTIONS = {flash:'Flashes once', light:'Lights up', off:'Goes dark', label:'Shows a word under its name'};
+const DECK_KEY_COLORS = {cyan:'Cyan', violet:'Violet', amber:'Amber', green:'Green', pink:'Pink', red:'Red'};
 const DELAY_ACTIONS = {
   arm:'Set the delay', cut_after:'Back to live, viewers miss nothing', cut:'Back to live now, viewers skip ahead',
   activate:'Turn on the delay that\'s ready', toggle:'Turn the delay on or off', disarm:'Turn the delay off',

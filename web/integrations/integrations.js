@@ -35,6 +35,7 @@
 <!-- include trigger-panels.js -->
 <!-- include builder.js -->
 <!-- include connections.js -->
+<!-- include chats.js -->
 <!-- include alerts-page.js -->
 <!-- include alert-looks.js -->
 <!-- include recipes.js -->

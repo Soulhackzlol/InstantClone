@@ -29,6 +29,11 @@
   text-decoration:none;margin-left:auto}
 .dcard-player:hover{text-decoration:underline;text-underline-offset:2px}
 .dcard-head{display:flex;align-items:center;gap:9px}
+/* The chat this destination brings: one quiet line, a door to Chats. */
+.dcard-chat{appearance:none;align-self:flex-start;display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:6px 0 0 43px;padding:0;border:0;background:none;
+  font:inherit;font-size:11.5px;color:var(--fg-3);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .15s}
+.dcard-chat::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--dc,var(--fg-3));opacity:.8}
+.dcard-chat:hover{color:var(--fg)}
 .dcard-icon svg,.dest-starter-icon svg{width:18px;height:18px}
 .w-ptile-badge svg{width:24px;height:24px}
 .dcard-icon{width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;

@@ -61,10 +61,10 @@ async function endHold(btn){
     const r = await fetch('/crash-protection/end', {method:'POST'});
     const j = await r.json().catch(() => ({}));
     if (r.status === 409){ toast(j.error || 'Nothing to end', 'info'); return; }
-    if (!r.ok){ toast('Could not end the stream', 'err'); return; }
+    if (!r.ok){ toastFailure('Could not end the stream', {answered:true, error:j.error}); return; }
     applyState(j);
     toast('Stream ended on every destination', 'ok');
-  } catch(_){ toast('Could not reach InstantClone', 'err'); }
+  } catch(_){ toastFailure('Could not end the stream', {answered:false, error:NOT_REACHED}); }
 }
 
 // - Live data -----------------------------------------------------

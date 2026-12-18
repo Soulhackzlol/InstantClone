@@ -40,9 +40,14 @@ function paramShort(p, v){
   return `${v} ${p.label.toLowerCase()}`;
 }
 // `Ctrl+Alt+K, pad 36 or Stream Deck`, or '' when nothing is set yet.
+// `deck_keys`: the phone deck keys that run it (see markDeckKeys).
 function shortcutLabel(t){
-  const parts = [t.hotkey, t.midi && padLabel(t.midi), t.token && 'Stream Deck'].filter(Boolean);
-  return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' or ' + parts[parts.length - 1] : parts.join('');
+  const keys = t.deck_keys || [];
+  const deck = keys.length && (keys.length === 1 ? 'Phone deck key ' : 'Phone deck keys ')
+    + keys.map(k => `“${k}”`).join(', ');
+  // Said a piece at a time: the joined sentence has no key to look up.
+  const parts = [t.hotkey, t.midi && padLabel(t.midi), t.token && 'Stream Deck', deck].filter(Boolean).map(part => tr(part));
+  return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' ' + tr('or') + ' ' + parts[parts.length - 1] : parts.join('');
 }
 // "3× busier, 5 people and 25% saying clip": a chat activity trigger in words.
 function activitySummary(t){

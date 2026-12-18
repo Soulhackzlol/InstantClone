@@ -90,24 +90,31 @@
     </section>
     <section class="obs-section span-2" data-tab-app="obs">
       <div class="ic-label">Chat in OBS <span class="muted" style="text-transform:none;letter-spacing:0">(optional)</span></div>
-      <div class="tab-sub">Drop chat into OBS as a Custom Browser Dock.</div>
+      <div class="tab-sub">Every chat InstantClone reads, in one dock: your Twitch, plus Kick, YouTube, TikTok and extra chats once you add them.</div>
       <ol class="obs-steps">
-        <li>Pick your platform and type your channel name, then copy the URL.</li>
-        <li>In OBS open <b>Docks &rarr; Custom Browser Docks&hellip;</b>, name it, paste the URL, click <b>Apply</b>.</li>
+        <li>Copy the chat URL below.</li>
+        <li>In OBS open <b>Docks &rarr; Custom Browser Docks&hellip;</b>, name it <b>Chat</b>, paste the URL, click <b>Apply</b>.</li>
       </ol>
-      <div class="chat-dock-row" style="margin-top:10px">
-        <select id="chat-dock-platform" class="ic-input">
-          <option value="twitch">Twitch</option>
-          <option value="youtube">YouTube Live</option>
-          <option value="kick">Kick</option>
-          <option value="trovo">Trovo</option>
-        </select>
-        <input id="chat-dock-user" class="ic-input mono" placeholder="your channel name" autocomplete="off">
+      <div class="copy-block">
+        <code class="mono" id="chat-dock-url" style="overflow-x:auto;white-space:nowrap;min-width:0">/chat</code>
+        <button class="ic-btn ic-btn-ghost" id="chat-dock-toggle" type="button" onclick="toggleSecret('chat-dock-url',this)" hidden>Show</button>
+        <button class="ic-btn ic-btn-ghost" type="button" onclick="copyEl(this,'chat-dock-url','Chat URL')">Copy</button>
       </div>
-      <div class="copy-block" style="margin-top:8px">
-        <code class="mono" id="chat-dock-url">enter your channel name above</code>
-        <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'chat-dock-url','Chat URL')">Copy</button>
+      <div class="chat-dock-row">
+        <button class="ic-btn ic-btn-ghost" type="button" onclick="openChatsSetup()">Set up chats</button>
+        <button class="ic-btn ic-btn-ghost" type="button" onclick="openChatPopout()">Open chat in a window</button>
       </div>
+      <details class="ic-disclose" id="chat-stream-detail">
+        <summary>Show chat on stream</summary>
+        <div class="ic-disclose-body">
+          <p>Add a <b>Browser</b> source with this address: see-through, big text, and only your own chats until you pick more in its settings.</p>
+          <div class="copy-block" style="margin-top:8px">
+            <code class="mono" id="chat-stream-url" style="overflow-x:auto;white-space:nowrap;min-width:0">/chat?view=stream</code>
+            <button class="ic-btn ic-btn-ghost" id="chat-stream-toggle" type="button" onclick="toggleSecret('chat-stream-url',this)" hidden>Show</button>
+            <button class="ic-btn ic-btn-ghost" type="button" onclick="copyEl(this,'chat-stream-url','Chat URL')">Copy</button>
+          </div>
+        </div>
+      </details>
     </section>
     <section class="obs-section span-2" data-tab-app="obs">
       <div class="ic-label">Recommended OBS settings</div>

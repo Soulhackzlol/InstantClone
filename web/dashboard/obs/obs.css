@@ -191,6 +191,5 @@
 .rec-why{color:var(--fg-3);font-size:11.5px}
 @media (max-width:720px){.rec{grid-template-columns:1fr auto}.rec-why{grid-column:1/-1}}
 .chat-dock-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-.chat-dock-row select{flex:0 0 160px}
-.chat-dock-row input{flex:1 1 200px;min-width:160px}
+#chat-stream-detail{margin-top:10px}
 

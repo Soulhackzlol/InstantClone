@@ -176,7 +176,8 @@ async function slImportTwitch(){
   $('sl-msg').textContent = text;
   // The box is red for errors; a key that went in is good news.
   $('sl-msg').classList.toggle('ok', r.ok);
-  toast(text, r.ok ? 'ok' : 'err');
+  if (r.ok) toast(text, 'ok');
+  else toastFailure("Couldn't import the Twitch key", r);
   if (r.ok && r.data.outcome !== 'unchanged'){ loadDestinations(); loadConfig(); }
 }
 

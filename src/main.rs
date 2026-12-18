@@ -58,24 +58,28 @@ mod https;
 mod instance_lock;
 mod integrations;
 mod json;
+mod lan;
 mod local_eb_config;
 mod midi;
 // Build-time only (build.rs includes it); here so its rules are tested.
 #[cfg(test)]
 mod minify;
 mod obs_register;
+mod phone;
 // Build-time only (build.rs includes it); here so its rules are tested.
 #[cfg(test)]
 mod pieced;
 mod portcheck;
 mod revisions;
 mod rtmp;
+mod secret;
 mod self_update;
 mod sha256;
 #[cfg(windows)]
 mod shell_link;
 mod sink;
 mod slate;
+mod streamdeck;
 mod streamlabs;
 mod sync;
 mod sysstat;
@@ -374,6 +378,10 @@ fn main() -> std::io::Result<()> {
             });
         }
 
+        // A Stream Deck on this PC finds the dashboard through this file,
+        // whatever port or password it has.
+        streamdeck::keep_address_file(rx.clone(), ctrl.clone());
+
         // Integrations run on their own thread, so nothing they do can
         // delay the stream. Their data file sits next to the config.
         let data_dir = cfg_path
@@ -638,6 +646,10 @@ fn main() -> std::io::Result<()> {
             let settings = tx.clone();
             move || web::outside_snapshot(&settings)
         }));
+
+        // The phone deck: off until switched on in the dashboard, or on at
+        // once when a remembered phone keeps it on.
+        phone::start(ctrl.clone(), tx.clone(), cfg_path.clone());
 
         let ingest_sup = tokio::spawn(supervise_ingest(rx.clone(), ctrl.clone()));
         let egress_sup = tokio::spawn(supervise_egress(rx.clone(), ctrl.clone()));
@@ -1002,6 +1014,10 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
                 state
                     .egress_vertical
                     .store(dest.wants_vertical(), std::sync::atomic::Ordering::Relaxed);
+                state.is_test_sink.store(
+                    dest.platform == "sink",
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 state.vertical_primary_track.store(
                     vertical_track.unwrap_or(0xFF),
                     std::sync::atomic::Ordering::Relaxed,

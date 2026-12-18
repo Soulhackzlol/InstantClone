@@ -3,6 +3,20 @@
 function folderNames(){
   return [...new Set(S.data.integrations.map(i => i.folder || '').concat(S.pending).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 }
+// The rail's folder row: the folder opened and brought into view. A filter
+// or a search that hides it is cleared first.
+function goToFolder(folder){
+  const head = () => $('ig-root').querySelector(`.ig-folder-head[data-folder="${CSS.escape(folder)}"]`);
+  if (S.folded.delete(folder)) store.set('ig-folded', JSON.stringify([...S.folded]));
+  render();
+  if (!head()){
+    S.filter = 'all';
+    S.search = '';
+    render();
+  }
+  const el = head();
+  if (el) el.scrollIntoView({block:'start', behavior:reduced() ? 'auto' : 'smooth'});
+}
 // "New folder", or "New folder 2" when that one is there.
 function newFolderName(){
   const names = folderNames();

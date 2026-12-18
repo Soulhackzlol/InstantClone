@@ -143,10 +143,10 @@ async function loadHolders(change){
 // The step editor: any trigger, any steps, checks with then/otherwise.
 // Selection and insertion points are paths like [2,'then',0].
 const PALETTE = [
-  ['Send', [['discord', 'Discord'], ['chat', 'Twitch chat'], ['phone', 'Phone'], ['http', 'Web request']]],
+  ['Send', [['discord', 'Discord'], ['chat', 'Twitch chat'], ['phone', 'Push alert'], ['http', 'Web request']]],
   ['Flow', [['if', 'If / otherwise'], ['wait', 'Wait'], ['wait_delay', 'Wait for the delay'], ['wait_chat', 'Wait for chat'], ['call', 'Run a block'], ['stop', 'Stop']]],
   ['Viewers', [['viewer', 'Viewer value'], ['math', 'Maths']]],
-  ['Stream', [['overlay', 'Show on stream'], ['dock', 'Dock event'], ['reward', 'Channel points reward'], ['channel', 'Stream title and category'], ['goal', 'Goal or timer'], ['delay_action', 'Delay action'], ['obs', 'OBS'], ['marker', 'VOD marker'], ['clip', 'Clip'], ['timeline', 'Timeline']]],
+  ['Stream', [['overlay', 'Show on stream'], ['dock', 'Dock event'], ['deck_key', 'Deck key'], ['reward', 'Channel points reward'], ['channel', 'Stream title and category'], ['goal', 'Goal or timer'], ['delay_action', 'Delay action'], ['obs', 'OBS'], ['marker', 'VOD marker'], ['clip', 'Clip'], ['timeline', 'Timeline']]],
   ['Home', [['light', 'Smart light']]],
   ['Anything', [['edit_text', 'Edit text'], ['set_var', 'Remember a value'], ['counter', 'Counter'], ['program', 'Run a program'], ['file', 'Write a file']]],
 ];
@@ -631,6 +631,17 @@ const Builder = {
         + field('group', "Group, for the dock's filter", {ph:'Bits'})
         + field('replay', 'Replay', {select:[['', 'Plays the alert this run showed before it'], ['no', 'None']]})
         + note("Shows in every OBS dock with the Events widget on, newest first. It lasts until InstantClone restarts.");
+      case 'deck_key': {
+        const action = s.params.action || 'flash';
+        // Only a button trigger puts this integration on a key.
+        const onAKey = this.d.handlers.some(h => h.trigger && h.trigger.type === 'shortcut');
+        return (onAKey ? '' : warnHtml('No key runs this integration yet: a key needs it to start with <b>A button</b>. Add that trigger, then put it on a key.'))
+          + field('action', 'The key', {select:Object.entries(DECK_KEY_ACTIONS)})
+          + (action === 'label' ? field('text', 'Says', {ph:'{count} deaths'}) : '')
+          + (action === 'flash' || action === 'light' ? field('color', 'Color', {select:[['', 'Its own color']].concat(Object.entries(DECK_KEY_COLORS))}) : '')
+          + (action === 'light' || action === 'label' ? field('seconds', 'For how many seconds (blank: until a step changes it)', {mono:true, ph:'30'}) : '')
+          + note('Changes the keys that run this integration, on your phone deck and your Stream Deck. To add one on the phone, press Edit, then Add, then Integrations. On a Stream Deck, drag InstantClone\'s Integration onto a key and pick this.');
+      }
       case 'timeline': return field('text', 'Line', {area:true, ph:'⭐ Highlight · [clip]({clip.url})'})
         + field('kind', 'It is', {select:Object.entries(TIMELINE_KINDS)})
         + field('at', 'It marks', {select:[['live', 'What you do now (lands after the delay)'], ['aired', 'What viewers see now']]})
@@ -638,6 +649,8 @@ const Builder = {
         + note('A button or a scene is pressed live: "what you do now". A mod\'s chat command is about what they saw: "what viewers see now".');
       case 'chat': return field('text', 'Message', {area:true}) + field('as', 'Send as', {select:[['', 'Your account'], ['bot', 'Bot account']]})
         + field('reply', 'Reply to the viewer', {select:[['', 'No'], ['yes', 'Yes, in their thread']]})
+        + field('elsewhere', 'Asked on Kick, YouTube or TikTok', {select:[['', 'Skip the answer there'], ['stream', 'Show it on stream']]})
+        + note('Only Twitch lets InstantClone post. "Show it on stream" waits out your delay, so it lines up with what viewers see.')
         + note('Start it with a Twitch command to run one: <span class="mono">/timeout {user} 10m</span>, <span class="mono">/ban</span>, <span class="mono">/unban</span>, <span class="mono">/shoutout</span>, <span class="mono">/announce</span> or <span class="mono">/me</span>. Your account runs it. What a viewer types can fill it in, never start one.');
       case 'phone': return field('title', 'Title') + field('text', 'Message', {area:true}) + field('priority', 'Priority', {select:[['', 'Normal'], ['high', 'High'], ['urgent', 'Urgent']]});
       case 'http': return field('method', 'Method', {select:['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(m => [m, m])})
@@ -900,6 +913,7 @@ const Builder = {
       body = `${commandClashHtml(this.d)}<div class="dff"><label>Command</label><input class="ic-input mono" data-bind="t-command" value="${esc(t.command || '')}" placeholder="!clip" spellcheck="false"></div>
         <div class="dff"><label>Also answers to</label><input class="ic-input mono" data-bind="t-aliases" value="${esc((t.aliases || []).join(' '))}" spellcheck="false"></div>
         <div class="dff"><label>Who can use it</label>${rolesHtml(t, 't-role')}</div>
+        ${hasOtherChats(t) ? `<div class="dff"><label>In these chats</label>${chatsHtml(t, 't-chats')}</div>` : ''}
         <div class="dff"><label>Each viewer, at most once every</label>${durInput('t-ucd-dur', t.user_cooldown_ms || 0, 's')}</div>
         ${t.user_cooldown_ms ? `<div class="dff"><label>Tell a viewer who is too early (optional)</label><input class="ic-input" data-bind="t-cd-reply" value="${esc(t.cooldown_reply || '')}" placeholder="Come back in {cooldown_left}."></div>
         <div class="muted">Each viewer hears it once per wait. Waits of 10 minutes or more are remembered when the app restarts.</div>` : ''}`;
@@ -913,7 +927,8 @@ const Builder = {
           <div class="muted">${MATCH_MODES[mode].means}</div>${matchExamplesHtml(t.pattern || '', mode)}</div>
         <div class="dff"><label>Try a message</label><input class="ic-input" data-bind="t-try" value="${esc(this.tryText || '')}" placeholder="Type what a viewer might say">
           ${(this.tryText || '').trim() && (t.pattern || '').trim() ? `<div class="ig-fires-row"><span class="ig-fires ${textMatches(this.tryText, t.pattern, mode) ? 'yes' : 'no'}">${textMatches(this.tryText, t.pattern, mode) ? 'This message fires it' : 'This message does not fire it'}</span></div>` : ''}</div>
-        <div class="dff"><label>Who</label>${rolesHtml(t, 't-role')}</div>`;
+        <div class="dff"><label>Who</label>${rolesHtml(t, 't-role')}</div>
+        ${hasOtherChats(t) ? `<div class="dff"><label>In these chats</label>${chatsHtml(t, 't-chats')}</div>` : ''}`;
     } else if (t.type === 'timer'){
       body = `<div class="dff"><label>Every</label>${durInput('t-every-dur', t.every_ms || 600000, 'm')}</div>
         <div class="muted">Like 15m or 1h. Once a minute at most.</div>
@@ -956,6 +971,7 @@ const Builder = {
     else if (b === 't-command') t.command = el.value.trim().toLowerCase();
     else if (b === 't-aliases') t.aliases = el.value.split(/[\s,]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
     else if (b === 't-role'){ t.roles = t.roles || {}; t.roles[el.dataset.name] = el.checked; }
+    else if (b === 't-chats'){ if (!setChatPlatform(t, el)) return; }
     else if (b === 't-ucd-dur'){ const ms = durationOf(0, 86400000); if (ms == null) return; t.user_cooldown_ms = ms; }
     else if (b === 't-pattern') t.pattern = el.value;
     else if (b === 't-cd-reply') t.cooldown_reply = el.value.trim();
@@ -1400,7 +1416,7 @@ function newStep(kind, trigger){
     wait:{ms:'10000'}, wait_delay:{}, if:{left:'', op:'is', right:''}, stop:{},
     delay_action:{action:'cut'}, marker:{description:'Highlight'}, clip:{}, program:{path:'', args:''},
     file:{path:'', text:'', mode:''}, set_var:{name:'', value:''}, counter:{name:'count', op:'', by:'1'},
-    overlay:{title:'', text:'', seconds:'6'}, dock:{text:'', group:''}, edit_text:{input:'', op:'first_line', a:'', b:'', save_as:'text'},
+    overlay:{title:'', text:'', seconds:'6'}, dock:{text:'', group:''}, deck_key:{action:'flash', color:''}, edit_text:{input:'', op:'first_line', a:'', b:'', save_as:'text'},
     obs:{action:'scene', scene:'', source:'', text:'', filter:'', hotkey:''},
     light:{device:'', name:'', plug:'', action:'color', color:'red', brightness:''},
     viewer:{value:'coins', who:'', op:'', by:'10'}, math:{a:'', op:'multiply', b:'2', save_as:'result'},
@@ -1416,7 +1432,7 @@ function triggerSentence(t){
       const tune = tuneSummary(t);
       return triggerLabel(t) + (tune ? ` · ${tune.k.toLowerCase()} ${tune.v}` : '') + (f.length ? ' · only if ' + f.join(', ') : '');
     }
-    case 'chat_command': return `Someone types ${t.command || '!command'} · ${rolesLabel(t.roles)}`;
+    case 'chat_command': return `Someone types ${t.command || '!command'} · ${rolesLabel(t.roles)}${(t.platforms || []).length ? ' · ' + chatsLabel(t) : ''}`;
     case 'chat_message': {
       const said = t.pattern || '';
       return {exact:`A chat message is "${said}"`, starts_with:`A chat message starts with "${said}"`, word:`A chat message has the word "${said}"`,
@@ -1723,9 +1739,15 @@ function stepSentence(s){
   switch (s.type){
     case 'discord': return `Discord ${p.style === 'card' ? 'card ' : ''}${esc(channelName(p.connection))} ${q(p.style === 'card' ? p.title || p.text : p.text)}${p.edit === 'last' ? ' · updates the same message' : p.edit === 'close' ? ' · updates it, then starts fresh' : p.ping ? ' · @' + esc(p.ping) : ''}`;
     case 'dock': return `Dock ${p.group ? esc(p.group) + ' ' : ''}${q(p.text)}`;
+    case 'deck_key': {
+      const secs = highlightVars(p.seconds || '');
+      if (p.action === 'light') return p.seconds ? `Light its deck key for ${secs} s` : 'Light its deck key';
+      if (p.action === 'label') return p.seconds ? `Its deck key says ${q(p.text)} for ${secs} s` : `Its deck key says ${q(p.text)}`;
+      return p.action === 'off' ? 'Turn its deck key off' : 'Flash its deck key';
+    }
     case 'timeline': return `Timeline ${esc((TIMELINE_KINDS[p.kind] || TIMELINE_KINDS.note).toLowerCase())} ${q(p.text)}`;
     case 'chat': return `Chat ${q(p.text)}${p.as === 'bot' ? ' · as bot' : ''}${p.reply === 'yes' ? ' · as a reply' : ''}`;
-    case 'phone': return `Phone ${q(p.text)}`;
+    case 'phone': return `Push ${q(p.text)}`;
     case 'http': return `${esc(p.method || 'POST')} ${esc(maskUrl(p.url) || '(address)')}${p.save_as ? ' → ' + esc(p.save_as) : ''}`;
     case 'wait': return `Wait ${/\{/.test(p.ms || '') ? highlightVars(p.ms) + ' ms' : esc(fmtDur(p.ms))}`;
     case 'wait_delay': return 'Wait until it has aired for viewers <span class="v">{delay}</span>' + (+p.extra_ms ? ' + ' + esc(fmtDur(p.extra_ms)) : '');

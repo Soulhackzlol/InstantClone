@@ -252,6 +252,7 @@ function renderWizStep(){
     pn.textContent = opt ? opt.textContent : 'platform';
   }
   clearWizMsg();
+  if (wizCurrent === 'obs') renderWizRemote();
   wireAllDisclosures($('wizard'));
   reserveCopyButtons($('wizard'));
   if (wizCurrent === 'key'){
@@ -593,6 +594,34 @@ function syncWizPlatformTiles(){
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', on ? 'true' : 'false');
   });
+}
+
+// OBS on another PC or a server: it reaches the stream port over the
+// network, so the port opens to it (locked with a stream key) and OBS gets
+// this PC's address. Filled before the fold opens, so it opens to size.
+async function renderWizRemote(){
+  const c = lastConfig || {};
+  const ready = !!(c.ingest_bind_all && c.ingest_key);
+  $('wiz-remote-allow').hidden = ready;
+  $('wiz-remote-rows').hidden = !ready;
+  if (!ready) return;
+  let ip = null;
+  try { ip = (await (await fetch('/lan-address')).json()).ip; } catch(_){}
+  $('wiz-remote-srv').textContent = `rtmp://${ip || 'this-pc-address'}:${c.ingest_port}/live`;
+  $('wiz-remote-key').textContent = c.ingest_key;
+  $('wiz-remote-port').textContent = c.ingest_port;
+}
+// One press: the port opens to the network and a stream key locks it
+// (the one already set is kept). Both save together, so the port is
+// never open without a key.
+async function wizAllowRemoteObs(btn){
+  const key = (lastConfig && lastConfig.ingest_key) || newIngestKey();
+  btn.disabled = true;
+  const r = await postAction('/config', new URLSearchParams({ingest_bind_all: 'true', ingest_key: key}));
+  btn.disabled = false;
+  if (!r.ok){ toastFailure("Couldn't allow streams from your network", r); return; }
+  await loadConfig();
+  await renderWizRemote();
 }
 
 // The wizard's OBS card is the same list as the OBS tab's.

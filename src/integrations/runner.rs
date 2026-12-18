@@ -38,6 +38,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Longest single wait a step may ask for.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
+/// Longest a Deck key step keeps a key lit or labelled (a day).
+const DECK_KEY_MAX_S: f64 = 86_400.0;
 /// Longest wait a value from a template (chat, a web call, an event) can
 /// ask for: a viewer typing a huge number must not hold the integration for
 /// an hour. Three minutes is Twitch's longest ad break, so a wait can last
@@ -50,6 +52,12 @@ const MAX_REMEMBERED_MESSAGES: usize = 500;
 const DELAY_POLL: Duration = Duration::from_millis(200);
 /// Chat messages are cut to Twitch's limit.
 const MAX_CHAT_LEN: usize = 500;
+/// Answers shown on stream for chats InstantClone can't post in share one
+/// gap, so a busy Kick chat can't fill the screen.
+const ON_STREAM_ANSWER_GAP_MS: u64 = 10_000;
+const ON_STREAM_ANSWER_SECONDS: u64 = 8;
+/// When the last such answer went on stream (Unix ms).
+static LAST_ON_STREAM_ANSWER: AtomicU64 = AtomicU64::new(0);
 /// Counters are all saved in one file, rewritten on every change.
 const MAX_COUNTERS: usize = 5000;
 const MAX_COUNTER_NAME: usize = 100;
@@ -71,6 +79,8 @@ const OVERLAY_SECONDS: u64 = 6;
 pub const DEFAULT_CARD_COLOR: u32 = 0x5a_c8_fa;
 /// What `{timeline}` fits in: a Discord card's description.
 const TIMELINE_CHARS: usize = 4000;
+/// Why a step reaching past this PC was skipped on a test stream.
+const TEST_STREAM_SKIP: &str = "test stream: only the Test destination is on, so nothing was sent";
 
 /// Connections and persistent values a run can use.
 pub struct RunEnv {
@@ -98,6 +108,8 @@ pub struct RunEnv {
     pub discord_turns: Arc<DiscordTurns>,
     /// This stream's timeline, shared by every integration.
     pub timeline: Arc<crate::sync::Mutex<Timeline>>,
+    /// How phone deck keys look, as Deck key steps set it.
+    pub deck_keys: Arc<super::deck::KeyStates>,
     /// Report something a step did (a timeline line) as an event of its
     /// own, for other integrations to react to. Never blocks.
     pub emit: Box<dyn Fn(Event) + Send + Sync>,
@@ -466,6 +478,7 @@ impl Runner {
             StepKind::Goal => self.goal(step),
             StepKind::Overlay => self.overlay(step),
             StepKind::Dock => self.dock(step),
+            StepKind::DeckKey => self.deck_key(step),
             StepKind::EditText => self.edit_text(step),
             StepKind::Timeline => self.timeline(step),
             StepKind::Obs => self.obs(step).await,
@@ -483,6 +496,19 @@ impl Runner {
         if let Some(gate) = &mut self.ctx.gate {
             gate.take_again().await;
         }
+    }
+
+    /// While OBS streams only to the Test destination, a step that reaches
+    /// past this PC (Twitch, Discord, a phone, the internet) is skipped, so
+    /// a rehearsal never posts anywhere real. Steps that stay home (OBS,
+    /// lights, the alerts page) still run, and tests run as they always
+    /// did. True when the step was skipped.
+    fn skip_on_test_stream(&mut self, label: impl Into<String>) -> bool {
+        if self.ctx.test || self.ctx.dry || !self.host.live().test_stream {
+            return false;
+        }
+        self.record(label, StepStatus::Skipped, TEST_STREAM_SKIP);
+        true
     }
 
     /// In a dry run, record what a step would have sent instead of sending
@@ -636,6 +662,9 @@ impl Runner {
         if self.ctx.dry {
             let shown = discord_shown(&self.discord_message(step));
             self.dry(label, shown);
+            return;
+        }
+        if self.skip_on_test_stream(label.clone()) {
             return;
         }
         // Test messages are tracked apart, so a test never edits a real one.
@@ -820,6 +849,9 @@ impl Runner {
     }
 
     async fn chat(&mut self, step: &Step) {
+        if let Some(asked_in) = self.asked_elsewhere() {
+            return self.answer_elsewhere(step, &asked_in).await;
+        }
         let text = match chat_command_of(step.param("text")) {
             // `/me` is the one command chat still runs itself.
             Some(("me", words)) => {
@@ -838,7 +870,7 @@ impl Runner {
             self.record("Chat", StepStatus::Skipped, "the message came out empty");
             return;
         }
-        if self.dry("Twitch chat", text.clone()) {
+        if self.dry("Twitch chat", text.clone()) || self.skip_on_test_stream("Twitch chat") {
             return;
         }
         let as_bot = step.param("as") == "bot";
@@ -855,6 +887,69 @@ impl Runner {
         }
     }
 
+    /// Where the run's chat message was typed, when that isn't the
+    /// streamer's Twitch chat (the only one InstantClone posts in).
+    fn asked_elsewhere(&self) -> Option<String> {
+        if let Some(channel) = self.ctx.vars.get("chat_channel") {
+            return Some(format!("{channel}'s chat"));
+        }
+        match self.ctx.vars.get("platform").map(String::as_str) {
+            None | Some("twitch") => None,
+            Some(platform) => Some(format!("{} chat", super::chat_log::platform_name(platform))),
+        }
+    }
+
+    /// A chat step for a message typed where InstantClone can't post:
+    /// skipped, or shown on stream when the step says so. An extra chat is
+    /// someone else's, so it is never answered.
+    async fn answer_elsewhere(&mut self, step: &Step, asked_in: &str) {
+        let label = "Twitch chat";
+        if self.ctx.vars.contains_key("chat_channel") {
+            let why = format!("asked in {asked_in}, which isn't yours to answer in");
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        if step.param("elsewhere") != "stream" {
+            let why = format!("asked in {asked_in}, where InstantClone can't post");
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        let raw = step.param("text");
+        if chat_command_of(raw).is_some_and(|(name, _)| name != "me") {
+            let why = format!("Twitch commands don't apply to {asked_in}");
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        let raw = raw.trim_start().strip_prefix("/me ").unwrap_or(raw);
+        let text = safe_chat_text(&self.fill_text(raw));
+        if text.is_empty() {
+            return self.record(label, StepStatus::Skipped, "the message came out empty");
+        }
+        let label = "On stream";
+        if self.dry(label, text.clone()) {
+            return;
+        }
+        if self.ctx.test {
+            let would = format!("would show \"{text}\" (tests stay off stream)");
+            return self.record(label, StepStatus::Skipped, would);
+        }
+        // Shown now: like every card, viewers see it after the delay, when
+        // the chat overlay shows the question.
+        let now = super::twitch::unix_ms();
+        // Losing the exchange means another answer claimed the slot first.
+        let last = LAST_ON_STREAM_ANSWER.load(Ordering::Relaxed);
+        let claimed = now.saturating_sub(last) >= ON_STREAM_ANSWER_GAP_MS
+            && LAST_ON_STREAM_ANSWER
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok();
+        if !claimed {
+            let why = "another answer went on stream moments ago";
+            return self.record(label, StepStatus::Skipped, why);
+        }
+        let user = self.ctx.vars.get("user").cloned().unwrap_or_default();
+        let card = alerts::Card::plain(&user, &text, ON_STREAM_ANSWER_SECONDS);
+        self.shown = Some(card.clone());
+        self.host.overlay(card);
+        self.record(label, StepStatus::Ok, text);
+    }
+
     /// A chat step that starts with a Twitch command: its words filled in,
     /// then run for the channel. A test never moderates anyone.
     async fn twitch_command(&mut self, name: &str, words: &str) {
@@ -864,7 +959,7 @@ impl Runner {
             Err(why) => return self.record(label, StepStatus::Failed, why),
         };
         let said = command.describe();
-        if self.dry(label, said.clone()) {
+        if self.dry(label, said.clone()) || self.skip_on_test_stream(label) {
             return;
         }
         if self.ctx.test {
@@ -885,7 +980,7 @@ impl Runner {
         }
         let title = self.marked(self.fill(step, "title"));
         let text = self.fill(step, "text");
-        if self.dry("Phone", text.clone()) {
+        if self.dry("Phone", text.clone()) || self.skip_on_test_stream("Phone") {
             return;
         }
         let priority = step.param("priority").to_string();
@@ -944,6 +1039,11 @@ impl Runner {
         };
         let label = format!("{} {}", request.method, short_url(&request.url));
         if self.dry(label.clone(), request.body.clone()) {
+            return;
+        }
+        // A call to this PC or the home network (a light bridge, a local
+        // bot) stays home, so a test stream still makes it.
+        if !is_local_url(&request.url) && self.skip_on_test_stream(label.clone()) {
             return;
         }
         match self.blocking(move |h| h.http(request)).await {
@@ -1014,6 +1114,9 @@ impl Runner {
             );
             return;
         }
+        if self.skip_on_test_stream("VOD marker") {
+            return;
+        }
         let shown = description.clone();
         match self.blocking(move |h| h.marker(&description)).await {
             Ok(()) => self.record("VOD marker", StepStatus::Ok, shown),
@@ -1031,6 +1134,11 @@ impl Runner {
                 StepStatus::Skipped,
                 "would clip; the test uses a sample link",
             );
+            return;
+        }
+        if self.skip_on_test_stream("Clip") {
+            self.set("clip.ok", "no");
+            self.set("clip.error", TEST_STREAM_SKIP);
             return;
         }
         match self.blocking(|h| h.clip()).await {
@@ -1187,6 +1295,51 @@ impl Runner {
         };
         self.host.dock_event(&self.fill(step, "group"), &text, card);
         self.record("Dock event", StepStatus::Ok, text);
+    }
+
+    /// Light, flash or relabel the phone deck keys that run this
+    /// integration. A test does it too, so the key can be seen answering.
+    fn deck_key(&mut self, step: &Step) {
+        use super::deck::KeyChange;
+        let action = step.param("action");
+        let color = step.param("color").to_string();
+        let seconds = self.fill(step, "seconds");
+        let for_ms = match seconds.trim() {
+            "" => 0,
+            text => match text.parse::<f64>() {
+                Ok(s) if s.is_finite() && s >= 0.0 => (s.min(DECK_KEY_MAX_S) * 1000.0) as u64,
+                _ => {
+                    let why = format!("\"{text}\" isn't a number of seconds");
+                    return self.record("Deck key", StepStatus::Failed, why);
+                }
+            },
+        };
+        let (change, detail) = match action {
+            "flash" => (KeyChange::Flash { color }, "flashes".to_string()),
+            "light" => (KeyChange::Light { color, for_ms }, "lights up".to_string()),
+            "off" => (KeyChange::Off, "goes dark".to_string()),
+            "label" => {
+                let text = self.fill(step, "text");
+                let detail = format!("says \"{text}\"");
+                (KeyChange::Label { text, for_ms }, detail)
+            }
+            other => {
+                let why = format!("unknown Deck key action \"{other}\"");
+                return self.record("Deck key", StepStatus::Failed, why);
+            }
+        };
+        if self.ctx.dry {
+            return self.record(
+                "Deck key",
+                StepStatus::Skipped,
+                format!("would say it {detail}"),
+            );
+        }
+        let now = super::twitch::unix_ms();
+        self.env
+            .deck_keys
+            .change(&self.ctx.integration_id, change, now);
+        self.record("Deck key", StepStatus::Ok, detail);
     }
 
     /// Ask OBS to switch a scene, show or hide a source, or set a text.
@@ -1508,6 +1661,9 @@ impl Runner {
                 "tests never change your Twitch rewards",
             );
         }
+        if self.skip_on_test_stream(label.clone()) {
+            return;
+        }
         match self.blocking(move |h| h.reward(&title, enabled)).await {
             Ok(()) => self.record(label, StepStatus::Ok, ""),
             Err(e) => self.record(label, StepStatus::Failed, e),
@@ -1542,6 +1698,11 @@ impl Runner {
             self.set("stream.category", category.unwrap_or_default());
             let detail = format!("would set {wanted} (tests never change your channel)");
             return self.record(label, StepStatus::Skipped, detail);
+        }
+        if self.skip_on_test_stream(label) {
+            self.set("stream.ok", "no");
+            self.set("stream.error", TEST_STREAM_SKIP);
+            return;
         }
         let done = self
             .blocking(move |h| h.channel(title.as_deref(), category.as_deref()))
@@ -1852,6 +2013,48 @@ fn percent_decode(text: &str) -> String {
 fn json_field(body: &str, path: &str) -> Option<String> {
     let doc = json::parse(body).ok()?;
     doc.path(path).map(|v| v.to_display())
+}
+
+/// True when a URL points at this PC or the home network: a loopback or
+/// private address, `localhost`, a `.local`/`.lan`/`.home.arpa` name, or a
+/// bare name with no dots (a LAN machine). Anything else is the internet.
+fn is_local_url(url: &str) -> bool {
+    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host_port.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
+        None => host_port.split(':').next().unwrap_or_default(),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return is_local_ip(ip);
+    }
+    let local_suffixes = [".localhost", ".local", ".lan", ".home.arpa"];
+    host == "localhost" || !host.contains('.') || local_suffixes.iter().any(|s| host.ends_with(s))
+}
+
+fn is_local_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+        }
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_local_ip(std::net::IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                let is_unique_local = first & 0xfe00 == 0xfc00;
+                let is_link_local = first & 0xffc0 == 0xfe80;
+                v6.is_loopback() || v6.is_unspecified() || is_unique_local || is_link_local
+            }
+        },
+    }
 }
 
 /// The variables a chat command or chat message brings, with the samples
@@ -2343,6 +2546,8 @@ fn obs_label(action: &obsws::Action) -> String {
             muted: Some(false),
         } => format!("Unmute {source}"),
         obsws::Action::Mute { source, .. } => format!("Mute or unmute {source}"),
+        obsws::Action::Volume { source, .. } => format!("Volume of {source}"),
+        obsws::Action::ReadAudio => "Read the mixer".to_string(),
         obsws::Action::Filter {
             source,
             filter,
@@ -2429,6 +2634,8 @@ mod tests {
         fail_discord: bool,
         /// No stream on.
         offline: bool,
+        /// OBS streams only to the Test destination.
+        test_stream: bool,
     }
 
     impl Host for FakeHost {
@@ -2440,6 +2647,7 @@ mod tests {
                 hold_active: true,
                 hold_left_ms: 102_000,
                 channel: "texaz".into(),
+                test_stream: self.test_stream,
                 ..LiveState::default()
             }
         }
@@ -2607,6 +2815,7 @@ mod tests {
             discord_messages: Arc::new(Mutex::new(HashMap::new())),
             discord_turns: Arc::new(DiscordTurns::default()),
             timeline: Arc::new(Mutex::new(Timeline::default())),
+            deck_keys: Default::default(),
             emit: Box::new(|_| {}),
         })
     }
@@ -2932,6 +3141,119 @@ mod tests {
         assert!(light_command("on", "", "200").is_err_and(|e| e.contains("1 to 100")));
     }
 
+    /// On a stream that only reaches the Test destination, steps that
+    /// would reach Twitch, Discord or the internet are skipped and say why;
+    /// steps that stay on this PC or the home network still run.
+    #[tokio::test]
+    async fn a_test_stream_keeps_steps_off_real_platforms() {
+        let host = Arc::new(FakeHost {
+            test_stream: true,
+            ..FakeHost::default()
+        });
+        let steps = [
+            Step::new(StepKind::Chat, &[("text", "hello chat")]),
+            Step::new(StepKind::Discord, &[("connection", "mods"), ("text", "hi")]),
+            Step::new(StepKind::Http, &[("url", "https://example.com/x")]),
+            Step::new(StepKind::Http, &[("url", "http://192.168.1.20/on")]),
+            Step::new(StepKind::Marker, &[("description", "clutch")]),
+            Step::new(StepKind::Clip, &[]),
+            Step::new(
+                StepKind::Light,
+                &[
+                    ("device", "wiz:192.168.1.20#ab"),
+                    ("name", "Desk"),
+                    ("action", "on"),
+                ],
+            ),
+        ];
+        let (_, log) = go(&host, &steps, ctx(&[], false)).await;
+        let calls = host.calls.lock().clone();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(
+            calls[0].starts_with("http POST http://192.168.1.20/on"),
+            "{calls:?}"
+        );
+        assert!(calls[1].starts_with("light "), "{calls:?}");
+        let skipped: Vec<_> = log
+            .iter()
+            .filter(|l| l.detail == TEST_STREAM_SKIP)
+            .map(|l| l.label.as_str())
+            .collect();
+        assert_eq!(skipped.len(), 5, "{log:?}");
+    }
+
+    /// A clip skipped on a test stream tells the next steps it failed, so
+    /// a "post the clip link" step doesn't post an empty link.
+    #[tokio::test]
+    async fn a_clip_skipped_on_a_test_stream_reads_as_not_made() {
+        let host = Arc::new(FakeHost {
+            test_stream: true,
+            ..FakeHost::default()
+        });
+        let steps = [
+            Step::new(StepKind::Clip, &[]),
+            Step::new(
+                StepKind::Http,
+                &[("url", "http://localhost:9000/{clip.ok}")],
+            ),
+        ];
+        let (_, _) = go(&host, &steps, ctx(&[], false)).await;
+        assert_eq!(
+            host.calls.lock().as_slice(),
+            ["http POST http://localhost:9000/no "]
+        );
+    }
+
+    /// The streamer's own Test button still sends for real on a test stream.
+    #[tokio::test]
+    async fn a_test_run_still_sends_on_a_test_stream() {
+        let host = Arc::new(FakeHost {
+            test_stream: true,
+            ..FakeHost::default()
+        });
+        let steps = [Step::new(StepKind::Chat, &[("text", "hello chat")])];
+        let (_, log) = go(&host, &steps, ctx(&[], true)).await;
+        assert_eq!(host.calls.lock().len(), 1, "{log:?}");
+    }
+
+    #[test]
+    fn local_urls_are_this_pc_or_the_home_network() {
+        let local = [
+            "http://localhost:8080/x",
+            "http://127.0.0.1/x",
+            "https://192.168.1.20/api",
+            "http://10.0.0.5",
+            "http://172.16.4.1:80/",
+            "http://169.254.1.1/",
+            "http://[::1]:7799/state",
+            "http://[fe80::1]/",
+            "http://[fd12::3]/",
+            "http://user:pw@192.168.0.2/x",
+            "http://hue-bridge/api",
+            "http://bridge.local/api",
+            "http://pc.home.arpa/",
+            "http://[::ffff:192.168.1.2]/",
+        ];
+        for url in local {
+            assert!(is_local_url(url), "{url}");
+        }
+        let public = [
+            "https://example.com/x",
+            "https://api.twitch.tv/helix",
+            "http://8.8.8.8/",
+            "http://172.32.0.1/",
+            "http://[2001:db8::1]/",
+            "https://localhost.evil.com/",
+            "http://192.168.1.2.nip.io/",
+            "https://evil.com/?u=http://127.0.0.1",
+            "https://127.0.0.1@evil.com/",
+            "",
+        ];
+        for url in public {
+            assert!(!is_local_url(url), "{url}");
+        }
+    }
+
     /// A color from chat reaches the light; a dry run leaves it alone.
     #[tokio::test]
     async fn a_light_takes_its_color_from_chat() {
@@ -3219,6 +3541,30 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert!(calls[0].contains("Mic/Aux") && calls[1].contains("Desktop Audio"));
         assert_eq!(log[1].label, "Mute Desktop Audio");
+    }
+
+    /// Asked on Kick, the answer shows on stream, one per gap; asked in
+    /// someone else's chat, it is never answered.
+    #[tokio::test]
+    async fn an_answer_asked_elsewhere_goes_on_stream_once_per_gap() {
+        let host = Arc::new(FakeHost::default());
+        let steps = [Step::new(
+            StepKind::Chat,
+            &[("text", "/me hi {user}"), ("elsewhere", "stream")],
+        )];
+        let asked = [("user", "Ana"), ("platform", "kick")];
+        let (_, log) = go(&host, &steps, ctx(&asked, false)).await;
+        assert_eq!(log[0].status, StepStatus::Ok);
+        let (_, log) = go(&host, &steps, ctx(&asked, false)).await;
+        assert_eq!(log[0].detail, "another answer went on stream moments ago");
+        let extra = [
+            ("user", "Ana"),
+            ("platform", "kick"),
+            ("chat_channel", "xqc"),
+        ];
+        let (_, log) = go(&host, &steps, ctx(&extra, false)).await;
+        assert_eq!(log[0].status, StepStatus::Skipped);
+        assert_eq!(host.calls.lock().as_slice(), ["overlay Ana|hi Ana|8||"]);
     }
 
     #[tokio::test]

@@ -1,0 +1,35 @@
+/* - Integrations > Connections > Chats: your stream's chats, extra chats - */
+.ig-ic-chats{--dc:#a78bfa}
+.ig-ic-via{--dc:#5ac8fa}
+.ch-pane{gap:12px}
+.ch-pane .dcard-host{font-family:inherit}
+.ch-sec{display:flex;align-items:baseline;gap:10px;margin-top:2px}
+.ch-sec .ic-label{margin:0}
+.ch-sec span:last-child{font-size:12px;color:var(--fg-4)}
+.ch-r{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}
+.ch-fix{display:flex;gap:8px;align-items:center;flex:0 1 300px;margin-left:auto}
+.ch-fix .ic-input{padding:7px 10px;font-size:12.5px;min-width:0}
+.ch-ask{border-color:color-mix(in oklch,var(--warn) 40%,var(--line))}
+.ch-q{color:var(--warn);font-size:12px}
+.ch-why{color:var(--warn);font-size:12px;white-space:normal}
+.ch-sub{margin-left:44px;padding:8px 12px;background:transparent}
+.ch-sub .dcard-icon{width:24px;height:24px;border-radius:7px}
+.ch-sub .dcard-icon svg{width:12px;height:12px}
+.ch-dim > .dcard-icon,.ch-dim > .dcard-id{opacity:.6}
+.ch-note{margin:-2px 0 0 44px;font-size:12px;line-height:1.45;color:var(--fg-3)}
+.ch-foot{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-3)}
+.ch-foot i{width:6px;height:6px;border-radius:50%;background:var(--live);flex:none}
+.ch-open{margin-top:-4px}
+.ch-form{animation:chPop .28s var(--ease-out)}
+.ch-found .dcard-icon{width:32px;height:32px}
+.ch-found.bad{border-color:color-mix(in oklch,var(--danger) 40%,var(--line))}
+.ch-found.bad .dcard-host{color:var(--danger)}
+.ch-chips{display:flex;flex-wrap:wrap;gap:6px}
+.ch-chip{appearance:none;height:28px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg-2);color:var(--fg-3);
+  font:inherit;font-family:var(--mono);font-size:12px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.ch-chip.on{color:var(--fg);border-color:color-mix(in oklch,var(--accent) 55%,transparent);background:color-mix(in oklch,var(--accent) 12%,var(--bg-2))}
+.ch-try{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}
+.ch-try button{appearance:none;border:0;background:none;padding:0;font:inherit;font-family:var(--mono);font-size:11.5px;color:var(--accent);cursor:pointer}
+.ch-try button:hover{text-decoration:underline}
+@keyframes chPop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.ch-form{animation:none}}

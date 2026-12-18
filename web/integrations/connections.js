@@ -5,7 +5,8 @@
 const CONNECTIONS = [
   ['discord', 'bubble', 'Discord', 'Messages and live-updating cards in your server.'],
   ['twitch', 'tv', 'Twitch', 'Chat, VOD markers, clips, and follows, subs and raids.'],
-  ['phone', 'phone', 'Phone', 'Pushes to your phone, through the free ntfy app.'],
+  ['chats', 'users', 'Chats', 'Read every chat you stream to, plus any channel you add. No login needed.'],
+  ['phone', 'bell', 'Push alerts', 'Notifications on your phone, through the free ntfy app.'],
   ['obs', 'rec', 'OBS', 'Scenes, sources and recording, through OBS\'s WebSocket.'],
   ['stream', 'screen', 'Alerts page', 'Where alerts show up on stream, and how they look.'],
 ];
@@ -21,6 +22,7 @@ function connState(id){
       if (!t.main.login) return ['todo', t.available ? 'Connect' : 'Set up'];
       return t.main.chat === 'connected' ? ['ok', 'connected'] : ['warn', 'chat ' + t.main.chat];
     case 'phone': return c.phone.topic ? ['ok', 'connected'] : ['todo', 'Connect'];
+    case 'chats': return Chats.summary();
     // The open dashboard keeps OBS connected. Out of reach only warns when
     // an integration needs it: otherwise it just has to be set up.
     case 'obs': {
@@ -51,7 +53,7 @@ const Conn = {
   render(){
     // A slow reply can land after the user left this page.
     if (Modal.kind !== 'connections') return;
-    const panes = {discord:() => this.discordHtml(), twitch:() => this.twitchHtml(), phone:() => this.phoneHtml(),
+    const panes = {discord:() => this.discordHtml(), twitch:() => this.twitchHtml(), chats:() => Chats.html(), phone:() => this.phoneHtml(),
       obs:() => this.obsHtml(), stream:() => this.alertsHtml()};
     const cards = CONNECTIONS.map(([id, icon, name, blurb]) => {
       const open = this.tab === id, [cls, words] = connState(id);
@@ -184,7 +186,7 @@ const Conn = {
   phoneHtml(){
     const p = S.data.connections.phone;
     return `<div class="sys-section ig-form">
-      <div class="ig-insp-p">Phone pushes use <b>ntfy</b>, a free app for Android and iPhone. Install it, subscribe to a topic, and put the same topic here. Anyone who knows the topic can read it, so make it hard to guess.</div>
+      <div class="ig-insp-p">Push alerts use <b>ntfy</b>, a free app for Android and iPhone. Install it, subscribe to a topic, and put the same topic here. Anyone who knows the topic can read it, so make it hard to guess.</div>
       <div class="dfg">${secretField('p-topic', `<div class="ig-copy-row"><input class="ic-input mono ig-secret" data-bind="p-topic" value="${esc(p.topic)}" placeholder="instantclone-…" spellcheck="false" autocomplete="off">
         <button class="ic-btn ic-btn-ghost ig-small" data-act="p-random" title="Make a hard-to-guess topic">Random</button></div>`, 'Topic')}
         <div class="dff"><label>Server <span class="muted">(optional)</span></label><input class="ic-input mono" data-bind="p-server" value="${esc(p.server)}" placeholder="https://ntfy.sh" spellcheck="false"></div></div>
@@ -195,11 +197,17 @@ const Conn = {
     const el = q(`[data-bind="${bind}"]`);
     return el ? el.value : '';
   },
+  input(el){
+    if (this.tab === 'chats') Chats.input(el);
+  },
   async act(a, el){
+    if (a.startsWith('ch-')) return Chats.act(a, el);
     switch (a){
       case 'conn-tab':
         this.tab = this.tab === el.dataset.tab ? null : el.dataset.tab;
         this.editing = null;
+        Chats.form = null;
+        Chats.editing = null;
         this.render();
         if (this.tab) revealOpened(q(`[data-key="cx-${this.tab}"]`));
         return true;

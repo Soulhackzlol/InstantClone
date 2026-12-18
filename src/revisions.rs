@@ -41,9 +41,13 @@ pub enum Topic {
     Streamlabs,
     /// The dashboard's log: a line was added, or it was cleared.
     Logs,
+    /// The phone deck: switched, a phone joined, left or pressed a key.
+    Phone,
+    /// A key on the phone deck or the Stream Deck ran an integration.
+    Decks,
 }
 
-const TOPICS: [Topic; 8] = [
+const TOPICS: [Topic; 10] = [
     Topic::Config,
     Topic::Destinations,
     Topic::Profiles,
@@ -52,6 +56,8 @@ const TOPICS: [Topic; 8] = [
     Topic::Obs,
     Topic::Streamlabs,
     Topic::Logs,
+    Topic::Phone,
+    Topic::Decks,
 ];
 
 impl Topic {
@@ -65,6 +71,8 @@ impl Topic {
             Topic::Obs => "obs",
             Topic::Streamlabs => "streamlabs",
             Topic::Logs => "logs",
+            Topic::Phone => "phone",
+            Topic::Decks => "decks",
         }
     }
 

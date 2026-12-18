@@ -73,11 +73,18 @@ impl Feed {
     }
 
     pub fn to_json(&self) -> Value {
+        self.newest_json(KEEP)
+    }
+
+    /// The newest `limit` events, oldest first.
+    pub fn newest_json(&self, limit: usize) -> Value {
         let inner = self.inner.lock();
+        let skip = inner.events.len().saturating_sub(limit);
         Value::Arr(
             inner
                 .events
                 .iter()
+                .skip(skip)
                 .map(|e| {
                     json::obj([
                         ("id", Value::Num(e.id as f64)),

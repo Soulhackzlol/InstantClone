@@ -1,0 +1,68 @@
+{
+  "UUID": "com.s1moscs.instantclone",
+  "Name": "InstantClone",
+  "Author": "Soulhackzlol",
+  "Description": "Keys for InstantClone: delay presets, cut back to live, cut after your reaction airs, and keys that run your integrations. Keys show the live state.",
+  "URL": "https://s1moscs.dev/instantclone",
+  "Version": "0.2.0.0",
+  "SDKVersion": 2,
+  "Icon": "static/img/plugin",
+  "Category": "InstantClone",
+  "CategoryIcon": "static/img/category",
+  "CodePath": "plugin/index.js",
+  "CodePathWin": "plugin/index.js",
+  "CodePathMac": "plugin/index.js",
+  "PropertyInspectorPath": "pi/index.html",
+  "Nodejs": {
+    "Version": "20"
+  },
+  "OS": [
+    { "Platform": "windows", "MinimumVersion": "10" },
+    { "Platform": "mac", "MinimumVersion": "12" }
+  ],
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
+  "Actions": [
+    {
+      "UUID": "com.s1moscs.instantclone.delay",
+      "Name": "Delay",
+      "Tooltip": "Turn a delay on, switch to this one, or go back to live. Set 0 for a back-to-live key.",
+      "Icon": "static/img/action-delay",
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": true,
+      "States": [{ "Image": "static/img/key-default" }]
+    },
+    {
+      "UUID": "com.s1moscs.instantclone.cut",
+      "Name": "Cut to live",
+      "Tooltip": "Drop the delay and go back to live right now.",
+      "Icon": "static/img/action-cut",
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": true,
+      "States": [{ "Image": "static/img/key-default" }]
+    },
+    {
+      "UUID": "com.s1moscs.instantclone.cutafter",
+      "Name": "Cut after this airs",
+      "Tooltip": "Go back to live as soon as what just happened has reached viewers.",
+      "Icon": "static/img/action-cutafter",
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": true,
+      "States": [{ "Image": "static/img/key-default" }]
+    },
+    {
+      "UUID": "com.s1moscs.instantclone.integration",
+      "Name": "Integration",
+      "Tooltip": "Run one of your InstantClone integrations. Its Deck key steps can light this key, flash it or put a word on it.",
+      "Icon": "static/img/action-integration",
+      "Controllers": ["Keypad"],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": true,
+      "States": [{ "Image": "static/img/key-default" }]
+    }
+  ]
+}

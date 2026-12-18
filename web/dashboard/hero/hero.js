@@ -354,7 +354,7 @@ async function arm(ms){
   // its message if bitrate rose between our check above and the request.
   const r = await postAction('/arm', new URLSearchParams({ms: String(ms)}));
   if (!r.ok){
-    toast(r.error, 'err');
+    toastFailure(ms > 0 ? `Could not arm ${fmtDelay(ms)}` : 'Could not disarm', r);
     tick();
     return;
   }
@@ -367,7 +367,7 @@ async function delayAction(url, phase, done, failed){
   setPending(phase);
   const r = await postAction(url);
   if (r.ok) toast(done[0], done[1]);
-  else { clearPending(); toast(`${failed}: ${r.error}`, 'err'); }
+  else { clearPending(); toastFailure(failed, r); }
   tick();
 }
 function activate(){ return delayAction('/activate', 'active', ['Delay active', 'ok'], 'Could not activate the delay'); }
@@ -382,13 +382,13 @@ async function cutAfter(){
   if (lastState && lastState.safe_cut_pending){
     const r = await postAction('/cut-after/cancel');
     if (r.ok) toast('Scheduled cut cancelled', 'info');
-    else toast(`Could not cancel the scheduled cut: ${r.error}`, 'err');
+    else toastFailure('Could not cancel the scheduled cut', r);
     tick();
     return;
   }
   const r = await postAction('/cut-after');
   if (r.ok) toast('Marked. Cutting to live once this moment airs.', 'ok');
-  else toast(r.error, 'err');
+  else toastFailure('Could not mark the cut', r);
   tick();
 }
 function cutAfterClick(ev){

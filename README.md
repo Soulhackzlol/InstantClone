@@ -234,6 +234,28 @@ InstantClone talks to Discord, Twitch chat, your phone, OBS and your own tools. 
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+**📲 Phone deck**
+Your phone becomes a control deck, over your own Wi-Fi, with no app to install. Switch it on in **Integrations**, scan the code (or type the address and a 6-digit code if your camera shows the link as text), and pick a ready-made deck. Keys run your integrations and the delay; add scenes, a mixer, counters, goals, timers, chat and events, on tabs you arrange. Move, resize and restyle every key on the phone or on your PC, with undo.
+
+</td>
+<td valign="top">
+
+**🎛 Stream Deck plugin** <sub>experimental</sub>
+A plugin for Elgato Stream Deck and Ajazz / Mirabox Stream Dock, installed from **Integrations** in one click. Keys for delay on/off, cut now and any integration, in five themes. On the same PC it finds InstantClone by itself, whatever the port or password.
+
+</td>
+</tr>
+<tr>
+<td valign="top" colspan="2">
+
+**💬 Every chat in one place**
+Your Twitch chat and the Kick, YouTube and TikTok chats of the places you stream to, in one view: in an OBS dock, a popout window, on stream, and on the phone deck. No login needed for the others, and extra chats (a friend's, a co-stream) join by pasting a link. Emotes show as pictures, 7TV, BetterTTV and FrankerFaceZ included, with an icon for each platform and for mods, VIPs and subs. Chat commands can run on every chat, or only the ones you pick.
+
+</td>
+</tr>
 </table>
 
 > [!TIP]
@@ -293,7 +315,7 @@ InstantClone talks to Discord, Twitch chat, your phone, OBS and your own tools. 
 
 **Stream Deck recipe**
 
-In **Integrations**, add one that starts with **A button** and does a **Delay action**, then press **Make an address**. Use that address in Stream Deck's **Website** action with **GET request in background** on, or as an HTTP request in Bitfocus Companion. It works with a dashboard password too, so keep it secret.
+The easiest way is the plugin: **Integrations → Stream Deck → Install**. Without it (or for Bitfocus Companion), in **Integrations**, add one that starts with **A button** and does a **Delay action**, then press **Make an address**. Use that address in Stream Deck's **Website** action with **GET request in background** on, or as an HTTP request in Bitfocus Companion. It works with a dashboard password too, so keep it secret.
 
 A plugin that can POST can call the API directly:
 

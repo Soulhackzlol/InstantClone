@@ -293,6 +293,11 @@ impl Twitch {
         }
     }
 
+    /// Whether the streamer's account is signed in: cheaper than `channel`.
+    pub fn signed_in(&self) -> bool {
+        self.store.accounts.lock().main.is_some()
+    }
+
     /// The streamer's channel login, or empty.
     pub fn channel(&self) -> String {
         self.account(Which::Main)

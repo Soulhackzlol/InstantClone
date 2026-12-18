@@ -51,6 +51,9 @@ const GLOBAL_RUNS: usize = 32;
 const PER_INTEGRATION_RUNS: usize = 16;
 const GLOBAL_STARTED: usize = 64;
 const ACTIVITY_KEEP: usize = 150;
+/// The same limits the Counter step keeps.
+const MAX_COUNTERS: usize = 5000;
+const MAX_COUNTER_NAME: usize = 100;
 const TICK: Duration = Duration::from_millis(250);
 /// Why a run may not start now, before the run limits are asked.
 #[derive(Debug, PartialEq)]
@@ -104,6 +107,71 @@ fn viewer_key(integration_id: &str, idx: usize, login: &str) -> String {
     format!("{integration_id}#{idx}#{login}")
 }
 
+/// A viewer's login as cooldowns count it: Twitch's as it is, other
+/// platforms' with theirs in front (`kick:ana` isn't Twitch's `ana`).
+fn viewer_login(platform: &str, login: &str) -> String {
+    if platform == "twitch" {
+        login.to_string()
+    } else {
+        format!("{platform}:{login}")
+    }
+}
+
+/// Where a chat message was typed.
+#[derive(Clone, Copy)]
+struct Origin<'a> {
+    platform: &'static str,
+    /// The channel, for the other chats; empty for the streamer's Twitch.
+    channel: &'a str,
+    /// What an extra chat allows; `None` for the streamer's own chats.
+    policy: Option<&'a super::chats::Policy>,
+}
+
+impl Origin<'_> {
+    const TWITCH: Origin<'static> = Origin {
+        platform: "twitch",
+        channel: "",
+        policy: None,
+    };
+
+    /// Whether a trigger limited to `platforms` (empty: all) hears this chat.
+    fn on(&self, platforms: &[String]) -> bool {
+        platforms.is_empty() || platforms.iter().any(|p| p == self.platform)
+    }
+
+    /// Whether `msg` may run the chat command `command` from here: an
+    /// extra chat goes by what it allows, the streamer's own by the
+    /// trigger's platforms.
+    fn may_run(&self, platforms: &[String], command: &str, msg: &ChatMessage) -> bool {
+        match self.policy {
+            Some(policy) => policy.allows(msg, command),
+            None => self.on(platforms),
+        }
+    }
+
+    fn viewer(&self, msg: &ChatMessage) -> String {
+        viewer_login(self.platform, &msg.user_login)
+    }
+
+    /// `{platform}` for every chat run, `{chat_channel}` for an extra
+    /// chat's (the reply step reads it: that chat isn't ours to post in).
+    fn add_vars(&self, vars: &mut BTreeMap<String, String>) {
+        vars.insert("platform".to_string(), self.platform.to_string());
+        if self.policy.is_some() {
+            vars.insert("chat_channel".to_string(), self.channel.to_string());
+        }
+    }
+
+    /// " (Kick)" or " (luna_plays)" after a run's trigger; nothing for Twitch.
+    fn where_said(&self) -> String {
+        match (self.policy.is_some(), self.platform) {
+            (true, _) => format!(" ({})", self.channel),
+            (false, "twitch") => String::new(),
+            (false, platform) => format!(" ({})", super::chat_log::platform_name(platform)),
+        }
+    }
+}
+
 /// How often per-viewer and per-trigger bookkeeping is trimmed. A busy
 /// chat adds an entry per viewer per command; without trimming, a long
 /// stream would only ever grow them.
@@ -147,6 +215,11 @@ enum Input {
     },
     #[cfg_attr(not(windows), allow(dead_code))]
     Shortcut(Shortcut, String),
+    /// A phone deck key bound to this integration was pressed.
+    DeckPress {
+        integration_id: String,
+        vars: BTreeMap<String, String>,
+    },
     Obs(ObsNews),
     Login(Which),
     CancelLogin,
@@ -234,6 +307,14 @@ pub struct Handle {
     pub feed: Arc<super::feed::Feed>,
     /// Goals and timers: where each stands, and what moves them.
     pub goals: Arc<super::goals::Tracker>,
+    /// How phone deck keys look, as Deck key steps and presses set it.
+    pub deck_keys: Arc<super::deck::KeyStates>,
+    /// The last lines of every chat read, for the phone deck's Chat panel.
+    pub chat_log: Arc<super::chat_log::ChatLog>,
+    /// How each chat besides the streamer's Twitch is doing.
+    pub chats: Arc<super::chats::Hub>,
+    /// 7TV, BetterTTV and FrankerFaceZ emotes, for the chat log's pictures.
+    pub emote_sets: Arc<super::emote_sets::EmoteSets>,
     store: Arc<Store>,
     /// Integration hotkeys Windows wouldn't register (another app holds
     /// them, or there are too many), for the dashboard to point out.
@@ -333,6 +414,128 @@ impl Handle {
         }
     }
 
+    /// A deck key that runs an integration was pressed, on the phone deck or
+    /// a Stream Deck (`source`). A toggle flips first and tells the
+    /// integration which way (`{deck_on}`); `{deck_key}` is the key's name.
+    pub fn press_deck_key(
+        &self,
+        integration_id: &str,
+        label: &str,
+        is_toggle: bool,
+        source: super::deck::DeckSource,
+    ) -> Result<(), String> {
+        if integration_id.is_empty() {
+            return Err("This key runs nothing yet. Pick an integration for it.".to_string());
+        }
+        let mut vars = BTreeMap::from([
+            ("deck_key".to_string(), label.to_string()),
+            ("source".to_string(), source.var().to_string()),
+        ]);
+        if is_toggle {
+            let on = self.deck_keys.flip(integration_id, unix_ms());
+            vars.insert(
+                "deck_on".to_string(),
+                if on { "yes" } else { "no" }.to_string(),
+            );
+        }
+        // Noted first: a quick run may report how it went before
+        // `deck_press` even returns.
+        self.deck_keys
+            .note_press(integration_id, label, source, unix_ms());
+        if self.deck_press(integration_id, vars) {
+            Ok(())
+        } else {
+            self.deck_keys
+                .note_outcome(integration_id, "busy", unix_ms());
+            Err("InstantClone is busy. Press again in a moment.".to_string())
+        }
+    }
+
+    /// Run the integration's shortcut handlers for a deck key. `vars` reach
+    /// its steps. False when the engine is too busy to take it.
+    fn deck_press(&self, integration_id: &str, vars: BTreeMap<String, String>) -> bool {
+        let input = Input::DeckPress {
+            integration_id: integration_id.to_string(),
+            vars,
+        };
+        let sent = self.tx.try_send(input).is_ok();
+        if !sent {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        sent
+    }
+
+    /// Each named counter's value (0 for one never counted), for the phone.
+    pub fn counter_values(&self, names: &[&str]) -> Vec<(String, i64)> {
+        let counters = self.store.counters.lock();
+        names
+            .iter()
+            .map(|name| (name.to_string(), counters.get(*name).copied().unwrap_or(0)))
+            .collect()
+    }
+
+    /// Every counter's name, for the phone to offer.
+    pub fn counter_names(&self) -> Vec<String> {
+        self.store.counters.lock().keys().cloned().collect()
+    }
+
+    /// Add `by` to a counter (negative counts down), or set it to 0 when
+    /// `reset`. Says its new value.
+    pub fn change_counter(&self, name: &str, by: i64, reset: bool) -> Result<i64, String> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > MAX_COUNTER_NAME {
+            return Err("that isn't a counter's name".to_string());
+        }
+        let mut counters = self.store.counters.lock();
+        if counters.len() >= MAX_COUNTERS && !counters.contains_key(name) {
+            return Err("there are too many counters; reset some first".to_string());
+        }
+        let current = counters.get(name).copied().unwrap_or(0);
+        let next = if reset { 0 } else { current.saturating_add(by) };
+        counters.insert(name.to_string(), next);
+        drop(counters);
+        self.store.dirty.store(true, Ordering::Relaxed);
+        Ok(next)
+    }
+
+    /// OBS's connection state and the scene on air, without keeping OBS
+    /// connected the way `obs_status` does. `keep` asks for that too.
+    pub fn obs_scene(&self, keep: bool) -> (&'static str, String) {
+        if keep {
+            self.keep_obs_for_dashboard();
+        }
+        let status = self.obs.lock();
+        (status.state, status.current.clone())
+    }
+
+    /// The scenes and sources OBS last listed.
+    pub fn obs_names(&self) -> (Vec<String>, Vec<String>) {
+        let status = self.obs.lock();
+        (status.scenes.clone(), status.sources.clone())
+    }
+
+    /// Each source with sound, in OBS's source order, keeping OBS
+    /// connected: what the phone deck's mixer shows.
+    pub fn obs_audio(&self) -> Vec<(String, obsws::Audio)> {
+        self.keep_obs_for_dashboard();
+        let mut status = self.obs.lock();
+        if !status.audio_wanted {
+            status.audio_wanted = true;
+            // Unanswered on purpose: the answers land in the status.
+            let (reply, _) = std::sync::mpsc::channel();
+            let _ = self.obs_commands.try_send(obsws::Command {
+                action: obsws::Action::ReadAudio,
+                reply,
+                deadline: Instant::now() + obsws::CALL_TIMEOUT,
+            });
+        }
+        status
+            .sources
+            .iter()
+            .filter_map(|name| Some((name.clone(), status.audio.get(name)?.clone())))
+            .collect()
+    }
+
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_refused_keys(&self, combos: Vec<String>) {
         *self.refused_keys.lock() = combos;
@@ -384,6 +587,11 @@ impl Handle {
     }
 
     fn push(&self, record: Record) {
+        // The key pressed on the phone says how it went.
+        if super::deck::DeckSource::from_trigger(&record.trigger).is_some() && !record.test {
+            self.deck_keys
+                .note_outcome(&record.integration_id, record.status, record.at_ms);
+        }
         // "busy" and "cooldown" aren't runs: they must not clear a failing
         // streak or fill the history dots, and a flood of them is one line
         // in the log.
@@ -581,6 +789,7 @@ pub fn start(
 ) -> std::io::Result<Arc<Handle>> {
     let (tx, rx) = mpsc::channel(QUEUE);
     let (chat_tx, chat_rx) = mpsc::channel(256);
+    let (heard_tx, heard_rx) = mpsc::channel(256);
     let (twitch_events_tx, mut twitch_events) = mpsc::channel(64);
     let store = Arc::new(Store::open(&data_dir));
     let log_ctrl = ctrl.clone();
@@ -602,6 +811,10 @@ pub fn start(
         alerts: alerts.clone(),
         feed: feed.clone(),
         goals: store.goals.clone(),
+        deck_keys: Default::default(),
+        chat_log: Default::default(),
+        chats: Default::default(),
+        emote_sets: Default::default(),
         store: store.clone(),
         refused_keys: Mutex::new(Vec::new()),
         dropped: AtomicU64::new(0),
@@ -660,8 +873,15 @@ pub fn start(
                         }
                     }
                 });
+                // And the other chats (Kick, YouTube, TikTok, extra chats).
+                tokio::spawn(super::chats::run(
+                    settings.clone(),
+                    ctrl.clone(),
+                    engine_handle.chats.clone(),
+                    heard_tx,
+                ));
                 let mut engine = Engine::new(engine_handle, host, store, ctrl, want_obs);
-                engine.run(rx, chat_rx, settings).await;
+                engine.run(rx, (chat_rx, heard_rx), settings).await;
             });
         })?;
     Ok(handle)
@@ -804,7 +1024,10 @@ impl Engine {
     async fn run(
         &mut self,
         mut rx: mpsc::Receiver<Input>,
-        mut chat_rx: mpsc::Receiver<ChatMessage>,
+        (mut chat_rx, mut heard_rx): (
+            mpsc::Receiver<ChatMessage>,
+            mpsc::Receiver<super::chats::Heard>,
+        ),
         mut settings: watch::Receiver<Settings>,
     ) {
         self.apply_settings(&settings.borrow_and_update());
@@ -818,6 +1041,7 @@ impl Engine {
                     None => return,
                 },
                 Some(msg) = chat_rx.recv() => self.chat(msg),
+                Some(heard) = heard_rx.recv() => self.heard(heard),
                 changed = settings.changed() => {
                     if changed.is_err() {
                         return;
@@ -877,6 +1101,7 @@ impl Engine {
         let keep = |key: &String| alive.iter().any(|id| key.starts_with(&format!("{id}#")));
         self.last_run.retain(|k, _| keep(k));
         self.viewer_last.retain(|k, _| keep(k));
+        self.handle.deck_keys.keep_only(&alive);
         self.cooldown_told.retain(|k, _| keep(k));
         self.timers.retain(|k, _| keep(k));
         self.still_down_fired.retain(|k, _| keep(k));
@@ -957,6 +1182,10 @@ impl Engine {
                 reply,
             } => self.test(*integration, handler, run, reply),
             Input::Shortcut(from, signature) => self.shortcut(from, &signature),
+            Input::DeckPress {
+                integration_id,
+                vars,
+            } => self.deck_press(&integration_id, vars),
             Input::Obs(ObsNews::Happened(event)) => self.event(event),
             Input::Obs(news) => self.scene(news),
             Input::Login(which) => self.handle.twitch.begin_login(which),
@@ -1297,6 +1526,9 @@ impl Engine {
     }
 
     fn chat(&mut self, msg: ChatMessage) {
+        // The panel shows chat as viewers see it: a partner's or the bot's
+        // lines too.
+        self.log_chat("twitch", "", &msg);
         // A Shared Chat partner's viewers only count when the streamer said
         // so: otherwise anyone there could use this channel's commands.
         if msg.from_shared_chat && !self.shared_chat {
@@ -1318,7 +1550,54 @@ impl Engine {
         if is_own_bot {
             return;
         }
-        self.handle.chat.lock().push(&msg, Instant::now());
+        self.listen(&msg);
+        self.chat_triggers(&msg, Origin::TWITCH);
+    }
+
+    /// A line from one of the other chats (`chats`): shown, and run as
+    /// that chat allows.
+    fn heard(&mut self, heard: super::chats::Heard) {
+        let extra = heard.policy.is_some();
+        let via = if extra { heard.channel.as_str() } else { "" };
+        self.log_chat(heard.platform, via, &heard.msg);
+        // An extra chat is someone else's: its talk isn't this stream's.
+        if !extra {
+            self.listen(&heard.msg);
+        }
+        let mut msg = heard.msg;
+        if extra {
+            demote_other_owner(&mut msg);
+        }
+        let origin = Origin {
+            platform: heard.platform,
+            channel: &heard.channel,
+            policy: heard.policy.as_deref(),
+        };
+        self.chat_triggers(&msg, origin);
+    }
+
+    fn log_chat(&self, platform: &'static str, via: &str, msg: &ChatMessage) {
+        let line = super::chat_log::Line {
+            platform,
+            via: via.to_string(),
+            user: msg.display_name.clone(),
+            role: super::chat_log::twitch_role(msg),
+            text: msg.text.clone(),
+            emotes: {
+                let mut emotes = msg.emotes.clone();
+                self.handle
+                    .emote_sets
+                    .add_to(&msg.room, &msg.text, &mut emotes);
+                emotes
+            },
+        };
+        self.handle.chat_log.add(line, unix_ms());
+    }
+
+    /// Chat that is this stream's: what chat activity triggers and "Wait
+    /// for chat" steps hear.
+    fn listen(&mut self, msg: &ChatMessage) {
+        self.handle.chat.lock().push(msg, Instant::now());
         self.chat_room.heard(
             &Heard {
                 user: msg.display_name.clone(),
@@ -1327,7 +1606,11 @@ impl Engine {
             },
             Instant::now(),
         );
-        self.check_activity(&msg);
+        self.check_activity(msg);
+    }
+
+    /// Run the chat commands and chat message triggers `msg` sets off.
+    fn chat_triggers(&mut self, msg: &ChatMessage, origin: Origin) {
         let text = msg.text.trim();
         let mut words = text.split_whitespace();
         let first = words.next().unwrap_or("").to_lowercase();
@@ -1343,11 +1626,15 @@ impl Engine {
                     aliases,
                     roles,
                     user_cooldown_ms,
+                    platforms,
                     ..
-                } if (*command == first || aliases.contains(&first)) && allowed(*roles, &msg) => {
+                } if (*command == first || aliases.contains(&first))
+                    && allowed(*roles, msg)
+                    && origin.may_run(platforms, command, msg) =>
+                {
                     let last = self
                         .viewer_last
-                        .get(&viewer_key(&i.id, idx, &msg.user_login));
+                        .get(&viewer_key(&i.id, idx, &origin.viewer(msg)));
                     let left = cooldown_left(last.copied(), *user_cooldown_ms, now);
                     Some((i.clone(), idx, first.clone(), *user_cooldown_ms, left))
                 }
@@ -1355,27 +1642,36 @@ impl Engine {
                     pattern,
                     mode,
                     roles,
-                } if allowed(*roles, &msg) && text_matches(text, pattern, *mode) => {
+                    platforms,
+                } if origin.policy.is_none()
+                    && origin.on(platforms)
+                    && allowed(*roles, msg)
+                    && text_matches(text, pattern, *mode) =>
+                {
                     Some((i, idx, "chat".to_string(), 0, None))
                 }
                 _ => None,
             })
             .collect();
         for (integration, idx, label, cooldown_ms, left) in candidates {
-            let key = viewer_key(&integration.id, idx, &msg.user_login);
-            let vars = chat_vars(&msg, &args);
+            let key = viewer_key(&integration.id, idx, &origin.viewer(msg));
+            let mut vars = chat_vars(msg, &args);
+            origin.add_vars(&mut vars);
             if let Some(left) = left {
-                self.tell_cooldown(&integration, idx, (&msg, vars), left);
+                self.tell_cooldown(&integration, idx, (msg, vars), left);
                 continue;
             }
             let trigger = if label == "chat" {
-                "Chat message".to_string()
+                format!("Chat message{}", origin.where_said())
             } else {
-                format!("{label} in chat")
+                format!("{label} in chat{}", origin.where_said())
             };
+            // Only Twitch takes replies; elsewhere the reply step decides.
+            let reply_to =
+                (origin.platform == "twitch" && origin.policy.is_none()).then(|| msg.id.clone());
             // A command that didn't run (quiet hours, busy) doesn't make the
             // viewer wait before trying again.
-            if self.start_run(integration, idx, vars, Some(msg.id.clone()), trigger) {
+            if self.start_run(integration, idx, vars, reply_to, trigger) {
                 self.cooldown_told.remove(&key);
                 if cooldown_ms >= LASTING_COOLDOWN_MS {
                     self.store.cooldowns.lock().insert(key.clone(), now);
@@ -1402,7 +1698,12 @@ impl Engine {
         let clock = super::clock::now();
         let minute_of_day = (clock.hour * 60 + clock.minute) as u16;
         let quiet = integration.quiet.is_some_and(|q| q.contains(minute_of_day));
-        let key = viewer_key(&integration.id, idx, &msg.user_login);
+        let platform = vars.get("platform").map_or("twitch", String::as_str);
+        let key = viewer_key(
+            &integration.id,
+            idx,
+            &viewer_login(platform, &msg.user_login),
+        );
         if cooldown_reply.is_empty() || quiet || self.cooldown_told.contains_key(&key) {
             return;
         }
@@ -1688,6 +1989,34 @@ impl Engine {
         for (integration, idx) in matches {
             let vars = BTreeMap::from([("source".to_string(), source.to_string())]);
             self.start_run(integration, idx, vars, None, label.clone());
+        }
+    }
+
+    /// A deck key: the integration's shortcut handlers run, like a
+    /// hotkey's, with `source` = `phone_deck` or `stream_deck`. A key whose
+    /// integration is off, gone or has no shortcut handler says so on it.
+    fn deck_press(&mut self, integration_id: &str, vars: BTreeMap<String, String>) {
+        let live = self.ctrl.ingest_alive();
+        let matches: Vec<(Arc<Integration>, usize)> = self
+            .enabled_handlers()
+            .filter(|(i, _, h)| {
+                i.id == integration_id
+                    && matches!(h.trigger, Trigger::Shortcut { only_live, .. } if live || !only_live)
+            })
+            .map(|(i, idx, _)| (i, idx))
+            .collect();
+        if matches.is_empty() {
+            let at_ms = unix_ms();
+            self.handle
+                .deck_keys
+                .note_outcome(integration_id, "off", at_ms);
+            return;
+        }
+        let source = vars.get("source").map(String::as_str);
+        let trigger = super::deck::DeckSource::from_var(source.unwrap_or("")).trigger();
+        for (integration, idx) in matches {
+            let trigger = trigger.to_string();
+            self.start_run(integration, idx, vars.clone(), None, trigger);
         }
     }
 
@@ -2165,6 +2494,7 @@ fn make_env(
         discord_messages: discord_messages.clone(),
         discord_turns: discord_turns.clone(),
         timeline: timeline.clone(),
+        deck_keys: handle.deck_keys.clone(),
         emit: Box::new(move |event| {
             if let Some(handle) = events.upgrade() {
                 handle.emit(event);
@@ -2226,6 +2556,15 @@ fn filter_samples(filters: &BTreeMap<String, String>, vars: &mut BTreeMap<String
         if plain && vars.contains_key(name) {
             vars.insert(name.clone(), want.to_string());
         }
+    }
+}
+
+/// In someone else's chat its owner is not the streamer: they count as a
+/// mod there, never as "you", who may run every command.
+fn demote_other_owner(msg: &mut ChatMessage) {
+    if msg.is_broadcaster {
+        msg.is_broadcaster = false;
+        msg.is_mod = true;
     }
 }
 
@@ -2667,6 +3006,21 @@ mod tests {
         let mut owner = msg("!cut");
         owner.is_broadcaster = true;
         assert!(allowed(Roles::MODS, &owner));
+    }
+
+    #[test]
+    fn an_extra_chats_owner_is_a_mod_there_not_you() {
+        let only_you = Roles {
+            everyone: false,
+            subs: false,
+            vips: false,
+            mods: false,
+        };
+        let mut owner = msg("!cut");
+        owner.is_broadcaster = true;
+        demote_other_owner(&mut owner);
+        assert!(!allowed(only_you, &owner), "never runs your own commands");
+        assert!(allowed(Roles::MODS, &owner), "still a mod in their chat");
     }
 
     #[test]

@@ -1,14 +1,19 @@
-// - Find a setting ------------------------------------
-// Every System section carries data-find keywords for words people search
-// with that its own text may not contain ("keybind", "brb", "port 7799").
-// A section matches when every typed word appears in its title, keywords or
-// text. Title hits rank first, then keyword hits, then body text; a title
-// or keyword counts when one of its words starts with what was typed, so
-// "port" ranks Ports above a section that merely mentions "support".
-const SYS_FIND_LIMIT = 6;
-let sysFindMatches = [];
-let sysFindActive = 0;
-function sysFindTitle(section){
+// - Find anything ------------------------------------
+// Every searchable section carries data-find keywords for words people
+// search with that its own text may not contain ("keybind", "brb", "port
+// 7799"). A section matches when every typed word appears in its title,
+// keywords or text. Title hits rank first, then keyword hits, then body
+// text; a title or keyword counts when one of its words starts with what was
+// typed, so "port" ranks Ports above a section that merely mentions
+// "support". Integrations answer by name, and the main tabs by theirs.
+//
+// Two boxes share it: the one in the System header, and the one "/" opens
+// over any other tab.
+const FIND_LIMIT = 7;
+// Sections searched: System's, and any other tab's that asks to be found.
+// The decks' cards are in a dialog that leaves the tab's panel once opened.
+const FIND_SECTIONS = '[data-pane="system"] .sub-pane > [data-find], .tab-pane:not([data-pane="system"]) [data-find], #decks-dialog [data-find]';
+function findTitle(section){
   if (section.dataset.title) return section.dataset.title;
   const label = section.querySelector('.ic-label');
   if (!label) return '';
@@ -16,65 +21,72 @@ function sysFindTitle(section){
   copy.querySelectorAll('.tag, .muted').forEach(extra => extra.remove());
   return copy.textContent.trim().replace(/\s+/g, ' ');
 }
-function sysFindSearch(query){
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
-  return [...document.querySelectorAll('[data-pane="system"] .sub-pane > [data-find]')]
+function findStartsAWord(text, word){
+  return text.toLowerCase().split(/[^a-z0-9áéíóúñü]+/).some(part => part.startsWith(word));
+}
+function findTabName(pane){
+  const tab = document.querySelector(`.tab[data-tab="${pane}"]`);
+  return tab ? tab.textContent.trim() : '';
+}
+function findSections(words){
+  return [...document.querySelectorAll(FIND_SECTIONS)]
     .filter(section => !section.hidden)
     .map(section => {
-      const title = sysFindTitle(section);
-      const haystack = (title + ' ' + section.dataset.find + ' ' + section.textContent).toLowerCase();
+      const title = findTitle(section);
+      const keywords = section.dataset.find || '';
+      const haystack = (title + ' ' + keywords + ' ' + section.textContent).toLowerCase();
       if (!words.every(word => haystack.includes(word))) return null;
-      const startsAWord = (text, word) => text.toLowerCase().split(/[^a-z0-9]+/).some(part => part.startsWith(word));
       const score = words.reduce((sum, word) =>
-        sum + (startsAWord(title, word) ? 2 : startsAWord(section.dataset.find, word) ? 1 : 0), 0);
-      const subtab = section.closest('.sub-pane').dataset.subpane;
-      const tab = document.querySelector(`#sys-sub-tabs [data-subtab="${subtab}"]`);
-      return {section, title, subtab, tabName: tab ? tab.textContent.trim() : '', score};
+        sum + (findStartsAWord(title, word) ? 2 : findStartsAWord(keywords, word) ? 1 : 0), 0);
+      const pane = section.dataset.deck ? 'integrations' : section.closest('.tab-pane').dataset.pane;
+      const subPane = section.closest('.sub-pane');
+      const subtab = subPane ? subPane.dataset.subpane : '';
+      const tab = subtab && document.querySelector(`[data-pane="${pane}"] .sub-tabs [data-subtab="${subtab}"]`);
+      const subName = tab ? tab.textContent.trim() : '';
+      const where = pane === 'system' ? subName : [findTabName(pane), subName].filter(Boolean).join(' › ');
+      return {kind:'section', section, title, pane, subtab, where, score};
     })
-    .filter(Boolean)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, SYS_FIND_LIMIT);
+    .filter(Boolean);
 }
-function sysFindRender(){
-  const box = $('sys-find-results');
-  const input = $('sys-find');
-  const open = input.value.trim() !== '';
-  box.hidden = !open;
-  input.setAttribute('aria-expanded', String(open));
-  if (!open) return;
-  if (!sysFindMatches.length){
-    const empty = document.createElement('div');
-    empty.className = 'sys-find-empty';
-    empty.textContent = 'No setting matches "' + input.value.trim() + '"';
-    box.replaceChildren(empty);
+// Integrations by name: read when a search box opens (findLoadNames).
+let findNames = [];
+function findLoadNames(search){
+  if (!window.Integrations) return;
+  Integrations.names().then(list => { findNames = list; search(); }).catch(() => {});
+}
+function findIntegrations(words){
+  return findNames
+    .filter(i => words.every(word => (i.name || '').toLowerCase().includes(word)))
+    .map(i => ({kind:'integration', id:i.id, title:i.name, where:findTabName('integrations'),
+      score: 1 + words.filter(word => findStartsAWord(i.name, word)).length}));
+}
+function findTabs(words){
+  return [...document.querySelectorAll('.tabs .tab[data-tab]')]
+    .map(tab => ({kind:'tab', pane:tab.dataset.tab, title:tab.textContent.trim(), where:'Main tab'}))
+    .filter(t => words.every(word => findStartsAWord(t.title, word)))
+    .map(t => Object.assign(t, {score:3}));
+}
+function findSearch(query){
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return [...findTabs(words), ...findSections(words), ...findIntegrations(words)]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, FIND_LIMIT);
+}
+function findGo(match){
+  if (match.kind === 'tab') return showTab(match.pane);
+  if (match.kind === 'integration'){
+    showTab('integrations');
+    Integrations.open(match.id);
     return;
   }
-  box.replaceChildren(...sysFindMatches.map((match, index) => {
-    const option = document.createElement('button');
-    option.type = 'button';
-    option.className = 'sys-find-option';
-    option.id = 'sys-find-option-' + index;
-    option.setAttribute('role', 'option');
-    option.setAttribute('aria-selected', String(index === sysFindActive));
-    const title = document.createElement('b');
-    title.textContent = match.title;
-    const where = document.createElement('span');
-    where.textContent = match.tabName;
-    option.append(title, where);
-    // mousedown, not click: it lands before the input's blur closes the list.
-    option.onmousedown = e => { e.preventDefault(); sysFindGo(match); };
-    return option;
-  }));
-  input.setAttribute('aria-activedescendant', 'sys-find-option-' + sysFindActive);
-}
-function sysFindGo(match){
-  const input = $('sys-find');
-  input.value = '';
-  sysFindMatches = [];
-  sysFindRender();
-  input.blur();
-  showSubTab('system', match.subtab);
+  if (match.section.dataset.deck){
+    showTab('integrations');
+    openDecks(match.section.dataset.deck);
+    return;
+  }
+  if (match.pane !== 'system') showTab(match.pane);
+  if (match.subtab) showSubTab(match.pane, match.subtab);
   // Screens shows one of its editors at a time (screens.js).
   if (match.section.dataset.screen) screensShow(match.section.dataset.screen);
   if (match.section.tagName === 'DETAILS') match.section.open = true;
@@ -83,41 +95,109 @@ function sysFindGo(match){
   void match.section.offsetWidth;
   match.section.classList.add('sys-found');
 }
-(() => {
-  const input = $('sys-find');
-  input.addEventListener('input', () => {
-    sysFindMatches = sysFindSearch(input.value);
-    sysFindActive = 0;
-    sysFindRender();
-  });
+/** One search box and its list: typing, arrows, Enter and Escape. */
+function wireFind(input, box, done){
+  let matches = [], active = 0;
+  const render = () => {
+    const open = input.value.trim() !== '';
+    box.hidden = !open;
+    input.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    if (!matches.length){
+      const empty = document.createElement('div');
+      empty.className = 'sys-find-empty';
+      empty.textContent = 'Nothing matches "' + input.value.trim() + '"';
+      box.replaceChildren(empty);
+      return;
+    }
+    box.replaceChildren(...matches.map((match, index) => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'sys-find-option';
+      option.id = box.id + '-' + index;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(index === active));
+      const title = document.createElement('b');
+      title.textContent = match.title;
+      if (match.kind === 'integration') title.setAttribute('translate', 'no');
+      const where = document.createElement('span');
+      where.textContent = match.where;
+      option.append(title, where);
+      // mousedown, not click: it lands before the input's blur closes the list.
+      option.onmousedown = e => { e.preventDefault(); go(match); };
+      return option;
+    }));
+    input.setAttribute('aria-activedescendant', box.id + '-' + active);
+  };
+  const clear = () => {
+    input.value = '';
+    matches = [];
+    render();
+    input.blur();
+  };
+  const go = match => {
+    clear();
+    done();
+    findGo(match);
+  };
+  const search = () => {
+    matches = findSearch(input.value);
+    active = 0;
+    render();
+  };
+  input.addEventListener('input', search);
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){
       e.preventDefault();
-      if (!sysFindMatches.length) return;
+      if (!matches.length) return;
       const step = e.key === 'ArrowDown' ? 1 : -1;
-      sysFindActive = (sysFindActive + step + sysFindMatches.length) % sysFindMatches.length;
-      sysFindRender();
+      active = (active + step + matches.length) % matches.length;
+      render();
     } else if (e.key === 'Enter'){
       e.preventDefault();
-      if (sysFindMatches[sysFindActive]) sysFindGo(sysFindMatches[sysFindActive]);
+      if (matches[active]) go(matches[active]);
     } else if (e.key === 'Escape'){
-      input.value = '';
-      sysFindMatches = [];
-      sysFindRender();
-      input.blur();
+      clear();
+      done();
     }
   });
-  input.addEventListener('blur', () => { $('sys-find-results').hidden = true; input.setAttribute('aria-expanded', 'false'); });
-  input.addEventListener('focus', () => { if (input.value.trim()) sysFindRender(); });
-  // "/" jumps to the search while the System tab is open, unless the user
-  // is already typing somewhere.
+  input.addEventListener('blur', () => { box.hidden = true; input.setAttribute('aria-expanded', 'false'); });
+  input.addEventListener('focus', () => {
+    findLoadNames(search);
+    if (input.value.trim()) render();
+  });
+  return search;
+}
+// The box "/" opens over any tab but System, built the first time.
+let findPop = null;
+function openFindPop(){
+  if (!findPop){
+    findPop = document.createElement('div');
+    findPop.className = 'find-pop';
+    findPop.hidden = true;
+    findPop.innerHTML = `<div class="sys-find" role="search">${$('sys-find').previousElementSibling.outerHTML}
+      <input id="find-any" type="search" placeholder="Find anything" aria-label="Find anything" autocomplete="off" spellcheck="false"
+        role="combobox" aria-expanded="false" aria-controls="find-any-results" aria-autocomplete="list">
+      <div class="sys-find-results" id="find-any-results" role="listbox" hidden></div></div>`;
+    document.body.appendChild(findPop);
+    const input = $('find-any');
+    wireFind(input, $('find-any-results'), () => { findPop.hidden = true; });
+    input.addEventListener('blur', () => { findPop.hidden = true; });
+    findPop.addEventListener('mousedown', e => { if (e.target === findPop) findPop.hidden = true; });
+  }
+  findPop.hidden = false;
+  $('find-any').focus();
+}
+(() => {
+  wireFind($('sys-find'), $('sys-find-results'), () => {});
+  // "/" opens the search from anywhere, unless the user is already typing.
   document.addEventListener('keydown', e => {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (document.querySelector('.tab-pane[data-pane="system"]').hidden) return;
-    const target = e.target;
-    if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    // Not over an open dialog: some stay in the page, hidden, when shut.
+    if (document.querySelector('.ic-modal:not([hidden])')) return;
     e.preventDefault();
-    input.focus();
+    if (!document.querySelector('.tab-pane[data-pane="system"]').hidden) $('sys-find').focus();
+    else openFindPop();
   });
 })();
-

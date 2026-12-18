@@ -157,6 +157,7 @@ function buildDestCard(d){
       <button class="dcard-switch dcard-toggle" type="button" role="switch" title="Enable / disable"><span></span></button>
       <div class="dcard-status"><span class="d-dot"></span><span class="dcard-status-l"></span></div>
     </div>
+    <button type="button" class="dcard-chat" hidden></button>
     <div class="dcard-screen">
       <div class="dcard-body">
         <div class="dcard-rate-row"><span class="dcard-rate mono">-</span><span class="dcard-rate-u">kbps</span></div>
@@ -210,6 +211,7 @@ function buildDestCard(d){
     whyMore: el.querySelector('.dcard-why-more'),
     whyDetail: el.querySelector('.dcard-why-detail'),
     whyBar: el.querySelector('.dcard-why-bar'),
+    chat: el.querySelector('.dcard-chat'),
     retryDeadline: 0,
     lastPlatform: '',
     lastStat: '',
@@ -234,6 +236,11 @@ function buildDestCard(d){
     else removeDestWithUndo(d);
   };
   refs.whyRetry.onclick = () => retryDest(refs);
+  // The chat this destination brings: set up in Connections > Chats.
+  refs.chat.onclick = () => {
+    const d = refs.last, own = d.platform === 'kick' || d.platform === 'youtube';
+    if (window.Integrations && window.Integrations.chats) window.Integrations.chats(own && !d.chat ? d.platform : null);
+  };
   refs.whyMore.onclick = () => {
     const open = refs.whyDetail.hidden || refs.whyDetail._goal === 'closed';
     animateHidden(refs.whyDetail, !open);
@@ -324,6 +331,18 @@ function renderDestFailure(r, d, streaming){
   }
 }
 
+// The chat a destination brings, on its card: Kick and YouTube read their
+// channel's chat, Restream and a custom server the channels listed for them.
+function destChatLine(d){
+  const hosts = {kick:'kick.com/', youtube:'youtube.com/@'};
+  if (hosts[d.platform]) return d.chat ? `Chat: ${hosts[d.platform]}${d.chat}` : 'Add your channel for chat';
+  if (d.platform === 'restream' || d.platform === 'custom'){
+    const n = Number(d.chat) || 0;
+    return n ? (n === 1 ? 'Chat: 1 channel' : `Chat: ${n} channels`) : 'Add its channels for chat';
+  }
+  return '';
+}
+
 function updateDestCard(r, d){
   r.last = d;
   r.el.classList.toggle('alive', !!d.alive);
@@ -340,6 +359,9 @@ function updateDestCard(r, d){
   const platLabel = PLATFORM_LABEL[d.platform] || d.platform;
   if (r.host.textContent !== tr(platLabel, r.host)) r.host.textContent = platLabel;
   updateFormatIcon(r, d);
+  const chatLine = destChatLine(d);
+  r.chat.hidden = !chatLine;
+  if (chatLine && r.chat.textContent !== tr(chatLine, r.chat)) r.chat.textContent = chatLine;
   // alive = TCP connected. bitrate>0 = actually forwarding frames. The
   // sink/Twitch session can be CONNECTED but receiving nothing (OBS hasn't
   // sent the first IDR yet) - UI used to call that "Streaming" which is
@@ -630,7 +652,7 @@ async function installVodScript(btn, msg){
         return true;
       } catch (e){
         done('Could not save: ' + (e && e.message ? e.message : e));
-        toast('Save failed','err');
+        toast("Couldn't save the script. Try again, or pick another folder.", 'err');
       }
       if (btn) btn.disabled = false;
       return false;
@@ -778,12 +800,12 @@ async function toggleDest(d){
     new URLSearchParams({id: d.id, enabled: d.enabled ? 'off' : 'on'}));
   // A refused toggle (say, switching on a Kick destination with no
   // Server URL yet) says why instead of the switch snapping back.
-  if (!r.ok) toast(r.error, 'err');
+  if (!r.ok) toastFailure(d.enabled ? `Could not switch ${d.name} off` : `Could not switch ${d.name} on`, r);
   loadDestinations();
 }
 async function deleteDest(d){
   const r = await postAction('/destinations/delete', new URLSearchParams({id: d.id}), true);
-  if (!r.ok) toast(`Could not remove ${d.name}: ${r.error}`, 'err');
+  if (!r.ok) toastFailure(`Could not remove ${d.name}`, r);
   loadDestinations(); loadConfig();
 }
 function removeDestWithUndo(d){

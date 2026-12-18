@@ -3,6 +3,13 @@
 const S = {
   data:null, visible:false, filter:'all', search:'', peek:null,
   view: store.get('ig-view') === 'list' ? 'list' : 'grid',
+  // The side panel (connections, filters, folders), shown unless hidden.
+  rail: store.get('ig-rail') !== 'off',
+  // The side panel's groups folded shut: 'conns', 'shows', 'folders'.
+  railFolded: new Set((store.get('ig-rail-folded') || '').split(',').filter(Boolean)),
+  // Failure notices closed with their x, by failure (noticeKey): one comes
+  // back when that integration fails again.
+  noticesClosed: new Set((store.get('ig-notices-closed') || '').split(',').filter(Boolean)),
   pollTimer:null, activityOpen:false,
   // The page of the Overlay tab that is showing ('alerts' or 'goals'), and
   // what its last redraw was drawn from.
@@ -35,7 +42,7 @@ async function load(){
       <button class="ic-btn ic-btn-ghost ig-small" data-act="retry">Try again</button></div>`);
     return false;
   }
-  S.data = d;
+  S.data = markDeckKeys(d);
   // The alert designs, by name, for the alerts' Design chip (read quietly:
   // the Studio may have saved or renamed one since).
   Stage.loadDesigns().catch(() => {});
@@ -73,6 +80,8 @@ async function poll(){
   const alertsChanged = JSON.stringify(alerts) !== JSON.stringify(S.data.alerts);
   S.data.alerts = alerts;
   S.data.tracking = a.tracking || S.data.tracking;
+  const chatsChanged = a.chats && S.data.chats && JSON.stringify(a.chats) !== JSON.stringify(S.data.chats.status);
+  if (chatsChanged) S.data.chats.status = a.chats;
   if (fastBefore !== !!a.twitch.login) schedulePoll();
   // The Overlay tab's pages show less than this tab, and redraw for less.
   const staged = JSON.stringify([a.tracking, alerts, a.twitch.main.login]);
@@ -93,6 +102,8 @@ async function poll(){
   }
   // Pages that show live state.
   if (Modal.kind === 'connections' && ((Conn.tab === 'twitch' && twitchChanged) || (Conn.tab === 'stream' && alertsChanged))) Conn.render();
+  // Chats only repaint their pills: a full redraw would eat what is typed.
+  if (Modal.kind === 'connections' && Conn.tab === 'chats' && chatsChanged) Chats.paint();
   if (Modal.kind === 'editor' && alertsChanged && (primaryStep(Editor.handler()) || {}).type === 'overlay') Editor.render();
 }
 
@@ -104,6 +115,17 @@ function schedulePoll(){
 
 async function refreshData(){
   const d = await api('/integrations');
-  if (d && d.integrations){ S.data = d; if (S.visible) render(); }
+  if (d && d.integrations){ S.data = markDeckKeys(d); if (S.visible) render(); }
+}
+// A button trigger names the phone deck keys that run its integration. Kept
+// on the trigger for the labels; the app ignores it when one is saved.
+function markDeckKeys(d){
+  const names = d.deck_keys || {};
+  for (const i of d.integrations){
+    for (const h of i.handlers || []){
+      if (h.trigger && h.trigger.type === 'shortcut') h.trigger.deck_keys = names[i.id] || [];
+    }
+  }
+  return d;
 }
 

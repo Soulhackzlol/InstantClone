@@ -300,9 +300,11 @@ function buttonAddressHtml(t){
     <div class="ig-btn-row"><button class="ic-btn ic-btn-ghost ig-small" data-act="btn-token-new">New address</button>
       <button class="ic-btn ic-btn-ghost ig-small" data-act="btn-token-clear">Remove</button></div></div>`;
 }
+// InstantClone's own Stream Deck key, the easy way to press a button there.
+const STREAM_DECK_NOTE = '<div class="muted">On a Stream Deck: drag InstantClone\'s <b>Integration</b> onto a key and pick this one. Its Deck key steps light the key up. Get the plugin in Integrations › Stream Deck.</div>';
 function shortcutHtml(t){
   if (!S.data.shortcuts.available){
-    return warnHtml('Hotkeys and MIDI pads work on Windows only. Here, press it through its address instead.') + buttonAddressHtml(t)
+    return warnHtml('Hotkeys and MIDI pads work on Windows only. Here, press it through its address instead.') + STREAM_DECK_NOTE + buttonAddressHtml(t)
       + onlyLiveHtml(t, '', 'Only while streaming', 'Presses while OBS isn\'t streaming do nothing.');
   }
   const refused = t.hotkey && (S.data.shortcuts.refused || []).includes(t.hotkey)
@@ -320,6 +322,7 @@ function shortcutHtml(t){
       ${t.midi ? `<button class="ic-btn-tiny" data-act="pad-clear" aria-label="Remove the pad">${svg('x')}</button>` : ''}</div></div>
   </div>
   ${refused}<div class="muted">Works while you're in a game. Use any of them, or all. Keys and pads that run the delay (System › Controls) stay theirs.</div>
+  ${STREAM_DECK_NOTE}
   ${buttonAddressHtml(t)}
   ${onlyLiveHtml(t, '', 'Only while streaming', 'Presses while OBS isn\'t streaming do nothing.')}`;
 }

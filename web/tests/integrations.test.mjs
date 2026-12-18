@@ -5,7 +5,7 @@
 // the preview and the run can't drift apart unnoticed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPage, plain, rustConst } from './page.mjs';
+import { loadPage, plain, rustConst, rustList } from './page.mjs';
 
 const page = loadPage('index.html');
 /** Call one of the script's private functions. */
@@ -573,4 +573,25 @@ test('the catalog finds by every word, and Recommended takes turns between kinds
   assert.deepEqual(ids(catalog.presetsIn('rec')), ['tell', 'clip'], 'what it needs is found too, recommended or not');
   assert.equal(catalog.count('alerts'), 0);
   catalog.query = '';
+});
+
+test('a Deck key step offers what the app runs, and a phone deck key names the button', () => {
+  assert.deepEqual(Object.keys(plain(page.inside('DECK_KEY_ACTIONS'))), rustList('src/integrations/model.rs', 'DECK_KEY_ACTIONS'));
+  assert.deepEqual(Object.keys(plain(page.inside('DECK_KEY_COLORS'))), rustList('src/integrations/model.rs', 'DECK_COLORS'));
+  const sentence = params => call('stepSentence', { type: 'deck_key', params }).replace(/<[^>]+>/g, '');
+  assert.equal(sentence({ action: 'flash', color: 'red' }), 'Flash its deck key');
+  assert.equal(sentence({ action: 'light', seconds: '30' }), 'Light its deck key for 30 s');
+  assert.equal(sentence({ action: 'label', text: '{count} deaths' }), 'Its deck key says “{count} deaths”');
+  assert.equal(sentence({ action: 'off' }), 'Turn its deck key off');
+  // The phone deck's keys count as the button, so a trigger with only them is set.
+  assert.equal(call('shortcutLabel', { deck_keys: ['Clip'] }), 'Phone deck key “Clip”');
+  assert.equal(call('shortcutLabel', { hotkey: 'Ctrl+K', deck_keys: ['Clip', 'Mute'] }), 'Ctrl+K or Phone deck keys “Clip”, “Mute”');
+  assert.equal(call('shortcutLabel', {}), '');
+  const data = plain(call('markDeckKeys', { deck_keys: { a: ['Clip'] }, integrations: [
+    { id: 'a', handlers: [{ trigger: { type: 'shortcut' } }, { trigger: { type: 'timer' } }] },
+    { id: 'b', handlers: [{ trigger: { type: 'shortcut' } }] },
+  ] }));
+  assert.deepEqual(data.integrations[0].handlers[0].trigger.deck_keys, ['Clip']);
+  assert.equal(data.integrations[0].handlers[1].trigger.deck_keys, undefined);
+  assert.deepEqual(data.integrations[1].handlers[0].trigger.deck_keys, []);
 });

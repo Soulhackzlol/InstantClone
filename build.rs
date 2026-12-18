@@ -23,6 +23,14 @@ mod minify;
 #[cfg(windows)]
 #[path = "build/win_resource.rs"]
 mod win_resource;
+// The app's JSON reader, for the Stream Deck plugin's manifest. The build
+// uses a few of its functions; the app uses the rest.
+#[path = "src/json.rs"]
+#[allow(dead_code)]
+mod json;
+// The Stream Deck plugin's two install files.
+#[path = "build/streamdeck_pack.rs"]
+mod streamdeck_pack;
 
 fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -35,6 +43,10 @@ fn main() {
     for (name, do_min) in &[
         ("index.html", true),
         ("dock.html", true),
+        // Every chat in one view (OBS dock, popout, browser source).
+        ("chat.html", true),
+        // The phone deck's page, built from web/phone/.
+        ("phone.html", true),
         // Dock logic is template-literal / regex heavy (same reasons as the
         // overlay runtime), so skip the line minifier.
         ("dock.js", false),
@@ -76,6 +88,9 @@ fn main() {
         println!("cargo:warning=i18n {lang}: {} B", script.len());
     }
 
+    let repo_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    streamdeck_pack::pack(&repo_dir, &out_dir);
+
     // Tray icon (Windows only). We hand-build a multi-resolution ICO so
     // we don't need a runtime image decoder. Three sizes (16/32/48) so
     // the tray + alt-tab + start-menu all get a clean version. Design:
@@ -99,6 +114,8 @@ fn main() {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/win_resource.rs");
+    println!("cargo:rerun-if-changed=build/streamdeck_pack.rs");
+    println!("cargo:rerun-if-changed=src/json.rs");
 }
 
 /// The languages with strings in web/i18n/, besides English (the code's
@@ -117,6 +134,7 @@ fn read_web(path: &std::path::Path) -> String {
 const PIECED: &[(&str, &str)] = &[
     ("index.html", "dashboard/index.html"),
     ("integrations.js", "integrations/integrations.js"),
+    ("phone.html", "phone/phone.html"),
 ];
 
 /// A served file built from its skeleton (see src/pieced.rs for the

@@ -8,6 +8,7 @@
 //! own with a growing backoff, answers PINGs, and paces sends under
 //! Twitch's limit so a busy integration never gets the account muted.
 
+use crate::integrations::chat_log::{push_emote, Emote};
 use crate::sync::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -41,6 +42,11 @@ pub struct ChatMessage {
     /// Sent in a partner channel during a Shared Chat session: Twitch
     /// shows it here too, tagged with the room it came from.
     pub from_shared_chat: bool,
+    /// The emotes in `text`, for chat views to show as pictures.
+    pub emotes: Vec<Emote>,
+    /// Whose 7TV, BetterTTV and FrankerFaceZ emotes it may use:
+    /// `twitch:<channel id>` or `kick:<user id>`, empty elsewhere.
+    pub room: String,
 }
 
 /// A line to post, optionally as a reply. `delivery` hears what became of
@@ -345,7 +351,7 @@ fn unescape_tag(v: &str) -> String {
     out
 }
 
-fn chat_message(line: &Line) -> Option<ChatMessage> {
+pub(crate) fn chat_message(line: &Line) -> Option<ChatMessage> {
     if line.trailing.is_empty() {
         return None;
     }
@@ -375,12 +381,79 @@ fn chat_message(line: &Line) -> Option<ChatMessage> {
             let source = line.tag("source-room-id");
             !source.is_empty() && source != line.tag("room-id")
         },
+        emotes: twitch_emotes(line.tag("emotes"), text),
+        room: {
+            // A Shared Chat partner's line uses the partner's emotes.
+            let source = line.tag("source-room-id");
+            let room = if source.is_empty() {
+                line.tag("room-id")
+            } else {
+                source
+            };
+            if room.is_empty() {
+                String::new()
+            } else {
+                format!("twitch:{room}")
+            }
+        },
     })
+}
+
+/// The `emotes` tag (`25:0-4,6-10/1902:12-16`: an emote's id, then where
+/// it is in the text, counted in characters) as names and pictures.
+fn twitch_emotes(tag: &str, text: &str) -> Vec<Emote> {
+    let mut emotes = Vec::new();
+    if tag.is_empty() {
+        return emotes;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for entry in tag.split('/') {
+        let Some((id, places)) = entry.split_once(':') else {
+            continue;
+        };
+        let id_ok = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        // One place names it: every other place is the same word.
+        let first = places.split(',').next().and_then(|p| p.split_once('-'));
+        let (Some((start, end)), true) = (first, id_ok) else {
+            continue;
+        };
+        let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>()) else {
+            continue;
+        };
+        let Some(name) = chars.get(start..=end) else {
+            continue;
+        };
+        let name: String = name.iter().collect();
+        let url = format!("https://static-cdn.jtvnw.net/emoticons/v2/{id}/default/dark/2.0");
+        push_emote(&mut emotes, Emote::new(&name, url));
+    }
+    emotes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn twitch_emotes_are_named_by_where_they_sit_in_the_text() {
+        let emotes = twitch_emotes("25:0-4,12-16/emotesv2_abc:6-10", "Kappa héllo Kappa");
+        let names: Vec<&str> = emotes.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Kappa", "héllo"],
+            "counted in characters, each once"
+        );
+        assert_eq!(
+            emotes[1].url,
+            "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_abc/default/dark/2.0"
+        );
+        assert!(
+            twitch_emotes("25:40-44", "short").is_empty(),
+            "past the text"
+        );
+        assert!(twitch_emotes("a.b:0-1", "hi").is_empty(), "an odd id");
+        assert!(twitch_emotes("", "hi").is_empty());
+    }
 
     /// Chat messages with their tags and badges, shared-chat partners, pings and login failures.
     #[test]

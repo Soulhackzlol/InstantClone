@@ -1,4 +1,4 @@
-// - Sub-tabs (the System pane and the Overlay pane) -------
+// - Sub-tabs (the System, Overlay, OBS and Integrations panes) -------
 // The Overlay tab's pages: the gallery is this file's (Studio), Alerts and
 // Goals are drawn by integrations.js, which only reads their data while
 // one of them shows.

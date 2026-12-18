@@ -48,20 +48,30 @@ function toast(msg, kind, ms, action){
   return el;
 }
 // POST and read the answer. A network failure, a non-2xx status or
-// {ok:false} is never reported as success: {ok, data, error}.
+// {ok:false} is never reported as success: {ok, answered, data, error}.
+// `answered` is false when no answer came at all (the app is closed).
 // `keepalive`: the request still goes out if the page is closing.
+const NOT_REACHED = 'Could not reach InstantClone. Is it still running?';
 async function postAction(url, body, keepalive){
   try {
     const r = await fetch(url, {method:'POST', body, keepalive:!!keepalive});
     let data = null;
     try { data = await r.json(); } catch(_){}
     if (!r.ok || (data && data.ok === false)){
-      return {ok:false, data, error:(data && data.error) || `InstantClone answered ${r.status}`};
+      return {ok:false, answered:true, data, error:(data && data.error) || `InstantClone answered ${r.status}`};
     }
-    return {ok:true, data};
+    return {ok:true, answered:true, data};
   } catch(_){
-    return {ok:false, data:null, error:'Could not reach InstantClone. Is it still running?'};
+    return {ok:false, answered:false, data:null, error:NOT_REACHED};
   }
+}
+// A failed action, said once: what didn't happen, then why (`r` is a
+// postAction result). When the app answered, it also wrote the failure to
+// its log (web.rs, log_failed_action), so the toast offers the way there.
+function toastFailure(what, r){
+  const text = r && r.error ? `${what}: ${r.error}` : what;
+  const logs = r && r.answered ? {label:'See logs', run(){ showTab('logs'); }} : null;
+  return toast(text, 'err', 0, logs);
 }
 
 // Deleting something Undo can bring back: it leaves the page at once, and
