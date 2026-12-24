@@ -4717,6 +4717,6 @@ mod libc {
         _reserved: [u64; 8],
     }
     extern "C" {
-        pub fn statvfs(path: *const i8, buf: *mut self::statvfs) -> i32;
+        pub fn statvfs(path: *const std::ffi::c_char, buf: *mut self::statvfs) -> i32;
     }
 }
