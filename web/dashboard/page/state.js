@@ -66,9 +66,8 @@ function platformMark(slug){
   return letter.outerHTML;
 }
 const PLATFORM_LABEL = { twitch:'Twitch', youtube:'YouTube', kick:'Kick', trovo:'Trovo', restream:'Restream', custom:'Custom', sink:'Test destination' };
-// Fixed ports of the managed test-sink child - mirror config.rs
-// SINK_RTMP_PORT / SINK_WEB_PORT (documented as non-configurable).
-const SINK_PLAYER_URL = 'http://127.0.0.1:19351/';
+// The dashboard authenticates the player and its live stream.
+const SINK_PLAYER_URL = '/preview/';
 const SETTINGS_FIELDS = {
   'ingest_port':'s-iport','web_port':'s-wport','buffer_mb':'s-bmb','buffer_path':'s-bpath',
   'overlays_dir':'s-ovdir',

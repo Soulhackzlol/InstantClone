@@ -447,7 +447,7 @@ function updateDestCard(r, d){
   if (r.player){
     const showPlayer = d.platform === 'sink' && d.enabled;
     r.player.hidden = !showPlayer;
-    if (showPlayer && r.player.href !== SINK_PLAYER_URL) r.player.href = SINK_PLAYER_URL;
+    if (showPlayer && r.player.getAttribute('href') !== SINK_PLAYER_URL) r.player.href = SINK_PLAYER_URL;
   }
 }
 

@@ -642,13 +642,9 @@ fn flv_tag_bytes(tag_type: u8, ts: u32, payload: &[u8]) -> Vec<u8> {
 }
 
 async fn run_web(port: u16, live: Arc<LiveStream>) -> io::Result<()> {
-    // Loopback only, like the RTMP side: the preview is the live stream,
-    // served with CORS open, so it must not reach the LAN.
+    // Keep the receiver private. Remote viewers go through dashboard auth.
     let listener = TcpListener::bind(format!("127.0.0.1:{}", port)).await?;
-    println!(
-        "[sink-web] 🎬 open http://127.0.0.1:{}/ in your browser to watch live",
-        port
-    );
+    println!("[sink-web] preview receiver on internal port {}", port);
     loop {
         let (sock, _) = listener.accept().await?;
         let _ = sock.set_nodelay(true);
@@ -681,6 +677,19 @@ async fn handle_web_request(mut sock: TcpStream, live: Arc<LiveStream>) -> io::R
 
     match path {
         "/" => serve_player_page(&mut sock).await,
+        "/flv.min.js" => {
+            crate::web::write_simple(
+                &mut sock,
+                "200 OK",
+                "text/javascript",
+                include_str!("../web/vendor/flv/dist/flv.min.js"),
+                "",
+            )
+            .await
+        }
+        "/i18n.js" => {
+            crate::web::write_simple(&mut sock, "200 OK", "text/javascript", "", "").await
+        }
         "/live.flv" => serve_live_flv(&mut sock, live).await,
         _ => {
             let _ = sock
@@ -709,8 +718,7 @@ async fn serve_live_flv(sock: &mut TcpStream, live: Arc<LiveStream>) -> io::Resu
                  Content-Type: video/x-flv\r\n\
                  Transfer-Encoding: chunked\r\n\
                  Cache-Control: no-store\r\n\
-                 Connection: close\r\n\
-                 Access-Control-Allow-Origin: *\r\n\r\n";
+                 Connection: close\r\n\r\n";
     sock.write_all(head).await?;
 
     // Subscribe to the live tag stream BEFORE writing preroll, so we
@@ -767,7 +775,7 @@ async fn send_chunked(sock: &mut TcpStream, data: &[u8]) -> io::Result<()> {
 /// stall time, FLV stream stats, player state. The default flv.js
 /// config stays low-latency on purpose so any proxy-side jitter shows
 /// up clearly here rather than being absorbed.
-const PLAYER_HTML: &str = r##"<!doctype html>
+pub(crate) const PLAYER_HTML: &str = r##"<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1036,7 +1044,8 @@ video{width:100%;height:100%;background:#000;outline:none;display:block}
     <button onclick="start()">Reload player</button>
   </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js"></script>
+<script src="/i18n.js"></script>
+<script src="flv.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const stage = $('stage'), video = $('v');
@@ -1163,7 +1172,7 @@ function start(){
   // exists to surface.
   player = flvjs.createPlayer({
     type: 'flv',
-    url: '/live.flv',
+    url: new URL('live.flv', location.href).href,
     isLive: true,
     hasAudio: true,
     hasVideo: true,
