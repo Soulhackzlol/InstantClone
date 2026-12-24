@@ -247,6 +247,64 @@ async fn serve(
         AuthDecision::Allow { cookie, is_admin } => (cookie, is_admin),
     };
 
+    // Keep the test receiver private. Forward only its video, without cookies.
+    if bare_path.starts_with("/preview/")
+        && settings.borrow().dashboard_password_hash.is_empty()
+        && !from_this_pc(&peer_ip, head_str)
+    {
+        return write_simple(
+            &mut sock,
+            "403 Forbidden",
+            "text/plain",
+            "Set a dashboard password to access the preview remotely.",
+            "",
+        )
+        .await;
+    }
+    if method == "GET" && bare_path == "/preview/live.flv" {
+        let Ok(mut upstream) =
+            TcpStream::connect(("127.0.0.1", crate::config::SINK_WEB_PORT)).await
+        else {
+            return write_simple(
+                &mut sock,
+                "503 Service Unavailable",
+                "text/plain",
+                "Test receiver offline",
+                "",
+            )
+            .await;
+        };
+        upstream
+            .write_all(b"GET /live.flv HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await?;
+        let (mut client_read, mut client_write) = sock.split();
+        let mut closed = [0u8; 1];
+        tokio::select! {
+            result = tokio::io::copy(&mut upstream, &mut client_write) => { result?; }
+            _ = client_read.read(&mut closed) => {}
+        }
+        return Ok(());
+    }
+    if method == "GET" && bare_path == "/preview/" {
+        return write_simple(
+            &mut sock,
+            "200 OK",
+            "text/html; charset=utf-8",
+            crate::sink::PLAYER_HTML,
+            "",
+        )
+        .await;
+    }
+    if method == "GET" && bare_path == "/preview/flv.min.js" {
+        return write_simple(
+            &mut sock,
+            "200 OK",
+            "text/javascript",
+            include_str!("../web/vendor/flv/dist/flv.min.js"),
+            "",
+        )
+        .await;
+    }
     // Fast-path: the static dashboard + dock, embedded at build time and
     // written straight from the binary. Embedded as plain text, not gzip:
     // compressed blobs made the exe look packed to antivirus scanners
@@ -2114,8 +2172,8 @@ fn platforms_json() -> String {
   {"slug":"trovo","label":"Trovo","key_url":"https://studio.trovo.live/channel/myinfo","key_help":"Trovo Studio → Channel → My Info → Stream Key","tip":null},
   {"slug":"restream","label":"Restream.io","key_url":"https://app.restream.io/channel-settings","key_help":"Restream → Channel Settings → Stream Key","tip":"Restream relays your single stream to multiple platforms - per-platform limits apply on the downstream side, not here."},
   {"slug":"custom","label":"Custom RTMP URL","key_url":null,"key_help":null,"tip":null},
-  {"slug":"sink","label":"Test destination (nothing leaves your PC)","key_url":null,"key_help":null,"tip":"InstantClone runs its own small receiver on this PC and streams to it, so you can try arm, activate and cut end to end with zero risk: no real platform, no stream key, nothing leaves your machine. While it's receiving, open http://127.0.0.1:SINK_WEB_PORT/ to watch exactly what a platform would get, delay included."}
-]"#.replace("SINK_WEB_PORT", &crate::config::SINK_WEB_PORT.to_string())
+  {"slug":"sink","label":"Test destination (nothing leaves your PC)","key_url":null,"key_help":null,"tip":"Enable the test destination and choose Watch output to preview the stream with its delay."}
+]"#.to_string()
 }
 
 /// Serve the multi-track-video config endpoint OBS calls when its
@@ -9277,6 +9335,9 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("GET", "/alerts-events", Access::Public),
         // Renders arbitrary settings from the query: a settings page tool.
         ("GET", "/crash-protection/preview", Access::Admin),
+        ("GET", "/preview/", Access::Admin),
+        ("GET", "/preview/live.flv", Access::Admin),
+        ("GET", "/preview/flv.min.js", Access::Admin),
         ("POST", "/app/restart", Access::Admin),
         ("POST", "/app/quit", Access::Admin),
         ("POST", "/update/apply", Access::Admin),

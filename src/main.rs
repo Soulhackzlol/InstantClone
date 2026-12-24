@@ -1518,9 +1518,8 @@ async fn manage_test_sink(
                 tokio::spawn(forward_sink_lines(err, ctrl.clone()));
             }
             ctrl.log(format!(
-                "[test-sink] started - rtmp :{}, live player http://127.0.0.1:{}/",
-                config::SINK_RTMP_PORT,
-                config::SINK_WEB_PORT
+                "[test-sink] started - rtmp :{}, live player /preview/",
+                config::SINK_RTMP_PORT
             ));
             *child = Some(c);
         }
