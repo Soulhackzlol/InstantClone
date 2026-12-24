@@ -80,7 +80,7 @@ function languageOf(setting){
   if (setting !== 'auto') return setting;
   for (const tag of navigator.languages || []){
     const base = tag.split('-')[0].toLowerCase();
-    if (base === 'es' || base === 'en') return base;
+    if (base === 'es' || base === 'en' || base === 'ru') return base;
   }
   return 'en';
 }

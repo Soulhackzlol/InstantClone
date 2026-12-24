@@ -17,6 +17,18 @@ const keep = readUntranslated();
 /** The values a translation puts in: "{}" in order, or "{2}" by place. */
 const slots = text => (text.match(/\{\d?\}/g) || []);
 
+test('Russian covers the dashboard and preserves dynamic fields', () => {
+  const ru = readStrings('ru');
+  for (const key of Object.keys(strings)) {
+    assert.ok(ru[key], key);
+    assert.equal(slots(key).length, slots(ru[key]).length, key);
+  }
+  const tr = translator({lang:'ru', strings:ru});
+  assert.equal(tr('▶ Watch output'), '▶ Смотреть поток');
+  assert.equal(tr('Stream to Twitch'), 'Транслировать на Twitch');
+  assert.equal(tr('Arm'), 'Заполнить буфер');
+});
+
 test('every string the pages show has Spanish, or is marked to stay', () => {
   const lacking = missing(strings, keep).map(([text, where]) => `${where}: ${text}`);
   assert.deepEqual(lacking, [], 'translate these in web/i18n/es.json, or list them in web/i18n/untranslated.txt');

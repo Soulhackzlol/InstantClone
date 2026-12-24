@@ -52,7 +52,7 @@ pub const SINK_WEB_PORT: u16 = 19351;
 
 /// The `ui_language` choices: "auto" follows the browser, the rest are the
 /// languages the pages have strings for (see `web/i18n/`).
-pub const UI_LANGUAGES: &[&str] = &["auto", "en", "es"];
+pub const UI_LANGUAGES: &[&str] = &["auto", "en", "es", "ru"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
