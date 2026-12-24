@@ -301,6 +301,7 @@ async fn serve(
     if method == "GET" && bare_path == "/i18n.js" {
         let blob = match page_language(&settings.borrow().ui_language, head_str) {
             "es" => I18N_ES_JS,
+            "ru" => I18N_RU_JS,
             _ => I18N_EN_JS,
         };
         let r = format!(
@@ -6460,11 +6461,13 @@ static OVERLAY_RUNTIME_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ove
 /// Built from `web/i18n/` (see `build.rs`).
 static I18N_EN_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/i18n-en.js"));
 static I18N_ES_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/i18n-es.js"));
+static I18N_RU_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/i18n-ru.js"));
 
 /// The strings script (`/i18n.js`) for this setting and browser.
 pub(crate) fn i18n_script(setting: &str, head: &str) -> &'static [u8] {
     match page_language(setting, head) {
         "es" => I18N_ES_JS,
+        "ru" => I18N_RU_JS,
         _ => I18N_EN_JS,
     }
 }
@@ -6474,6 +6477,7 @@ pub(crate) fn i18n_script(setting: &str, head: &str) -> &'static [u8] {
 fn page_language(setting: &str, head: &str) -> &'static str {
     match setting {
         "es" => return "es",
+        "ru" => return "ru",
         "en" => return "en",
         _ => {}
     }
@@ -6490,6 +6494,7 @@ fn page_language(setting: &str, head: &str) -> &'static str {
         }
         match tag.split('-').next() {
             Some("es") => return "es",
+            Some("ru") => return "ru",
             Some("en") => return "en",
             _ => {}
         }
@@ -7136,6 +7141,8 @@ mod tests {
     fn the_pages_speak_the_picked_language_or_the_browsers() {
         let asks = |list: &str| format!("GET /i18n.js HTTP/1.1\r\nAccept-Language: {list}\r\n");
         assert_eq!(page_language("es", &asks("en-US,en")), "es");
+        assert_eq!(page_language("ru", &asks("en-US,en")), "ru");
+        assert_eq!(page_language("auto", &asks("ru-RU,en")), "ru");
         assert_eq!(page_language("en", &asks("es-ES,es")), "en");
         // Auto: the first listed language there are strings for.
         assert_eq!(

@@ -120,7 +120,7 @@ fn main() {
 
 /// The languages with strings in web/i18n/, besides English (the code's
 /// own). `config::UI_LANGUAGES` and `web::page_language` list them too.
-const TRANSLATED: &[&str] = &["es"];
+const TRANSLATED: &[&str] = &["es", "ru"];
 
 /// A file under web/, read for the build and watched for changes.
 fn read_web(path: &std::path::Path) -> String {
