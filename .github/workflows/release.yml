@@ -85,19 +85,42 @@ jobs:
 
   # Builds the Linux binary and hands it to the publish job as an artifact, so
   # the single GitHub Release carries both OS builds under one SHA256SUMS.
+  #
+  # Built on AlmaLinux 9, not on the runner: a binary needs at least the glibc
+  # it was built on, and ubuntu-latest moves. v0.2.1 and v0.2.2 were built after it
+  # moved to 26.04, and don't start on Ubuntu 24.04 or Debian 13. AlmaLinux 9
+  # (glibc 2.34, supported until 2032) covers Ubuntu 22.04, Debian 12 and
+  # anything newer. OpenSSL goes inside for the same reason: some
+  # distributions have version 3, others only version 4.
   build-linux:
     needs: test-linux
     runs-on: ubuntu-latest
+    container: almalinux:9
     steps:
+      # perl-core: OpenSSL's own build scripts.
+      - name: install build deps
+        run: dnf install -y gcc make perl-core pkgconf git tar gzip binutils
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-      - name: install build deps
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
       - name: build release
-        run: cargo build --release
+        run: cargo build --release --features bundled-openssl
+      - name: starts on older and newer distributions
+        shell: bash
+        run: |
+          exe=target/release/instantclone
+          needs=$(objdump -T "$exe" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -n 1)
+          echo "Needs $needs"
+          if [ "$(printf '%s\n' "$needs" GLIBC_2.34 | sort -V | tail -n 1)" != GLIBC_2.34 ]; then
+            echo "::error::The Linux binary needs $needs: it won't start on Ubuntu 22.04."
+            exit 1
+          fi
+          if ldd "$exe" | grep -E 'libssl|libcrypto|not found'; then
+            echo "::error::The Linux binary needs a library that not every distribution has."
+            exit 1
+          fi
       - name: stage linux binary
         run: |
           mkdir -p dist
