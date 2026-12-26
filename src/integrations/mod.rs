@@ -13,6 +13,8 @@
 //! - `alerts`: what "Show on stream" steps put on the alerts page in OBS.
 //! - `feed`: the OBS dock's events list, which "Dock event" steps add to.
 //! - `goals`: goals and timers, counted from events and drawn by overlays.
+//! - `pins`: lines kept big on the dock and the phone until they are done.
+//! - `votes`: a question chat answers, counted across every platform.
 //! - `host` / `effects`: the live state and I/O a run needs, and the real
 //!   implementation of both.
 //! - `engine`: the isolated thread that matches events to integrations.
@@ -30,6 +32,7 @@ pub mod alerts;
 pub mod api;
 pub mod botcmd;
 pub mod chat_log;
+pub mod chat_look;
 pub mod chat_room;
 pub mod chats;
 pub mod clock;
@@ -44,6 +47,7 @@ pub mod host;
 pub mod lights;
 pub mod model;
 pub mod obsws;
+pub mod pins;
 pub mod presets;
 pub mod recipe;
 pub mod runner;
@@ -53,6 +57,7 @@ pub mod template;
 pub mod timeline;
 pub mod twitch;
 pub mod viewers;
+pub mod votes;
 pub mod ws;
 
 pub use engine::Handle;

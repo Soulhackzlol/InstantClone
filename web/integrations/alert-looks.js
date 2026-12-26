@@ -166,6 +166,16 @@ function soundPickerHtml(current, act, forAlert){
       <input class="ic-input mono" data-bind="sound-link" value="${esc(link)}" placeholder="https://…/ding.mp3" spellcheck="false" aria-label="Link to a sound file"></details>`;
 }
 
+// An alert's own fields, the same in both editors: the volume, any colour,
+// and a link to a sound or a picture. True when `el` is one of them.
+const ALERT_FIELDS = {volume:'volume', color:'color', 'image-link':'image', 'sound-link':'sound'};
+function alertInput(step, el){
+  const param = ALERT_FIELDS[el.dataset.bind];
+  if (!step || !param) return false;
+  step.params[param] = el.value.trim();
+  return true;
+}
+
 // A picture to pick: none, the uploads, one more upload, or a link.
 function picturePickerHtml(current, act){
   const tile = (ref, inner, label) => `<button class="ig-pic${ref === current ? ' on' : ''}" data-act="${act}" data-v="${esc(ref)}"
@@ -233,21 +243,28 @@ async function deleteMedia(el){
 
 // Put this alert on the alerts page for real, with sample values.
 async function showAlertNow(step, h, btn){
-  await busy(btn, async () => {
-    const r = await api('/integrations/alerts/test', alertCardOf(step, h));
-    if (!r.ok){ toast(r.error || 'Could not show it', 'err'); return; }
-    const a = S.data.alerts || {};
-    toast(a.in_obs ? 'It\'s on your alerts page in OBS now' : 'Sent, but your alerts page isn\'t in OBS: add it to OBS to see it',
-      a.in_obs ? 'ok' : 'info', 5000);
-  });
+  await busy(btn, () => playTestAlert(alertCardOf(step, h)));
+}
+async function playTestAlert(card){
+  const r = await api('/integrations/alerts/test', card);
+  if (!r.ok){ toast(r.error || 'Could not show it', 'err'); return; }
+  const a = S.data.alerts || {};
+  toast(a.in_obs ? 'It\'s on your alerts page in OBS now' : 'Sent, but your alerts page isn\'t in OBS: add it to OBS to see it',
+    a.in_obs ? 'ok' : 'info', 5000);
 }
 
 // A browser source for an overlay, in the scene on air, in one click.
 async function addOverlayToObs(btn, slug, name){
   await busy(btn, async () => {
     const r = await api('/integrations/overlays/add-to-obs', {slug, name});
-    const ok = r && r.ok !== false;
-    toast(ok ? 'Added to the scene on air in OBS' : (r && r.error) || 'OBS didn\'t add it', ok ? 'ok' : 'err', 6000);
+    if (r && r.ok !== false){ toast('Added to the scene on air in OBS', 'ok', 6000); return; }
+    // By hand works without that connection: a Browser source with its address.
+    toast(`${tr((r && r.error) || 'OBS didn\'t add it')} ${tr('Or add a Browser source in OBS with this overlay\'s address.')}`, 'err', 15000,
+      {label:'Copy the address', run:async () => {
+        const url = `${location.origin}/overlay/${encodeURIComponent(slug)}.html`;
+        if (await writeClipboard(url)) toast('Copied', 'ok');
+        else toast(url, 'info', 15000);
+      }});
   });
 }
 async function addAlertsToObs(btn){

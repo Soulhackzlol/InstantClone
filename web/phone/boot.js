@@ -16,6 +16,13 @@ async function openDeck(got) {
   if (r.status === 401) return gateScan();
   if (!r.ok) return gateMessage("Can't reach InstantClone", r.error);
   takeInfo(r.data);
+  // Edits this phone couldn't save yet stay, and go out now. If another
+  // screen saved meanwhile, that is where it finds out.
+  if (S.deck && S.dirty) {
+    showDeck();
+    if (!S.editing) saveDeck();
+    return;
+  }
   if (!r.data.deck) return showTemplates();
   S.deck = r.data.deck;
   S.rev = r.data.rev;
@@ -60,7 +67,10 @@ async function refreshInfo() {
 
 // ---- The feed ----
 
-let feed = null;
+// The PC says something every 10 s, news or not. One that went to sleep or
+// lost its network doesn't say it left.
+const SILENT_MS = 25000;
+let feed = null, heardAt = 0;
 
 function setConn(ok) {
   $('conn').classList.toggle('lost', !ok);
@@ -70,22 +80,36 @@ function setConn(ok) {
 function openFeed() {
   if (feed) return;
   feed = new EventSource(BASE + '/events');
+  heardAt = Date.now();
   feed.onopen = () => {
+    heardAt = Date.now();
     setConn(true);
     chatFeedOpened();
+    // Done was pressed while InstantClone couldn't be reached.
+    if (S.dirty && !S.editing) saveDeck();
   };
   // Only new chat lines, each once: a frame for anything else never
   // carries them again.
   feed.addEventListener('chat', e => {
+    heardAt = Date.now();
     let lines;
     try { lines = JSON.parse(e.data); } catch (err) { return; }
     takeChat(lines);
     if (S.feed && S.deck) renderLive();
   });
+  feed.addEventListener('chat-removed', e => {
+    heardAt = Date.now();
+    let ids;
+    try { ids = JSON.parse(e.data); } catch (err) { return; }
+    dropChat(ids);
+    if (S.feed && S.deck) renderLive();
+  });
   feed.onmessage = e => {
+    heardAt = Date.now();
     let frame;
     try { frame = JSON.parse(e.data); } catch (err) { return; }
     S.feed = frame;
+    watchHold(frame);
     setConn(true);
     // Saved somewhere else: reload, unless this phone is mid-edit.
     if (frame.rev !== undefined && frame.rev !== S.rev && !S.editing && !S.dirty) {
@@ -114,10 +138,16 @@ function closeFeed() {
   feed = null;
 }
 
-/** Timers count down between feed frames. */
+/** Timers count down between feed frames; a feed gone silent is opened again. */
 function tick() {
+  if (feed && Date.now() - heardAt > SILENT_MS) {
+    setConn(false);
+    closeFeed();
+    openFeed();
+  }
   if (!S.deck || $('app').hidden) return;
   if ((currentTab()?.tiles || []).some(t => t.type === 'timer')) renderLive();
+  else tickPins();
 }
 
 wireDeck();

@@ -76,6 +76,9 @@ pub struct Store {
     pub dirty: Arc<std::sync::atomic::AtomicBool>,
     /// Where each goal and timer stands (see `goals`).
     pub goals: Arc<super::goals::Tracker>,
+    pub pins: Arc<super::pins::Pins>,
+    /// The look each viewer picked for their messages on stream.
+    pub chat_looks: Arc<super::chat_look::ChatLooks>,
     /// Runs per integration id, for `{uses}`.
     pub uses: Mutex<BTreeMap<String, u64>>,
     /// Serialises writes so two savers never interleave.
@@ -119,6 +122,8 @@ impl Store {
         };
         let dirty: Arc<std::sync::atomic::AtomicBool> = Default::default();
         let goals = super::goals::Tracker::new(doc.get("tracking"), dirty.clone());
+        let pins = super::pins::Pins::new(doc.get("pins"), dirty.clone());
+        let looks = super::chat_look::ChatLooks::new(doc.get("chat_looks"), dirty.clone());
         Store {
             path,
             accounts: Mutex::new(Accounts {
@@ -131,6 +136,8 @@ impl Store {
             cooldowns: Mutex::new(whole_numbers("cooldowns")),
             dirty,
             goals: Arc::new(goals),
+            pins: Arc::new(pins),
+            chat_looks: Arc::new(looks),
             uses: Mutex::new(whole_numbers("uses")),
             write_lock: Mutex::new(()),
         }
@@ -185,6 +192,8 @@ impl Store {
                 ("cooldowns", whole_numbers(&self.cooldowns.lock())),
                 ("uses", whole_numbers(&self.uses.lock())),
                 ("tracking", self.goals.state_json()),
+                ("pins", self.pins.state_json()),
+                ("chat_looks", self.chat_looks.saved_json()),
             ])
         };
         // On disk before the rename: after a power cut the file is the old
@@ -222,12 +231,21 @@ mod tests {
         store.cooldowns.lock().insert("i1#0#ana".into(), 99);
         let subs = json::parse(r#"{"id":"subs","name":"Subs","target":50}"#).unwrap();
         let subs = [super::super::goals::Goal::from_json(&subs).unwrap()];
-        store.goals.configure(&subs, &[]);
+        store.goals.configure(&subs, &[], 0);
         let seven = super::super::goals::GoalChange::Set(7);
         store.goals.change_goal("subs", seven).unwrap();
+        let pin = super::super::pins::NewPin {
+            text: "No scope",
+            from: "",
+            seconds: 0,
+            on_stream: false,
+            test: false,
+        };
+        store.pins.put(&pin, 5).unwrap();
         store.save().unwrap();
 
         let back = Store::open(&dir);
+        assert_eq!(back.pins.to_json(), store.pins.to_json());
         assert_eq!(back.accounts.lock().main.as_ref().unwrap().login, "texaz");
         assert!(back.accounts.lock().bot.is_none());
         assert_eq!(back.counters.lock().get("crashes"), Some(&3));
@@ -235,7 +253,7 @@ mod tests {
         assert_eq!(back.viewers.lock().get("coins", "ana"), 250);
         assert_eq!(back.saved.lock().get("winner").unwrap(), "Ana");
         assert_eq!(back.cooldowns.lock().get("i1#0#ana"), Some(&99));
-        back.goals.configure(&subs, &[]);
+        back.goals.configure(&subs, &[], 0);
         assert_eq!(back.goals.goal_text("subs").unwrap(), "7");
     }
 

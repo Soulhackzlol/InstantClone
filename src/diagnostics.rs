@@ -93,7 +93,78 @@ fn scrub(text: &str, secrets: &[String]) -> String {
             out = out.replace(secret.as_str(), REDACTED);
         }
     }
-    crate::integrations::runner::redact_urls(&out)
+    hide_home(&crate::integrations::runner::redact_urls(&out))
+}
+
+/// How the home folder shows in place of its path. On Windows it still
+/// works pasted into Explorer or a file window.
+#[cfg(windows)]
+const HOME_SHOWN: &str = "%USERPROFILE%";
+#[cfg(not(windows))]
+const HOME_SHOWN: &str = "~";
+
+/// `text` with this user's home folder named instead of spelled out: its
+/// path holds their user name, and the dashboard is often on stream.
+pub fn hide_home(text: &str) -> String {
+    static HOME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let home = HOME.get_or_init(|| {
+        let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let home = std::env::var(var).ok()?;
+        let home = home.trim_end_matches(['/', '\\']);
+        // A bare drive or `/` holds no name, and is in every path.
+        (home.matches(['/', '\\']).count() > 1).then(|| home.to_string())
+    });
+    match home {
+        Some(home) => without_home(text, home),
+        None => text.to_string(),
+    }
+}
+
+/// `text` with every whole `home` folder in it replaced. Either slash
+/// matches the other, and a doubled one (JSON, debug output) counts once.
+fn without_home(text: &str, home: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let skip = match home_at_start(rest, home) {
+            Some(len) => {
+                out.push_str(HOME_SHOWN);
+                len
+            }
+            None => {
+                out.push(c);
+                c.len_utf8()
+            }
+        };
+        rest = &rest[skip..];
+    }
+    out
+}
+
+/// How many bytes of `text` spell `home` at its start, if they do and the
+/// folder's name ends there (`C:\Users\ana` isn't in `C:\Users\anabel`).
+fn home_at_start(text: &str, home: &str) -> Option<usize> {
+    let is_slash = |c: char| c == '/' || c == '\\';
+    let mut chars = text.chars().peekable();
+    let mut len = 0;
+    for want in home.chars() {
+        let got = chars.next()?;
+        len += got.len_utf8();
+        if is_slash(want) {
+            if !is_slash(got) {
+                return None;
+            }
+            if got == '\\' && chars.next_if_eq(&'\\').is_some() {
+                len += 1;
+            }
+        } else if !got.to_lowercase().eq(want.to_lowercase()) {
+            return None;
+        }
+    }
+    let ends = chars
+        .next()
+        .is_none_or(|c| !c.is_alphanumeric() && !matches!(c, '-' | '_'));
+    ends.then_some(len)
 }
 
 /// Now, in Unix milliseconds.
@@ -412,6 +483,23 @@ mod tests {
     use super::*;
     use crate::config::Destination;
 
+    #[test]
+    fn the_home_folder_never_spells_the_user_name() {
+        let hide = |text: &str| without_home(text, r"C:\Users\Ana");
+        assert_eq!(
+            hide(r"can't write to C:\Users\Ana\Desktop\ring.buf: full"),
+            format!(r"can't write to {HOME_SHOWN}\Desktop\ring.buf: full")
+        );
+        // Any case, either slash, and the doubled one of JSON.
+        assert_eq!(hide("c:/users/ana/x"), format!("{HOME_SHOWN}/x"));
+        assert_eq!(hide(r"C:\\Users\\Ana\\x"), format!(r"{HOME_SHOWN}\\x"));
+        assert_eq!(hide(r"C:\Users\Ana"), HOME_SHOWN);
+        // Somebody else's folder, and text that only starts like a path.
+        for other in [r"C:\Users\Anabel\x", r"C:\Users\Ana-2", r"C:\Users", "é C:"] {
+            assert_eq!(hide(other), other);
+        }
+    }
+
     fn destination(platform: &str, key: &str, url: &str) -> Destination {
         Destination {
             id: platform.into(),
@@ -426,6 +514,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         }
     }
 

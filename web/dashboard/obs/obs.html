@@ -4,29 +4,45 @@
       <div class="tab-title" id="obs-tab-title">OBS</div>
       <div class="tab-sub" id="obs-tab-sub">Point OBS at InstantClone. Your real platform stream keys stay in Destinations.</div>
     </div>
+    <!-- One app at a time: the connected one, or the one switched to. -->
+    <nav class="sub-tabs obs-app-tabs" id="obs-app-tabs" role="tablist" aria-label="Streaming app">
+      <span class="sub-tab-ind"></span>
+      <button class="sub-tab on" data-subtab="obs" role="tab">
+        <span class="sub-tab-mark" data-app-mark="obs"></span>
+        <span>OBS Studio</span></button>
+      <button class="sub-tab" data-subtab="streamlabs" role="tab" hidden>
+        <span class="sub-tab-mark" data-app-mark="streamlabs"></span>
+        <span>Streamlabs</span></button>
+      <button class="sub-tab" data-subtab="streamelements" role="tab">
+        <span class="sub-tab-mark" data-app-mark="streamelements"></span>
+        <span translate="no">StreamElements</span></button>
+    </nav>
   </div>
-  <!-- One app at a time: the connected one, or the one switched to. Only
-       where Streamlabs can run; OBS alone needs no pick. -->
-  <nav class="sub-tabs section-tabs obs-app-tabs" id="obs-app-tabs" role="tablist" aria-label="Streaming app" hidden>
-    <span class="sub-tab-ind"></span>
-    <button class="sub-tab on" data-subtab="obs" role="tab">
-      <span class="sub-tab-mark" data-app-mark="obs"></span>
-      <span>OBS Studio</span></button>
-    <button class="sub-tab" data-subtab="streamlabs" role="tab">
-      <span class="sub-tab-mark" data-app-mark="streamlabs"></span>
-      <span>Streamlabs</span></button>
-  </nav>
   <p class="tab-sub obs-app-note" id="obs-app-note" hidden></p>
   <div class="obs-grid" data-app="obs">
     <section class="obs-section span-2 obs-reg-card" id="obs-reg-card" data-state="loading" data-tab-app="obs">
       <div class="obs-card-head">
+        <span class="obs-done-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span>
         <div class="obs-card-titles">
+          <div class="obs-done-title" id="obs-done-title"></div>
           <div class="ic-label"><span class="app-mark" data-app-mark="obs"></span>InstantClone as an OBS service <span class="ic-badge ic-badge-ok">recommended</span></div>
           <div class="tab-sub obs-reg-intro">Register once with OBS closed: OBS gets set to stream to <b>InstantClone</b>, key included.</div>
+          <div class="obs-reg-status" id="obs-reg-status" aria-live="polite">Checking your OBS install&hellip;</div>
         </div>
         <span class="ic-pill obs-reg-pill" id="obs-reg-pill"><span class="dot"></span><span id="obs-reg-pill-l">Checking</span></span>
+        <button id="obs-reg-manage" type="button" aria-expanded="false" aria-controls="obs-reg-more" aria-label="Details" onclick="obsRegManage()"></button>
       </div>
-      <div class="obs-reg-status" id="obs-reg-status" aria-live="polite">Checking your OBS install&hellip;</div>
+      <!-- The rest folds away once OBS is set up (the arrow above opens it). -->
+      <div class="obs-reg-more" id="obs-reg-more">
+      <!-- What arrives right now, for checking OBS's own settings. -->
+      <dl class="obs-facts" id="obs-facts" hidden>
+        <div class="obs-fact"><dt>Picture</dt><dd id="obs-f-video"></dd><small id="obs-f-video-n"></small></div>
+        <div class="obs-fact"><dt>Bitrate</dt><dd id="obs-f-rate"></dd><small id="obs-f-rate-n"></small></div>
+        <div class="obs-fact"><dt>Keyframes</dt><dd id="obs-f-key"></dd><small id="obs-f-key-n"></small></div>
+        <div class="obs-fact"><dt>Sound</dt><dd id="obs-f-audio"></dd><small id="obs-f-audio-n"></small></div>
+        <div class="obs-fact"><dt>Enhanced Broadcasting</dt><dd id="obs-f-eb"></dd><small id="obs-f-eb-n"></small></div>
+        <div class="obs-fact"><dt>Server</dt><dd class="mono" id="obs-f-srv"></dd><small>What OBS sends to, on this PC.</small></div>
+      </dl>
       <div class="obs-installs-host" id="obs-installs"></div>
       <ol class="obs-steps" id="obs-reg-steps" hidden>
         <li>In OBS open <b>Settings &rarr; Stream</b>.</li>
@@ -44,9 +60,11 @@
         </div>
       </details>
       </div>
+      </div>
     </section>
-    <!-- Shown only where Streamlabs Desktop is installed (or already connected). -->
-    <section class="obs-section span-2 obs-reg-card" id="sl-card" data-tab-app="streamlabs" hidden>
+    <!-- Connect shows where Streamlabs Desktop is installed; elsewhere the
+         card says how it would work. -->
+    <section class="obs-section span-2 obs-reg-card" id="sl-card" data-tab-app="streamlabs" data-title="Streamlabs Desktop" data-find="streamlabs slobs app connect go live" hidden>
       <div class="obs-card-head">
         <div class="obs-card-titles">
           <div class="ic-label"><span class="app-mark" data-app-mark="streamlabs"></span>Streamlabs Desktop</div>
@@ -71,12 +89,42 @@
           <button class="ic-btn ic-btn-ghost" id="sl-import-btn" type="button" onclick="slImportTwitch()" title="Puts the stream key of the Twitch account Streamlabs is signed in with into your Twitch destination, so InstantClone sends to the same channel." hidden>Import Twitch key</button>
           <button class="ic-btn ic-btn-ghost obs-unreg" id="sl-off-btn" type="button" onclick="slConnect(false)" hidden>Disconnect</button>
           <button class="ic-btn ic-btn-primary" id="sl-on-btn" type="button" onclick="slConnect(true)" hidden>Connect Streamlabs</button>
+          <a class="ic-btn ic-btn-ghost" id="sl-get" href="https://streamlabs.com/" target="_blank" rel="noopener" hidden>Download Streamlabs</a>
         </div>
       </div>
     </section>
-    <section class="obs-section span-2 obs-dock-card" data-tab-app="obs">
-      <div class="ic-label">Control InstantClone from OBS</div>
-      <div class="tab-sub">A dock inside OBS with the delay, profiles and destination switches, so you never leave OBS while live.</div>
+    <!-- StreamElements has no app of its own to connect: SE.Live is a plugin
+         inside OBS, so OBS's setup is its setup. This page says so, and what
+         to know about it. -->
+    <section class="obs-section span-2 obs-se" data-tab-app="streamelements" data-title="StreamElements" data-find="streamelements se.live selive plugin obs overlays alerts">
+      <div class="obs-card-head">
+        <span class="obs-se-mark" data-app-mark="streamelements"></span>
+        <div class="obs-card-titles">
+          <div class="obs-done-title" id="se-title"></div>
+          <div class="obs-reg-status" id="se-status"></div>
+        </div>
+        <button class="ic-btn ic-btn-primary" id="se-setup" type="button" onclick="showSubTab('obs','obs')">Set up OBS</button>
+      </div>
+      <ul class="obs-se-list">
+        <li><span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H4z"/><path d="M9 20h6"/><path d="m10 8.500 4 2-4 2z"/></svg></span>
+          <span class="set-t"><b>Overlays and alerts keep working</b><span>They are part of your OBS picture, so the delay moves them together with your game. Nothing to change in StreamElements.</span></span></li>
+        <li><span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></span>
+          <span class="set-t"><b>Its chat and activity docks stay live</b><span>With a delay on, you read chat now while viewers still see the past. Don't answer something they haven't seen yet.</span></span></li>
+        <li><span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="m7 11 10-4M7 13l10 4"/></svg></span>
+          <span class="set-t"><b>Leave its Multistreaming off</b><span>It starts with your stream and goes straight to the platform, so viewers there see you live, with no delay. Add those platforms in <a href="#" onclick="showTab('destinations');return false">Destinations</a>.</span></span></li>
+        <li><span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>
+          <span class="set-t"><b>SE.Live can change your OBS settings</b><span>In OBS, <b>Settings &rarr; Stream</b> must still say <b>InstantClone</b>. If it says anything else, pick InstantClone again. With the VOD track, check that Output Mode is still Advanced.</span></span></li>
+      </ul>
+      <p class="muted obs-se-new">SE.Live is new here and little tested. If something breaks or confuses you, <a href="https://github.com/Soulhackzlol/InstantClone/issues/new" target="_blank" rel="noreferrer">report it</a>.</p>
+    </section>
+    <!-- The rest, one row each: opened when it's needed. -->
+    <div class="set-list obs-folds span-2" data-tab-app="obs">
+      <details class="obs-fold obs-dock-card" data-find="dock control obs browser dock url delay inside">
+        <summary class="set-row">
+          <span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></span>
+          <span class="set-t"><b>Control the delay from OBS</b><span>A dock with the delay, your profiles and destinations</span></span>
+        </summary>
+        <div class="obs-fold-body">
       <ol class="obs-steps">
         <li>Copy the dock URL below.</li>
         <li>In OBS open <b>Docks &rarr; Custom Browser Docks&hellip;</b></li>
@@ -87,10 +135,14 @@
         <button class="ic-btn ic-btn-ghost" id="dock-url-toggle" type="button" onclick="toggleSecret('dock-url',this)" hidden>Show</button>
         <button class="ic-btn ic-btn-ghost" type="button" onclick="copyEl(this,'dock-url','Dock URL')">Copy</button>
       </div>
-    </section>
-    <section class="obs-section span-2" data-tab-app="obs">
-      <div class="ic-label">Chat in OBS <span class="muted" style="text-transform:none;letter-spacing:0">(optional)</span></div>
-      <div class="tab-sub">Every chat InstantClone reads, in one dock: your Twitch, plus Kick, YouTube, TikTok and extra chats once you add them.</div>
+        </div>
+      </details>
+      <details class="obs-fold" data-find="chat dock multichat overlay popout window">
+        <summary class="set-row">
+          <span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></span>
+          <span class="set-t"><b>Chat in OBS</b><span>Every chat in one dock: Twitch, Kick, YouTube and TikTok</span></span>
+        </summary>
+        <div class="obs-fold-body">
       <ol class="obs-steps">
         <li>Copy the chat URL below.</li>
         <li>In OBS open <b>Docks &rarr; Custom Browser Docks&hellip;</b>, name it <b>Chat</b>, paste the URL, click <b>Apply</b>.</li>
@@ -107,7 +159,9 @@
       <details class="ic-disclose" id="chat-stream-detail">
         <summary>Show chat on stream</summary>
         <div class="ic-disclose-body">
-          <p>Add a <b>Browser</b> source with this address: see-through, big text, and only your own chats until you pick more in its settings.</p>
+          <p>Make a chat overlay your way: its look, colors and motion, what happens to a deleted message, and a message you pick from the dock shown big.</p>
+          <div class="chat-dock-row"><button class="ic-btn ic-btn-primary" type="button" onclick="makeChatOverlay()">New chat overlay</button></div>
+          <p style="margin-top:12px">Or add a plain one as a <b>Browser</b> source: see-through, big text, your own chats only.</p>
           <div class="copy-block" style="margin-top:8px">
             <code class="mono" id="chat-stream-url" style="overflow-x:auto;white-space:nowrap;min-width:0">/chat?view=stream</code>
             <button class="ic-btn ic-btn-ghost" id="chat-stream-toggle" type="button" onclick="toggleSecret('chat-stream-url',this)" hidden>Show</button>
@@ -115,9 +169,14 @@
           </div>
         </div>
       </details>
-    </section>
-    <section class="obs-section span-2" data-tab-app="obs">
-      <div class="ic-label">Recommended OBS settings</div>
+        </div>
+      </details>
+      <details class="obs-fold" data-find="recommended settings keyframe bitrate encoder kick b-frames cbr">
+        <summary class="set-row">
+          <span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>
+          <span class="set-t"><b>Recommended OBS settings</b><span>Keyframe interval, video encoder and bitrate</span></span>
+        </summary>
+        <div class="obs-fold-body">
       <div class="obs-recs">
         <div class="rec"><div class="rec-k">Output &rarr; Streaming &rarr; Keyframe Interval</div><div class="rec-v">2 s</div><div class="rec-why">Controls how fast delay cuts can happen.</div></div>
         <div class="rec"><div class="rec-k">Output &rarr; Streaming &rarr; Video Encoder</div><div class="rec-v">GPU (NVENC / AMF / QSV)</div><div class="rec-why">InstantClone passes it through untouched. With Enhanced Broadcasting it picks your GPU's encoder on its own.</div></div>
@@ -125,21 +184,20 @@
         <div class="rec"><div class="rec-k">Streaming to Kick?</div><div class="rec-v">CBR + 2 s keyframe</div><div class="rec-why">The rules that actually matter for Kick. <a href="#" onclick="event.preventDefault();toggleDisclosure('rec-kick-detail')">details</a></div></div>
       </div>
       <details class="ic-disclose" id="rec-kick-detail">
-        <summary>Kick requirements (and the B-frames myth)</summary>
+        <summary>Kick settings</summary>
         <div class="ic-disclose-body">
-          <p>Kick's stream servers run on <b>AWS IVS (low-latency)</b>. The rules it actually enforces: <b>H.264</b>, <b>CBR</b> rate control, <b>keyframe interval 2 s</b>, bitrate <b>&le; 8000 kbps</b>, up to 60 fps.</p>
-          <p style="margin-top:8px"><b>B-frames:</b> despite what a lot of older guides say, Kick's normal RTMP server (IVS low-latency, Main profile) <b>accepts B-frames</b>. The strict "no B-frames" rule is AWS IVS <b>real-time / WHIP</b>, a different server Kick doesn't use for standard OBS streaming. So you usually don't need to touch B-frames at all.</p>
-          <p style="margin-top:6px">If Kick <i>does</i> reject your stream, set B-frames to 0 in OBS &rarr; <b>Settings &rarr; Output</b> (Advanced): x264 <b>B-frames</b> &rarr; <code class="mono">0</code>, NVENC <b>Max B-frames</b> &rarr; <code class="mono">0</code>. That's safe for Twitch and YouTube too. Note InstantClone passes on <b>one</b> encode without re-encoding, so B-frames can't be stripped for Kick alone. It's an OBS-side toggle that applies to every destination.</p>
-          <p style="margin-top:6px">Using Twitch <b>Enhanced Broadcasting</b>? Twitch picks the encode settings for you (including B-frames), so your manual OBS B-frames box may not apply while EB is on.</p>
-          <p style="margin-top:6px">Delay and cuts work the same either way: InstantClone cuts on keyframes (IDRs), which B-frames don't affect.</p>
+          <p>Kick takes H.264 with CBR, a 2 s keyframe interval and up to 8000 kbps. If Kick rejects your stream, set B-frames to 0 in OBS.</p>
         </div>
       </details>
-    </section>
-    <!-- Registering does it all for OBS (the wizard did the same), so the
-         manual setup is folded away for other apps and plugins. -->
-    <details class="obs-section span-2 sys-collapse obs-manual-card" data-tab-app="obs">
-      <summary><span class="ic-label">Another streaming app, or a Custom RTMP server?</span></summary>
-      <div class="tab-sub" style="margin-top:10px">Paste these in <b>OBS &rarr; Settings &rarr; Stream &rarr; Service: Custom</b>. On OBS 32.2 and newer, Custom can't use Enhanced Broadcasting; use the registered service above for that.</div>
+        </div>
+      </details>
+      <details class="obs-fold" data-find="vmix custom rtmp server url stream key second pc another app plugin">
+        <summary class="set-row">
+          <span class="obs-fold-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16v10H4zM9 20h6"/></svg></span>
+          <span class="set-t"><b>Another app, a custom server or an older OBS</b><span>Paste a server and key by hand, or start OBS from before 32.2</span></span>
+        </summary>
+        <div class="obs-fold-body">
+      <div class="tab-sub">Paste these in <b>OBS &rarr; Settings &rarr; Stream &rarr; Service: Custom</b>. On OBS 32.2 and newer, Custom can't use Enhanced Broadcasting; use the registered service above for that.</div>
       <div class="obs-manual-row">
         <div class="obs-manual-field">
           <div class="ic-label">Server URL</div>
@@ -152,17 +210,17 @@
           <div class="ic-label">Stream key</div>
           <div class="copy-block">
             <code class="mono" id="obs-key">main</code>
+            <button class="ic-btn ic-btn-ghost" id="obs-key-toggle" onclick="toggleSecret('obs-key',this)" hidden>Show</button>
             <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'obs-key','Stream key')">Copy</button>
           </div>
           <div class="tab-sub" id="obs-key-note" style="margin-top:6px">Any string works. The real platform key lives in <b>Destinations</b>.</div>
           <div class="tab-sub" style="margin-top:8px">Want only an OBS with your secret to stream in? Set a <b>stream key for InstantClone</b> in <a href="#" onclick="goNetworkSettings();return false">System &rarr; Access</a>; it becomes the Stream key here.</div>
         </div>
       </div>
-    </details>
     <!-- Legacy: OBS before 32.2 could only get Enhanced Broadcasting on a
          custom service through a launch flag. Kept for those setups,
          folded away for everyone else. -->
-    <details class="obs-section span-2 sys-collapse obs-legacy" id="sys-eb-launch" data-tab-app="obs">
+    <details class="sys-collapse obs-legacy" id="sys-eb-launch" data-find="obs quick launch enhanced broadcasting eb shortcut legacy launcher">
       <summary><span class="ic-label">Legacy: launch OBS with Enhanced Broadcasting</span><span class="muted" id="sys-eb-launch-note"></span></summary>
       <div class="tab-sub" style="margin-top:10px">Start OBS pre-wired for Twitch <b>Enhanced Broadcasting</b> (the multi-resolution video ladder), with no destination editing needed. Session-only: reopen OBS normally and it streams plain again. Close OBS first: a second OBS next to an open one never gets the flag.</div>
       <div id="sys-eb-twitch-warn" class="tab-sub" hidden style="margin-top:8px;color:var(--warn,#d6a23a)">
@@ -180,6 +238,9 @@
       <ul id="sys-vodeb-checklist" hidden style="list-style:none;margin:10px 0 0;padding:0;font-size:12.5px"></ul>
       <div class="tab-sub" id="sys-eb-msg" style="margin-top:8px"></div>
     </details>
+        </div>
+      </details>
+    </div>
   </div>
 </section>
 

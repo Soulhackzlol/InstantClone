@@ -19,7 +19,7 @@ const VAR_LABEL = {
   top_word:'top word', scene:'scene', previous_scene:'scene before', uses:'times run', text:'edited text',
   obs_source:'OBS source', muted:'muted?', file:'saved file', tier:'sub tier', gift:'gifted?', months:'months subbed',
   streak:'month streak', count:'subs gifted', total:'gifted in total', bits:'bits', viewers:'raiders', reward:'reward',
-  cost:'reward cost', input:'what they typed', seconds:'ad length (s)', automatic:'automatic?',
+  amount:'amount', gift_name:'gift', cost:'reward cost', input:'what they typed', seconds:'ad length (s)', automatic:'automatic?',
   stopped:'stopped on purpose?', protected:'crash protection took over?',
 };
 function varLabel(name){
@@ -39,6 +39,9 @@ const VAR_HELP = {
   hold_ends_at:'When the reconnect screen runs out, as a Unix time. In Discord, <t:{hold_ends_at}:R> is a live countdown.',
   uses:'How many times this integration has run, this time included. Kept across restarts.',
   text:'What the Edit text step made.',
+  look:'The look the viewer asked for. Empty when nothing they typed was one.',
+  amount:'What they paid, written as YouTube shows it.',
+  gift_name:'The gift\'s name on TikTok. Empty for gifted subs.',
   down_for:'How long it was down.',
   destination:'The platform\'s name, as you named it in Destinations.',
   platform:'Which platform it is, like youtube or twitch.',
@@ -244,7 +247,7 @@ function varsFor(handler, upto){
     if (s.type === 'channel') made.push({name:'stream.ok', sample:'yes'}, {name:'stream.category', sample:'VALORANT'}, {name:'stream.error', sample:''});
     if (s.type === 'counter' && fixed(s.params.name)) made.push({name:'counter.' + s.params.name, sample:'2'});
     if (s.type === 'counter' && (s.params.save_as || '').trim() && fixed(s.params.save_as.trim())) made.push({name:s.params.save_as.trim(), sample:'2'});
-    if (s.type === 'set_var' && fixed(s.params.name)) made.push({name:s.params.name, sample:s.params.value || ''});
+    if (s.type === 'set_var' && fixed(s.params.name)) made.push({name:s.params.name, sample:renderSample(s.params.value || '', known())});
     if (s.type === 'viewer' && s.params.op === 'spend') made.push({name:'paid', sample:'yes'});
     if (s.type === 'viewer' && s.params.who === 'active') made.push({name:'active.count', sample:'12'});
     if (s.type === 'math' && fixed((s.params.save_as || '').trim() || 'result')) made.push({name:(s.params.save_as || '').trim() || 'result', sample:'100'});
@@ -253,6 +256,12 @@ function varsFor(handler, upto){
       made.push({name:n + '.ok', sample:'yes'}, {name:n + '.user', sample:'Nat'}, {name:n + '.user_login', sample:'nat'},
         {name:n + '.message', sample:s.params.text || '!accept'}, {name:n + '.arg1', sample:''});
     }
+    if (s.type === 'vote' && fixed((s.params.save_as || '').trim() || 'vote')){
+      const n = (s.params.save_as || '').trim() || 'vote', first = (s.params.answers || '').split(/[\n,|]/)[0].trim();
+      made.push({name:n + '.winner', sample:first && fixed(first) ? first : 'Reyna'}, {name:n + '.votes', sample:'12'}, {name:n + '.total', sample:'20'},
+        {name:n + '.percent', sample:'60'}, {name:n + '.ok', sample:'yes'}, {name:n + '.tie', sample:'no'}, {name:n + '.why', sample:''});
+    }
+    if (s.type === 'chat_look' && s.params.action === 'viewer') made.push({name:'look', sample:'pink glow'});
     if (s.type === 'edit_text' && fixed((s.params.save_as || '').trim() || 'text')) made.push({name:(s.params.save_as || '').trim() || 'text', sample:editTextSample(s, known())});
   };
   // Steps in run order up to `upto`: switched-off ones never run, and a
@@ -276,6 +285,11 @@ function varsFor(handler, upto){
     return false;
   };
   visit(handler && handler.steps);
+  // Only in the vote's own message: what it asks, numbered.
+  if (upto && upto.type === 'vote'){
+    const asked = renderSample(upto.params.answers || '', known()).split(/[\n,|]/).map(a => a.trim()).filter(Boolean);
+    made.push({name:'answers', sample:asked.map((a, i) => `${i + 1} ${a}`).join(', ')});
+  }
   const seen = new Set();
   return own.map(v => Object.assign({group:'trigger'}, v))
     .concat(made.map(v => Object.assign({group:'steps'}, v)), myValues().map(v => Object.assign({group:'mine'}, v)),

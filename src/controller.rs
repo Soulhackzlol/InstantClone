@@ -11,6 +11,7 @@
 use crate::buffer::{DiskRing, TagMeta};
 use crate::compat::StreamParams;
 use crate::config::MAX_DELAY_MS;
+use crate::crash_hold::SlateCache;
 use crate::egress_failure::EgressFailure;
 use crate::h264::{AudioCodec, VideoCodec};
 use crate::integrations::host::fmt_duration;
@@ -384,6 +385,8 @@ pub struct DestinationState {
     /// exists. The override being Some is what blocks a re-fetch; this latch
     /// only prevents concurrent ones.
     pub vod_fetch_pending: AtomicBool,
+    /// When a failed VOD-session fetch may be tried again.
+    vod_retry: crate::sync::Mutex<VodRetry>,
     /// Generation counter for the publisher session this destination's
     /// override belongs to. Bumped (under `eb_override_url`'s mutex) every
     /// time the publisher disconnects. A VOD-session fetch can take up to
@@ -426,8 +429,22 @@ pub enum VodFetchOutcome {
     Applied,
     /// Result dropped: the publisher session it was for ended mid-fetch.
     DiscardedStale,
-    /// Twitch's API returned nothing; the next supervisor tick retries.
-    Failed,
+    /// Twitch's API returned nothing; tried again after this wait
+    /// (`VodRetry`).
+    Failed(Duration),
+}
+
+/// The longest wait between two tries at a VOD session.
+const VOD_RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// Failed VOD-session fetches in a row for one stream key, each waiting
+/// twice as long as the last. Twitch refusing a key would otherwise be asked
+/// again, and logged, every 2 s for the whole stream.
+#[derive(Default)]
+struct VodRetry {
+    key: String,
+    failures: u32,
+    not_before: Option<Instant>,
 }
 
 impl DestinationState {
@@ -468,6 +485,7 @@ impl DestinationState {
             // 0xFF = unresolved until a portrait track is detected.
             vertical_primary_track: AtomicU8::new(0xFF),
             vod_fetch_pending: AtomicBool::new(false),
+            vod_retry: crate::sync::Mutex::new(VodRetry::default()),
             session_epoch: AtomicU64::new(0),
             failure: crate::sync::Mutex::new(None),
             retry_now: AtomicBool::new(false),
@@ -555,6 +573,34 @@ impl DestinationState {
         true
     }
 
+    /// Whether a VOD session may be asked for with `key` now: not while a
+    /// failed try is waiting out its delay. Another key starts afresh.
+    pub fn vod_fetch_due(&self, key: &str) -> bool {
+        let mut retry = self.vod_retry.lock();
+        if retry.key != key {
+            *retry = VodRetry {
+                key: key.to_string(),
+                ..VodRetry::default()
+            };
+        }
+        retry.not_before.is_none_or(|at| Instant::now() >= at)
+    }
+
+    /// Note a failed try of the session `captured_epoch`, and say how long
+    /// to wait for the next. `None` when that session is over: its failure
+    /// must not hold up the first try of the new stream.
+    fn vod_fetch_failed(&self, captured_epoch: u64) -> Option<Duration> {
+        let _current = self.eb_override_url.lock();
+        if self.session_epoch.load(Ordering::Relaxed) != captured_epoch {
+            return None;
+        }
+        let mut retry = self.vod_retry.lock();
+        retry.failures += 1;
+        let wait = Duration::from_secs(1 << retry.failures.min(6)).min(VOD_RETRY_MAX);
+        retry.not_before = Some(Instant::now() + wait);
+        Some(wait)
+    }
+
     /// Read the current session epoch. Capture this when spawning a VOD
     /// session fetch and pass it back to `apply_vod_session_if_current`.
     pub fn session_epoch(&self) -> u64 {
@@ -586,6 +632,7 @@ impl DestinationState {
         let mut guard = self.eb_override_url.lock();
         *guard = None;
         self.session_epoch.fetch_add(1, Ordering::Relaxed);
+        *self.vod_retry.lock() = VodRetry::default();
     }
 
     /// Finish a VOD-session fetch: apply the result if our publisher
@@ -608,7 +655,9 @@ impl DestinationState {
                     VodFetchOutcome::DiscardedStale
                 }
             }
-            None => VodFetchOutcome::Failed,
+            None => self
+                .vod_fetch_failed(captured_epoch)
+                .map_or(VodFetchOutcome::DiscardedStale, VodFetchOutcome::Failed),
         };
         self.vod_fetch_pending.store(false, Ordering::Relaxed);
         outcome
@@ -682,6 +731,9 @@ pub struct Controller {
     /// 0, so a stale mark could never be reached).
     safe_cut_input_ts: AtomicU64,
     ingest_alive: AtomicBool,
+    /// When this stream began (unix ms), for an overlay's session timer: a
+    /// page opened later shows the same time. A resume is the same stream.
+    live_since_ms: AtomicU64,
     buffer_building: AtomicBool,
     publisher_token: AtomicU64,
     /// Set when the live publisher sends FCUnpublish or deleteStream, read
@@ -723,6 +775,8 @@ pub struct Controller {
     /// Process ms of the last "rejected publisher" log line (see
     /// `log_rejected_publish`).
     last_rejection_log_ms: AtomicU64,
+    /// The same, for the last buffer write that failed.
+    last_buffer_error_log_ms: AtomicU64,
     /// The newest ring seq when the last hold ended because OBS came back
     /// (`NO_SEQ` when the ring was empty): the video before it is from
     /// before the hold, and a rejoin never starts there.
@@ -732,6 +786,9 @@ pub struct Controller {
     /// with the hold, so the video before it is over for viewers: a pump
     /// that starts later never seeds there (see `fresh_from_seq`).
     replay_floor_seq: AtomicU64,
+    /// How far back the buffer keeps the stream with a shorter delay armed,
+    /// or none (see `keep_history`).
+    history_ms: AtomicU32,
     /// How the last hold closed: 0 none yet, 1 resumed, 2 ended.
     last_hold_end: AtomicU8,
     /// Crash protection settings, mirrored from Settings by the supervisor.
@@ -743,13 +800,13 @@ pub struct Controller {
     /// being kept live on the reconnect screen. See `crate::crash_hold`.
     hold: crate::sync::Mutex<Option<crate::crash_hold::Hold>>,
     /// Encoded reconnect-screen loops, shared by every destination.
-    pub slate_cache: Arc<crate::crash_hold::SlateCache>,
+    pub slate_cache: Arc<SlateCache>,
     /// The delay transition settings. See `crate::delay_transition`.
     delay_transition: crate::sync::Mutex<crate::delay_transition::DelayTransition>,
     /// Encoded delay-transition screens (only the moment each plays),
     /// kept apart from the reconnect screen's so neither pushes the other
     /// out.
-    pub transition_cache: Arc<crate::crash_hold::SlateCache>,
+    pub transition_cache: Arc<SlateCache>,
     /// Whether the delay transition's screens for the saved settings are
     /// encoded for every live destination (`SCREENS_*`), for the dashboard.
     transition_screens: AtomicU8,
@@ -954,6 +1011,7 @@ impl Controller {
         // Match arm_delay's clamp, so a hand-edited config can't arm past
         // the ceiling at startup either.
         let initial_armed_delay_ms = initial_armed_delay_ms.min(MAX_DELAY_MS);
+        let screens = crate::crash_hold::screens_folder(&ring);
         Self {
             ring,
             armed_delay_ms: AtomicU32::new(initial_armed_delay_ms),
@@ -962,6 +1020,7 @@ impl Controller {
             activate_once_ready: AtomicBool::new(false),
             safe_cut_input_ts: AtomicU64::new(0),
             ingest_alive: AtomicBool::new(false),
+            live_since_ms: AtomicU64::new(0),
             buffer_building: AtomicBool::new(false),
             publisher_token: AtomicU64::new(0),
             unpublish_received: AtomicBool::new(false),
@@ -975,15 +1034,17 @@ impl Controller {
             capacity_short: crate::sync::Mutex::new(None),
             capacity_short_seq: AtomicU64::new(0),
             last_rejection_log_ms: AtomicU64::new(0),
+            last_buffer_error_log_ms: AtomicU64::new(0),
             resumed_after_seq: AtomicU64::new(NO_SEQ),
             replay_floor_seq: AtomicU64::new(NO_SEQ),
+            history_ms: AtomicU32::new(0),
             last_hold_end: AtomicU8::new(0),
             crash_protection: crate::sync::Mutex::new(Default::default()),
             crash_protection_on: AtomicBool::new(false),
             hold: crate::sync::Mutex::new(None),
-            slate_cache: Arc::default(),
+            slate_cache: Arc::new(SlateCache::default().kept_in(screens.clone())),
             delay_transition: crate::sync::Mutex::new(Default::default()),
-            transition_cache: Arc::new(crate::crash_hold::SlateCache::for_transitions()),
+            transition_cache: Arc::new(SlateCache::for_transitions().kept_in(screens)),
             transition_screens: AtomicU8::new(SCREENS_UNKNOWN),
             destinations: crate::sync::RwLock::new(HashMap::new()),
             ingest_disconnects: AtomicU32::new(0),
@@ -1273,23 +1334,27 @@ impl Controller {
     pub fn reset_codec_state(&self) {
         self.video_codec.store(0, Ordering::Relaxed);
         self.audio_codec.store(0, Ordering::Relaxed);
-        // Measured encoder params belong to the session that produced
-        // them - a reconnect may bring a different OBS profile entirely,
-        // and a stale interval would warn about settings nobody is using.
         self.video_dims.store(0, Ordering::Relaxed);
-        self.idr_window_open.store(false, Ordering::Relaxed);
-        self.first_idr_ts_ms.store(0, Ordering::Relaxed);
-        self.last_idr_ts_ms.store(0, Ordering::Relaxed);
-        self.idr_gaps.store(0, Ordering::Relaxed);
-        self.keyframe_interval_cached.store(0, Ordering::Relaxed);
         self.multitrack_video.store(false, Ordering::Relaxed);
         self.multitrack_audio.store(false, Ordering::Relaxed);
-        self.second_audio_track.store(false, Ordering::Relaxed);
         self.last_multitrack_video_ms.store(0, Ordering::Relaxed);
         self.backpressure_since_ms.store(0, Ordering::Relaxed);
         self.last_input_ts_u32.store(0, Ordering::Relaxed);
         self.input_ts_wrap_high.store(0, Ordering::Relaxed);
         self.input_ts_seen.store(false, Ordering::Relaxed);
+    }
+
+    /// Forget what the buffer's own tags still need after OBS is gone: a
+    /// delay airs its tail then. Reset with the buffer, never on the
+    /// disconnect: a "Track 2" destination would send that tail with the
+    /// live mix in it, and a delay on long keyframe gaps would skip ahead.
+    fn reset_buffered_session(&self) {
+        self.second_audio_track.store(false, Ordering::Relaxed);
+        self.idr_window_open.store(false, Ordering::Relaxed);
+        self.first_idr_ts_ms.store(0, Ordering::Relaxed);
+        self.last_idr_ts_ms.store(0, Ordering::Relaxed);
+        self.idr_gaps.store(0, Ordering::Relaxed);
+        self.keyframe_interval_cached.store(0, Ordering::Relaxed);
     }
 
     /// Promote an RTMP wire timestamp (u32 ms, wraps at ~49.7 days) to
@@ -1538,8 +1603,11 @@ impl Controller {
             // or in passthrough). Mark the auto-activate slot eligible
             // - one shot when the buffer hits ready. A plain arm makes no
             // promise to go on by itself; the callers that do say so after.
-            self.auto_activate_pending.store(true, Ordering::Relaxed);
-            self.activate_once_ready.store(false, Ordering::Relaxed);
+            // Still waiting from an earlier press, only its length changed:
+            // what that press promised stands.
+            if !self.auto_activate_pending.swap(true, Ordering::Relaxed) {
+                self.activate_once_ready.store(false, Ordering::Relaxed);
+            }
         }
     }
 
@@ -1632,6 +1700,11 @@ impl Controller {
     pub fn schedule_safe_cut(&self) -> Result<u32, &'static str> {
         if self.target_delay_ms.load(Ordering::Relaxed) == 0 {
             return Err("no delay is active, so there is nothing to schedule");
+        }
+        // With OBS away there is no live to go back to, and the mark would
+        // wait for video that never comes.
+        if !self.ingest_alive() {
+            return Err("nothing is arriving from OBS, so there is no live to cut to");
         }
         let Some(latest) = self.ring.latest_ts() else {
             return Err("no stream data yet");
@@ -1801,7 +1874,27 @@ impl Controller {
     /// or it is full and spans all it ever will at this bitrate (the delay
     /// then runs at what it holds, see `delayed_idr`).
     fn buffer_holds(&self, delay_ms: u32) -> bool {
-        self.buffer_fill_ms() + 500 >= delay_ms || self.ring.is_saturated()
+        self.buffer_span_ms() + 500 >= delay_ms || self.reaches_no_further()
+    }
+
+    /// Whether the buffer is full of what a delay may show. Full right
+    /// after a freeze, much of it is from before that: what is usable still
+    /// grows.
+    fn reaches_no_further(&self) -> bool {
+        self.ring.is_saturated()
+            && self
+                .ring
+                .front_seq()
+                .is_some_and(|front| front >= self.fresh_from_seq())
+    }
+
+    /// When the stream arriving now began (unix ms), or 0 with none.
+    pub fn live_since_ms(&self) -> u64 {
+        if self.ingest_alive() {
+            self.live_since_ms.load(Ordering::Relaxed)
+        } else {
+            0
+        }
     }
 
     pub fn ingest_alive(&self) -> bool {
@@ -1817,8 +1910,26 @@ impl Controller {
     pub fn egress_alive(&self) -> bool {
         self.any_destination_alive()
     }
+    /// How much of the armed delay the buffer holds, as every page shows
+    /// it: what it keeps past that (see `keep_history`) is not the
+    /// streamer's concern.
     pub fn buffer_fill_ms(&self) -> u32 {
-        match (self.ring.oldest_ts(), self.ring.latest_ts()) {
+        self.buffer_span_ms()
+            .min(self.target_buffer_ms() + BUFFER_SLACK_MS)
+    }
+
+    /// Everything the buffer holds that a delay may show, oldest tag to
+    /// newest. What came before a freeze is over (see `fresh_from_seq`), so
+    /// counting it would call a delay ready that has nothing to land on.
+    fn buffer_span_ms(&self) -> u32 {
+        let fresh = self.fresh_from_seq();
+        let oldest = match self.ring.front_seq() {
+            Some(front) if front < fresh => {
+                self.ring.oldest_idr_at_or_after(fresh).map(|m| m.ts_ms)
+            }
+            _ => self.ring.oldest_ts(),
+        };
+        match (oldest, self.ring.latest_ts()) {
             (Some(o), Some(l)) => l.saturating_sub(o).min(u32::MAX as u64) as u32,
             _ => 0,
         }
@@ -2041,7 +2152,8 @@ impl Controller {
     /// other - invaluable for diagnosing "the bouncing happened around
     /// 30 seconds in".
     pub fn log(&self, line: impl Into<String>) {
-        let line = line.into();
+        // The Logs tab is often on stream: no line names the Windows user.
+        let line = crate::diagnostics::hide_home(&line.into());
         // A Linux server's only window on the app is its journal (or the
         // terminal it runs in), and the dashboard log lives in memory. The
         // journal stamps its own time, so the line goes out bare.
@@ -2171,6 +2283,7 @@ impl Controller {
         // trim_older_than cannot recover from this either: its cutoff
         // also saturates to 0 against the new session's low current_ts.
         self.ring.clear();
+        self.reset_buffered_session();
 
         // Defensive: clear any stale auto-activate slot. A fresh
         // publisher session is a clean slate; the prior session's
@@ -2201,6 +2314,8 @@ impl Controller {
             // fit for half a minute, and the armed delay gets checked against
             // this one's bitrate once it is measured. A resume is the same
             // stream: it keeps all of it, so its notice isn't given twice.
+            self.live_since_ms
+                .store(crate::integrations::twitch::unix_ms(), Ordering::Relaxed);
             self.rate_in_mean.reset();
             *self.capacity_kbps_hold.lock() = (0.0, 0);
             self.capacity_checked_ms.store(0, Ordering::Relaxed);
@@ -2281,7 +2396,9 @@ impl Controller {
                 }
             }
         }
-        let _ = self.ring.append(kind, ts_ms, payload, is_idr, is_seq);
+        if let Err(why) = self.ring.append(kind, ts_ms, payload, is_idr, is_seq) {
+            self.log_buffer_error(&why);
+        }
         // Bump the generation on every seq header so each egress pump
         // knows to re-emit its cached config bytes on the next iteration.
         // After the append: a pump that sees the new generation must find
@@ -2290,19 +2407,19 @@ impl Controller {
         if is_seq {
             self.seq_header_gen.fetch_add(1, Ordering::Relaxed);
         }
-        // Cap the buffer to the user's armed delay (plus a small slack for
-        // IDR alignment). This keeps the on-screen "Buffer N/N s" exactly
-        // what the user asked for, instead of growing to the full disk cap.
+        // Cap the buffer to what a delay may ask for (`kept_ms`), plus a
+        // small slack so IDR alignment never trims the exact boundary
+        // keyframe right when compute_delay_cut wants it.
         // The trim respects the slowest consumer across all destinations
         // so we never evict a tag any pump is still about to read.
         if !is_seq {
-            let target = self.effective_target_buffer_ms();
+            let target = self.kept_ms() + BUFFER_SLACK_MS;
             // Never trim the keyframe a delay of the whole buffer lands on
             // (see `delayed_idr`): with a GOP longer than the slack, it is
             // older than the cutoff, and without it the delay can't join.
             let delay_keyframe = self
                 .ring
-                .newest_idr_at_or_before(ts_ms.saturating_sub(u64::from(self.target_buffer_ms())))
+                .newest_idr_at_or_before(ts_ms.saturating_sub(u64::from(self.kept_ms())))
                 .map_or(u64::MAX, |idr| idr.seq);
             let keep_from = self.min_consumer_seq().min(delay_keyframe);
             self.ring.trim_older_than(target, ts_ms, keep_from);
@@ -2314,12 +2431,12 @@ impl Controller {
     /// armed delay: the delay then runs at what the buffer holds.
     fn note_capacity_cap(&self) {
         let armed = self.armed_delay_ms();
-        let fill = self.buffer_fill_ms();
-        if armed == 0
-            || self.capacity_capped_logged.load(Ordering::Relaxed)
-            || fill + 500 >= armed
-            || !self.ring.is_saturated()
-        {
+        // Runs on every tag: the checks that need no lock come first.
+        if armed == 0 || self.capacity_capped_logged.load(Ordering::Relaxed) {
+            return;
+        }
+        let fill = self.buffer_span_ms();
+        if fill + 500 >= armed || !self.reaches_no_further() {
             return;
         }
         self.capacity_capped_logged.store(true, Ordering::Relaxed);
@@ -2450,11 +2567,17 @@ impl Controller {
         }
     }
 
-    fn effective_target_buffer_ms(&self) -> u32 {
-        // What we *actually* keep: a bit more than what the user sees, so
-        // IDR alignment has wiggle room and we never trim the exact
-        // boundary IDR right when compute_delay_cut wants it.
-        self.target_buffer_ms() + BUFFER_SLACK_MS
+    /// Keep the last `ms` of the stream whatever is armed, so a delay up to
+    /// that long goes on the moment it is pressed. The buffer file holds it
+    /// already (every tag is written there); only its index grows.
+    pub fn keep_history(&self, ms: u32) {
+        self.history_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// How far back a delay may reach: the armed one, or the history kept.
+    fn kept_ms(&self) -> u32 {
+        self.target_buffer_ms()
+            .max(self.history_ms.load(Ordering::Relaxed))
     }
 
     /// Whether a delayed destination can join right now: no delay is on,
@@ -2490,6 +2613,22 @@ impl Controller {
         }
         self.last_rejection_log_ms.store(stamp, Ordering::Relaxed);
         self.log(line.to_string());
+    }
+
+    /// The buffer file can't be written (a full or unplugged drive): nothing
+    /// airs from here, so say why. Once every 10 s, as it fails for each tag.
+    fn log_buffer_error(&self, why: &io::Error) {
+        let stamp = process_now_ms() + 1;
+        let last = self.last_buffer_error_log_ms.load(Ordering::Relaxed);
+        if last != 0 && stamp.saturating_sub(last) < 10_000 {
+            return;
+        }
+        self.last_buffer_error_log_ms
+            .store(stamp, Ordering::Relaxed);
+        self.log(format!(
+            "buffer: can't write to {}: {why}. Nothing reaches your destinations until it can.",
+            self.ring.path().display()
+        ));
     }
 
     pub fn mark_ingest_dead(&self) {
@@ -2714,10 +2853,11 @@ impl Controller {
     /// Mirror the delay transition settings (the supervisor calls this).
     /// With both its screens off, their loops are dropped.
     pub fn update_delay_transition(&self, settings: crate::delay_transition::DelayTransition) {
-        if !settings.any_screen() {
+        let mut current = self.delay_transition.lock();
+        if *current != settings {
             self.transition_cache.clear();
         }
-        *self.delay_transition.lock() = settings;
+        *current = settings;
     }
 
     /// Whether the delay transition's screens are encoded for every live
@@ -2745,42 +2885,14 @@ impl Controller {
         self.delay_transition.lock().clone()
     }
 
-    /// The screen a delay transition to `delay_ms` plays; `was_on`: from a
-    /// delay already on, so it raises it.
-    pub fn transition_screen(
-        &self,
-        delay_ms: u32,
-        was_on: bool,
-    ) -> crate::crash_protection::CrashProtection {
-        self.delay_transition().screen(delay_ms, was_on)
+    /// The screen a delay transition to `delay_ms` plays.
+    pub fn transition_screen(&self, delay_ms: u32) -> crate::crash_protection::CrashProtection {
+        self.delay_transition().screen(delay_ms)
     }
 
     /// The screen a delay going off or down to `delay_ms` plays.
     pub fn catch_up_screen(&self, delay_ms: u32) -> crate::crash_protection::CrashProtection {
         self.delay_transition().catch_up_screen(delay_ms)
-    }
-
-    /// The delays worth having a transition screen built for ahead of
-    /// time, the likeliest first: the armed one, then each profile's (a
-    /// press away). Just one when the screen's words don't name the delay,
-    /// as every delay then draws the same screen.
-    pub fn transition_delays(&self, profiles: &[crate::config::DelayProfile]) -> Vec<u32> {
-        let armed = self.armed_delay_ms();
-        if !self.delay_transition().names_the_delay() {
-            return vec![armed];
-        }
-        likely_delays(armed, profiles, |delay_ms| delay_ms > 0)
-    }
-
-    /// The same for the catch-up screen: no delay first (a delay turned
-    /// off), then each profile's below the delay on or armed (a delay
-    /// lowered to it; one above it is reached by going up).
-    pub fn catch_up_delays(&self, profiles: &[crate::config::DelayProfile]) -> Vec<u32> {
-        if !self.delay_transition().catch_up_names_the_delay() {
-            return vec![0];
-        }
-        let highest = self.target_delay_ms().max(self.armed_delay_ms());
-        likely_delays(0, profiles, |delay_ms| delay_ms == 0 || delay_ms < highest)
     }
 
     /// Whether destinations are being held on the reconnect screen now.
@@ -2856,14 +2968,7 @@ impl Controller {
         ));
         self.emit(
             Event::new(EventKind::HoldOpened)
-                .with(
-                    "reason",
-                    match reason {
-                        crate::crash_hold::HoldReason::Crash => "crash",
-                        crate::crash_hold::HoldReason::Freeze => "freeze",
-                        crate::crash_hold::HoldReason::Stopped => "stopped",
-                    },
-                )
+                .with("reason", reason.id())
                 .with("hold", fmt_duration(hold_for.as_millis() as u64))
                 .with(
                     "hold_ends_at",
@@ -3097,7 +3202,9 @@ impl Controller {
 /// variable of destination events.
 fn platform_of_host(host: &str) -> &'static str {
     let host = host.to_ascii_lowercase();
-    if host.contains("twitch") {
+    // Twitch's servers are `<city>.contribute.live-video.net`, Kick's
+    // `<id>.global-contribute.live-video.net`.
+    if host.contains("twitch") || host.ends_with(".contribute.live-video.net") {
         "twitch"
     } else if host.contains("youtube") || host.contains("google") {
         "youtube"
@@ -3422,8 +3529,10 @@ pub async fn run_egress(
     };
 
     let mut backoff = Duration::from_secs(1);
-    let max_backoff = Duration::from_secs(30);
+    // When this destination last streamed fine.
+    let mut last_good: Option<Instant> = None;
     let mut waiting_for_delay = false;
+    let mut down = crate::egress_failure::DownNotice::default();
 
     loop {
         // Cooperative shutdown - check BEFORE attempting another
@@ -3453,6 +3562,7 @@ pub async fn run_egress(
         // reconnect screen - if the screen can cover it at all.
         let holding = ctrl.hold_active() && crate::crash_hold::covers(&ctrl, &dest);
         if !ctrl.ingest_sending() && !holding {
+            down.reset();
             tokio::time::sleep(Duration::from_millis(500)).await;
             continue;
         }
@@ -3498,6 +3608,7 @@ pub async fn run_egress(
             Ok(client) => {
                 let connected_at = Instant::now();
                 let was_alive = dest.egress_alive.swap(true, Ordering::Relaxed);
+                down.reset();
                 if !was_alive {
                     ctrl.emit(
                         Event::new(EventKind::DestinationLive)
@@ -3538,6 +3649,9 @@ pub async fn run_egress(
                     backoff = Duration::from_secs(1);
                     *dest.failure.lock() = None;
                 }
+                if lasted >= STABLE_SESSION {
+                    last_good = Some(Instant::now());
+                }
                 if let Err(e) = pump_result {
                     // Twitch/etc. sometimes echo the stream key in error
                     // descriptions ("Authentication failed for live_…").
@@ -3553,6 +3667,7 @@ pub async fn run_egress(
                             .with("platform", platform_of_host(&parsed.host))
                             .with("reason", safe.clone()),
                     );
+                    down.dropped();
                     if ctrl.destination_alive_summary().0 == 0 {
                         ctrl.emit(Event::new(EventKind::AllDestinationsDown));
                     }
@@ -3589,9 +3704,23 @@ pub async fn run_egress(
                     safe,
                     backoff.as_secs()
                 ));
-                failed = Some((crate::egress_failure::advice_for(&e, false), safe));
+                if down.failed() {
+                    ctrl.emit(
+                        Event::new(EventKind::DestinationDropped)
+                            .with("destination", label.clone())
+                            .with("platform", platform_of_host(&parsed.host))
+                            .with("reason", safe.clone()),
+                    );
+                }
+                failed = Some((
+                    crate::egress_failure::advice_for_connect(&e, last_good.is_some()),
+                    safe,
+                ));
             }
         }
+        let advice = failed.as_ref().map(|(advice, _)| *advice);
+        let longest_wait =
+            crate::egress_failure::longest_wait(advice, last_good.map(|at| at.elapsed()));
         if let Some((advice, detail)) = failed {
             // Reset before the retry time is published, so a "Retry now"
             // can only land on this wait, never skip the next one.
@@ -3620,7 +3749,7 @@ pub async fn run_egress(
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         dest.mark_retrying();
-        backoff = (backoff * 2).min(max_backoff);
+        backoff = (backoff * 2).min(longest_wait);
     }
 }
 
@@ -4002,26 +4131,6 @@ async fn pump_dest(
     }
 }
 
-/// `first`, then each profile's delay that `keep` takes, once each and at
-/// most a handful: each is a screen encoded in the background while live,
-/// for every quality the stream sends, and a handful covers the profiles a
-/// streamer keeps.
-fn likely_delays(
-    first: u32,
-    profiles: &[crate::config::DelayProfile],
-    keep: impl Fn(u32) -> bool,
-) -> Vec<u32> {
-    const MOST: usize = 6;
-    let mut delays: Vec<u32> = Vec::with_capacity(MOST);
-    let likely = std::iter::once(first).chain(profiles.iter().map(|profile| profile.delay_ms));
-    for delay_ms in likely.filter(|delay_ms| keep(*delay_ms)) {
-        if delays.len() < MOST && !delays.contains(&delay_ms) {
-            delays.push(delay_ms);
-        }
-    }
-    delays
-}
-
 /// How a delay transition went, as the pump carries on from it.
 enum Transition {
     /// The screen played and the pump rejoined the stream.
@@ -4045,7 +4154,6 @@ async fn play_transition(
     use crate::crash_hold::TransitionExit;
     let screen_from = crate::crash_hold::TransitionStart {
         after_ts: last_output_ts(state),
-        was_on: state.landed_delay_ms > 0,
         kind,
     };
     let outcome = crate::crash_hold::play_transition(ctrl, dest, sink, screen_from).await?;
@@ -5207,51 +5315,6 @@ mod tests {
         Harness { ctrl, path }
     }
 
-    /// The transition screens built ahead: the armed delay first, then each
-    /// profile's once, none of zero, at most six; one when the words don't
-    /// name the delay.
-    #[test]
-    fn transition_screens_are_built_ahead_for_the_likely_delays() {
-        let h = harness(30_000);
-        let profile = |delay_ms| crate::config::DelayProfile {
-            name: String::new(),
-            delay_ms,
-        };
-        let profiles: Vec<_> = [15_000, 30_000, 0, 60_000, 5_000, 120_000, 240_000, 480_000]
-            .into_iter()
-            .map(profile)
-            .collect();
-        h.ctrl
-            .update_delay_transition(crate::delay_transition::DelayTransition {
-                enabled: true,
-                ..Default::default()
-            });
-        assert_eq!(
-            h.ctrl.transition_delays(&profiles),
-            [30_000, 15_000, 60_000, 5_000, 120_000, 240_000]
-        );
-        let mut plain = crate::delay_transition::DelayTransition::default();
-        plain.set("headline", "Back in a moment");
-        h.ctrl.update_delay_transition(plain.clone());
-        assert_eq!(h.ctrl.transition_delays(&profiles), [30_000]);
-
-        // The catch-up screen: no delay first, then the profiles below the
-        // 30 s armed (a delay can only go down to those), when its words
-        // name the delay. As they came they do ("Delay down to 15 s").
-        assert_eq!(h.ctrl.catch_up_delays(&profiles), [0, 15_000, 5_000]);
-        plain.set("catch_up_headline", "Back to live");
-        plain.set("catch_up_subline", "Catching up");
-        h.ctrl.update_delay_transition(plain.clone());
-        assert_eq!(
-            h.ctrl.catch_up_delays(&profiles),
-            [0],
-            "words naming nothing"
-        );
-        plain.set("catch_up_subline", "Down to {delay}");
-        h.ctrl.update_delay_transition(plain);
-        assert_eq!(h.ctrl.catch_up_delays(&profiles), [0, 15_000, 5_000]);
-    }
-
     /// Push N seconds of fake tags into the ring at `fps`. Each IDR is at
     /// the start of every second; the rest are non-IDR p-frames. Stamps
     /// monotonically from `start_ms`. Used to drive `buffer_fill_ms` past
@@ -5399,6 +5462,17 @@ mod tests {
         // live edge, so a mark would fire (or hang) surprisingly.
         h.ctrl.arm_delay(2_000);
         feed_seconds(&h.ctrl, 0, 3, 30);
+        assert!(h.ctrl.schedule_safe_cut().is_err());
+        assert!(!h.ctrl.safe_cut_pending());
+    }
+
+    #[test]
+    fn safe_cut_needs_video_coming_in() {
+        let h = harness(0);
+        h.ctrl.arm_delay(2_000);
+        feed_seconds(&h.ctrl, 0, 3, 30);
+        h.ctrl.activate_delay().expect("buffer is past armed");
+        h.ctrl.ingest_alive.store(false, Ordering::Relaxed);
         assert!(h.ctrl.schedule_safe_cut().is_err());
         assert!(!h.ctrl.safe_cut_pending());
     }
@@ -5559,9 +5633,8 @@ mod tests {
         match h.ctrl.activate_delay() {
             Err(ActivateError::BufferShort { remaining_ms }) => {
                 assert!(
-                    remaining_ms >= 5_000,
-                    "expected meaningful remaining time, got {}",
-                    remaining_ms
+                    (9_000..=9_100).contains(&remaining_ms),
+                    "10 s asked, 1 s held: {remaining_ms}"
                 );
             }
             other => panic!("expected BufferShort, got {:?}", other),
@@ -5647,6 +5720,57 @@ mod tests {
             !h.ctrl.auto_activates(false),
             "a later plain arm makes no promise"
         );
+    }
+
+    /// The hotkey said the delay starts by itself; changing its length
+    /// while the buffer fills must not leave the stream live for good.
+    #[test]
+    fn changing_the_length_keeps_the_promise() {
+        let h = harness(0);
+        h.ctrl.mark_ingest_alive_for_test();
+        let _ = h.ctrl.run_named_action("toggle", 5_000, "hotkey");
+        h.ctrl.arm_delay(8_000);
+        assert!(h.ctrl.auto_activates(false));
+    }
+
+    /// With the history kept, the streamer's usual delay goes on at the
+    /// press: no arming, no wait. The pages never show the extra it holds,
+    /// and a longer delay than that still has to fill.
+    #[test]
+    fn the_usual_delay_goes_on_at_once() {
+        let h = harness(0);
+        h.ctrl.mark_ingest_alive_for_test();
+        h.ctrl.keep_history(5_000);
+        feed_seconds(&h.ctrl, 0, 12, 30);
+        let span = h.ctrl.buffer_span_ms();
+        assert!((7_000..9_500).contains(&span), "history, not all: {span}");
+        assert!(h.ctrl.buffer_fill_ms() <= MIN_BUFFER_MS + BUFFER_SLACK_MS);
+        assert_eq!(h.ctrl.phase(), "idle");
+        assert_eq!(h.ctrl.run_named_action("toggle", 5_000, "hotkey"), None);
+        assert_eq!(h.ctrl.phase(), "active");
+        assert!(h.ctrl.delay_reachable());
+
+        h.ctrl.arm_delay(0);
+        h.ctrl.arm_delay(30_000);
+        assert_eq!(h.ctrl.phase(), "preparing", "past the history kept");
+    }
+
+    /// OBS froze and came back: what the buffer holds from before is over,
+    /// so a delay waits for as much new video before it says it is on.
+    #[test]
+    fn a_delay_after_a_freeze_waits_for_new_video() {
+        let h = harness(0);
+        h.ctrl.mark_ingest_alive_for_test();
+        h.ctrl.keep_history(5_000);
+        feed_seconds(&h.ctrl, 0, 12, 30);
+        h.ctrl.mark_replay_floor();
+        h.ctrl.arm_delay(5_000);
+        assert_eq!(h.ctrl.phase(), "preparing", "nothing new yet");
+        feed_seconds(&h.ctrl, 20_000, 3, 30);
+        assert_eq!(h.ctrl.phase(), "preparing", "3 s of 5");
+        feed_seconds(&h.ctrl, 23_000, 4, 30);
+        assert_eq!(h.ctrl.phase(), "ready");
+        assert!(delayed_idr(&h.ctrl, 5_000).is_some(), "and it can land");
     }
 
     /// Anything that calls the promise off does: cutting to live while it
@@ -7485,6 +7609,21 @@ mod tests {
         );
     }
 
+    /// Twitch and Kick both stream to live-video.net: integrations told
+    /// about a destination must hear the right one of the two.
+    #[test]
+    fn a_server_is_its_own_platforms() {
+        for (host, platform) in [
+            ("live.twitch.tv", "twitch"),
+            ("euc10.contribute.live-video.net", "twitch"),
+            ("fa723fc1b171.global-contribute.live-video.net", "kick"),
+            ("a.rtmp.youtube.com", "youtube"),
+            ("rtmp.example.com", "custom"),
+        ] {
+            assert_eq!(platform_of_host(host), platform, "{host}");
+        }
+    }
+
     /// `mark_ingest_dead` must clear every destination's
     /// `eb_override_url`. A stale override would force the next
     /// (possibly non-EB) stream onto an IVS endpoint with no
@@ -7740,7 +7879,10 @@ mod tests {
             let s = DestinationState::new("main".into());
             assert!(s.try_claim_vod_fetch());
             let epoch = s.session_epoch();
-            assert_eq!(s.complete_vod_fetch(None, epoch), VodFetchOutcome::Failed);
+            assert_eq!(
+                s.complete_vod_fetch(None, epoch),
+                VodFetchOutcome::Failed(Duration::from_secs(2))
+            );
             assert!(s.eb_override_url.lock().is_none());
             assert!(
                 !s.vod_fetch_pending.load(Ordering::Relaxed),
@@ -8107,10 +8249,51 @@ mod tests {
         );
     }
 
-    /// A reconnect may bring a completely different OBS profile, so the
-    /// previous session's measurements must not leak into the new one.
+    /// OBS leaves with a delay on: its tail still airs, so what the buffered
+    /// tags need outlives the disconnect. A "Track 2" destination must not
+    /// get the live mix then. The next publisher starts from nothing.
+    #[tokio::test]
+    async fn the_delay_tail_keeps_its_audio_track_and_keyframe_gap() {
+        use crate::h264::AudioEgress;
+        let h = harness(0);
+        h.ctrl.mark_ingest_alive_for_test();
+        feed_idrs(&h.ctrl, 0, 4_000, 4);
+        h.ctrl.second_audio_track.store(true, Ordering::Relaxed);
+        h.ctrl.mark_ingest_dead();
+        assert!(!h.ctrl.ingest_alive());
+        assert!(h.ctrl.audio_target_on_wire(AudioEgress::Track(1)));
+        assert_eq!(h.ctrl.keyframe_interval_ms(), 4_000);
+        h.ctrl.begin_publish("k", "127.0.0.1").await.unwrap();
+        assert!(!h.ctrl.audio_target_on_wire(AudioEgress::Track(1)));
+        assert_eq!(h.ctrl.keyframe_interval_ms(), 0);
+    }
+
+    /// Each failed VOD fetch waits longer than the last, up to a minute; a
+    /// new stream or another key asks at once.
     #[test]
-    fn reset_codec_state_clears_the_measurement() {
+    fn a_refused_vod_fetch_waits_longer_each_time() {
+        let s = DestinationState::new("main".into());
+        assert!(s.vod_fetch_due("a"));
+        let old = s.session_epoch();
+        let fail = || s.vod_fetch_failed(old);
+        let waits: Vec<u64> = (0..8).map(|_| fail().unwrap().as_secs()).collect();
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60, 60]);
+        assert!(!s.vod_fetch_due("a"));
+        assert!(s.vod_fetch_due("b"), "another key");
+        fail();
+        s.invalidate_session_override();
+        assert!(s.vod_fetch_due("b"), "a new stream");
+        assert_eq!(
+            s.complete_vod_fetch(None, old),
+            VodFetchOutcome::DiscardedStale
+        );
+        assert!(s.vod_fetch_due("b"), "the old stream's refusal is not its");
+    }
+
+    /// A reconnect may bring a completely different OBS profile, so the
+    /// previous session's picture size must not leak into the new one.
+    #[test]
+    fn reset_codec_state_clears_the_picture_size() {
         let h = harness(0);
         feed_idrs(&h.ctrl, 0, 4_000, 4);
         let header = crate::slate::test_sequence_header(64, 36);
@@ -8120,7 +8303,6 @@ mod tests {
         assert_eq!((before.width, before.height), (64, 36));
         h.ctrl.reset_codec_state();
         let after = h.ctrl.stream_params();
-        assert_eq!(after.keyframe_interval_ms, 0);
         assert_eq!((after.width, after.height), (0, 0));
     }
 

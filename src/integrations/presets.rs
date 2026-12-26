@@ -18,8 +18,9 @@ pub struct Preset {
     pub category: &'static str,
     pub description: &'static str,
     /// What it can't work without: `discord`, `twitch`, `phone`, `web`
-    /// (an address to send to), `file`, `obs` or `light` (one on the
-    /// network). The first is the main one.
+    /// (an address to send to), `file`, `obs`, `light` (one on the
+    /// network) or `chats` (Kick's, YouTube's or TikTok's). The first is
+    /// the main one.
     pub needs: &'static [&'static str],
     pub recommended: bool,
     /// What the catalog card previews: (kind, sample text, sample chat line).
@@ -44,6 +45,15 @@ pub const PRESETS: &[Preset] = &[
         needs: &["twitch", "dock"],
         recommended: false,
         preview: ("overlay", "Nat cheered 10000 bits", ""),
+    },
+    Preset {
+        id: "chats_alerts",
+        name: "Kick, YouTube and TikTok alerts",
+        category: "alerts",
+        description: "Kick subs, gifted subs and hosts, YouTube members and Super Chats, and TikTok gifts and follows thanked on stream, in the same alerts page as Twitch's. No login: it reads the chats you added.",
+        needs: &["chats"],
+        recommended: false,
+        preview: ("overlay", "Nat is hosting with 42 viewers", ""),
     },
     Preset {
         id: "crash_alert",
@@ -166,6 +176,42 @@ pub const PRESETS: &[Preset] = &[
         preview: ("chat", "Cut by mod_anna.", "!cut"),
     },
     Preset {
+        id: "chat_timer",
+        name: "!timer",
+        category: "chat",
+        description: "You or a mod type \"!timer 3m coffee\" and it counts down big on your dock and phone deck. Chat hears when any pin's time is up; \"!timerdone coffee\" ends it early.",
+        needs: &["twitch"],
+        recommended: false,
+        preview: ("chat", "⏱️ coffee: time's up!", "!timer 3m coffee"),
+    },
+    Preset {
+        id: "chat_vote",
+        name: "!vote",
+        category: "chat",
+        description: "You or a mod type \"!vote Who next? Jett, Reyna, Sova\" and chat votes for 30 seconds, on every platform you read. Your overlay shows it live, and chat hears who won.",
+        needs: &["twitch"],
+        recommended: false,
+        preview: ("chat", "🏆 Reyna wins with 56% of 41 votes", "!vote Who next? Jett, Reyna, Sova"),
+    },
+    Preset {
+        id: "viewer_looks",
+        name: "!me",
+        category: "chat",
+        description: "Viewers pick how their own messages look on your chat overlay: \"!me pink glow\", \"!me random\". Typos and Spanish work too, they can't make them unreadable, \"!me reset\" goes back, and you choose what they may change.",
+        needs: &["twitch"],
+        recommended: false,
+        preview: ("chat", "Try !me pink glow", "!me pink glow"),
+    },
+    Preset {
+        id: "chat_party",
+        name: "Raid party in chat",
+        category: "chat",
+        description: "When someone raids you, your chat overlay takes a surprise look for a minute and it rains emoji. Change what sets it off or pick your own look.",
+        needs: &["twitch"],
+        recommended: false,
+        preview: ("overlay", "Nat is raiding with 42 viewers", ""),
+    },
+    Preset {
         id: "socials",
         name: "!discord",
         category: "chat",
@@ -236,6 +282,15 @@ pub const PRESETS: &[Preset] = &[
         needs: &["twitch", "obs"],
         recommended: false,
         preview: ("overlay", "🔇 Bo muted me · back in 10 seconds", ""),
+    },
+    Preset {
+        id: "challenge_reward",
+        name: "Challenge reward",
+        category: "auto",
+        description: "Viewers spend channel points on a challenge and it stays big on your dock and phone deck for 3 minutes, so you can't forget it. Make a reward called \"Challenge me\" that asks viewers for a text.",
+        needs: &["twitch"],
+        recommended: false,
+        preview: ("dock", "No scope", ""),
     },
     Preset {
         id: "clip_button",
@@ -317,7 +372,7 @@ pub const PACKS: &[Pack] = &[
     Pack {
         id: "starter_subathon",
         name: "Subathon",
-        description: "Big moments get big reactions: louder alerts, a clip when chat goes wild, ad breaks chat understands and a reward to mute you. Add the timer in Overlay, Goals.",
+        description: "Big moments get big reactions: louder alerts, a clip when chat goes wild, ad breaks chat understands and a reward to mute you. Add the timer in Overlay, Goals and timers.",
         presets: &["hype_alerts", "hype_clip", "ad_break_notice", "mute_reward"],
         who: "Long, event-driven streams",
         icon: "flame",
@@ -650,6 +705,139 @@ fn mute_reward() -> Vec<Handler> {
     )]
 }
 
+/// A challenge a viewer pays for, pinned where the streamer can't miss it.
+fn challenge_reward() -> Vec<Handler> {
+    vec![on_filtered(
+        EventKind::TwitchRedeem,
+        &[("reward", CHALLENGE_REWARD)],
+        vec![Step::new(
+            StepKind::Pin,
+            &[("text", "{input}"), ("for", "3m")],
+        )],
+    )]
+}
+
+const CHALLENGE_REWARD: &str = "Challenge me";
+
+/// `!timer 3m coffee`, and what chat reads when it runs out.
+fn chat_timer() -> Vec<Handler> {
+    let name = Step::new(
+        StepKind::EditText,
+        &[
+            ("input", "{args}"),
+            ("op", "between"),
+            ("a", "{arg1} "),
+            ("b", ""),
+            ("save_as", "name"),
+        ],
+    );
+    let start = check(
+        "{name}",
+        "is",
+        "",
+        vec![reply("Usage: !timer 3m coffee")],
+        vec![Step::new(
+            StepKind::Pin,
+            &[("text", "{name}"), ("for", "{arg1}")],
+        )],
+    );
+    let done = Step::new(StepKind::Pin, &[("action", "done"), ("text", "{args}")]);
+    let up = Step::new(StepKind::Chat, &[("text", "⏱️ {pin}: time's up!")]);
+    vec![
+        command("!timer", Roles::MODS, 0, vec![name, start]),
+        command("!timerdone", Roles::MODS, 0, vec![done]),
+        on(EventKind::PinEnded, vec![up]),
+    ]
+}
+
+/// `!vote Who next? Jett, Reyna, Sova`: the question is optional, and what
+/// chat picked is said when the time is up.
+fn chat_vote() -> Vec<Handler> {
+    let part = |a: &str, b: &str, save_as: &str| {
+        Step::new(
+            StepKind::EditText,
+            &[
+                ("input", "{args}"),
+                ("op", "between"),
+                ("a", a),
+                ("b", b),
+                ("save_as", save_as),
+            ],
+        )
+    };
+    let keep =
+        |name: &str, value: &str| Step::new(StepKind::SetVar, &[("name", name), ("value", value)]);
+    let split = check(
+        "{args}",
+        "contains",
+        "?",
+        vec![
+            part("", "?", "asked"),
+            keep("question", "{asked}?"),
+            part("?", "", "answers"),
+        ],
+        vec![keep("question", ""), keep("answers", "{args}")],
+    );
+    let vote = Step::new(
+        StepKind::Vote,
+        &[
+            ("question", "{question}"),
+            ("answers", "{answers}"),
+            ("seconds", "30"),
+            // Said by the vote itself: only once it is really open.
+            (
+                "say",
+                "🗳️ {question} Vote by typing its number or its name: {answers}",
+            ),
+        ],
+    );
+    let says = |text: &str| vec![Step::new(StepKind::Chat, &[("text", text)])];
+    let won = check(
+        "{vote.tie}",
+        "is",
+        "yes",
+        says("🤝 It's a tie! The best got {vote.percent}% of {vote.total} votes"),
+        says("🏆 {vote.winner} wins with {vote.percent}% of {vote.total} votes"),
+    );
+    let lost = check(
+        "{vote.why}",
+        "is",
+        "",
+        says("Nobody voted this time."),
+        vec![reply(
+            "No vote started: one is running already, or it needs 2 to 6 answers with commas between.",
+        )],
+    );
+    let result = check("{vote.ok}", "is", "yes", vec![won], vec![lost]);
+    let run = check(
+        "{args}",
+        "contains",
+        ",",
+        vec![split, vote, result],
+        vec![reply("Usage: !vote Who next? Jett, Reyna, Sova")],
+    );
+    vec![command("!vote", Roles::MODS, 0, vec![run])]
+}
+
+/// `!me pink glow`: a viewer's own look on the chat overlay. Alone, it says
+/// what can be typed.
+fn viewer_looks() -> Vec<Handler> {
+    let wear = Step::new(
+        StepKind::ChatLook,
+        &[
+            ("action", "viewer"),
+            ("words", "{args}"),
+            ("can", "colour,font,size,edge,motion"),
+        ],
+    );
+    let help = || {
+        reply("Make your messages yours: !me pink glow, !me big blue, or !me random. !me reset undoes it.")
+    };
+    let is_look = check("{look}", "is", "", vec![help()], vec![]);
+    let run = check("{args}", "is", "", vec![help()], vec![wear, is_look]);
+    vec![command("!me", Roles::EVERYONE, 5_000, vec![run])]
+}
+
 /// Build a catalog entry. `discord_channel` is the id of the Discord
 /// connection to post to (empty when none exists yet).
 pub fn build(preset_id: &str, id: String, discord_channel: &str) -> Option<Integration> {
@@ -682,6 +870,20 @@ pub fn build(preset_id: &str, id: String, discord_channel: &str) -> Option<Integ
         )],
         "ad_break_notice" => ad_break_notice(),
         "mute_reward" => mute_reward(),
+        "challenge_reward" => challenge_reward(),
+        "chat_timer" => chat_timer(),
+        "chat_vote" => chat_vote(),
+        "viewer_looks" => viewer_looks(),
+        "chat_party" => {
+            let step = |params: &[(&str, &str)]| Step::new(StepKind::ChatLook, params);
+            let look = [
+                ("action", "look"),
+                ("look", "Surprise me"),
+                ("seconds", "60"),
+            ];
+            let rain = [("action", "emoji"), ("emoji", "🎉"), ("how", "rain")];
+            vec![on(EventKind::TwitchRaid, vec![step(&look), step(&rain)])]
+        }
         "going_live" => {
             cooldown_ms = 10 * 60_000;
             vec![on(
@@ -797,7 +999,8 @@ pub fn build(preset_id: &str, id: String, discord_channel: &str) -> Option<Integ
                 "!discord",
                 Roles::EVERYONE,
                 30_000,
-                vec![reply("Join the Discord: [YOUR INVITE LINK]")],
+                // Blank, so it can't be switched on before the link is in.
+                vec![reply("")],
             )]
         }
         "api_command" => {
@@ -876,6 +1079,7 @@ pub fn build(preset_id: &str, id: String, discord_channel: &str) -> Option<Integ
             })
             .collect(),
         "twitch_alerts" => twitch_alerts(),
+        "chats_alerts" => chats_alerts(),
         "hype_alerts" => hype_alerts(),
         "stream_log" => stream_log(),
         "crash_counter" => vec![on(
@@ -1368,7 +1572,15 @@ fn hype_clip(d: &str) -> Vec<Handler> {
 /// viewer's own words it shows (a resub's message, a cheer's without the
 /// cheers), and its line in the OBS dock's events with the group the dock
 /// filters by.
-const TWITCH_ALERTS: &[(EventKind, &str, &str, &str, &str, &str)] = &[
+type AlertRow = (
+    EventKind,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+const TWITCH_ALERTS: &[AlertRow] = &[
     (
         EventKind::TwitchFollow,
         "New follower",
@@ -1419,24 +1631,78 @@ const TWITCH_ALERTS: &[(EventKind, &str, &str, &str, &str, &str)] = &[
     ),
 ];
 
-/// One "Show on stream" alert per Twitch event, each playing its design's
-/// sound and listed in the OBS dock. A gifted sub reaches each viewer as a
-/// sub too: those are left to the one gift alert.
+/// The same for the other platforms.
+const CHATS_ALERTS: &[AlertRow] = &[
+    (
+        EventKind::ChatsSub,
+        "New sub",
+        "{user} just subscribed",
+        "",
+        "Subs",
+        "{user} subscribed on {platform}",
+    ),
+    (
+        EventKind::ChatsGift,
+        "Gift",
+        "{user} sent {count#gift#gifts}",
+        "{gift_name}",
+        "Subs",
+        "{user} sent {count#gift#gifts} on {platform}",
+    ),
+    (
+        EventKind::ChatsPaid,
+        "Super Chat",
+        "{user} sent {amount}",
+        "{message}",
+        "Money",
+        "{user} sent {amount}",
+    ),
+    (
+        EventKind::ChatsHost,
+        "Host",
+        "{user} is hosting with {viewers#viewer#viewers}",
+        "",
+        "Raids",
+        "{user} hosted with {viewers#viewer#viewers}",
+    ),
+    (
+        EventKind::ChatsFollow,
+        "New follower",
+        "{user}",
+        "",
+        "Follows",
+        "{user} followed on {platform}",
+    ),
+];
+
+/// An alert's steps: on stream with its design's sound, and in the OBS dock.
+fn alert_steps(&(_, title, text, message, group, line): &AlertRow) -> Vec<Step> {
+    let alert = Step::new(
+        StepKind::Overlay,
+        &[
+            ("title", title),
+            ("text", text),
+            ("message", message),
+            ("seconds", "6"),
+            ("sound", super::alerts::THEME_SOUND),
+        ],
+    );
+    vec![alert, dock_line(group, line)]
+}
+
+fn chats_alerts() -> Vec<Handler> {
+    let rows = CHATS_ALERTS.iter();
+    rows.map(|row| on(row.0, alert_steps(row))).collect()
+}
+
+/// One "Show on stream" alert per Twitch event. A gifted sub reaches each
+/// viewer as a sub too: those are left to the one gift alert.
 fn twitch_alerts() -> Vec<Handler> {
     TWITCH_ALERTS
         .iter()
-        .map(|&(kind, title, text, message, group, line)| {
-            let alert = Step::new(
-                StepKind::Overlay,
-                &[
-                    ("title", title),
-                    ("text", text),
-                    ("message", message),
-                    ("seconds", "6"),
-                    ("sound", super::alerts::THEME_SOUND),
-                ],
-            );
-            let mut steps = vec![alert, dock_line(group, line)];
+        .map(|row| {
+            let kind = row.0;
+            let mut steps = alert_steps(row);
             if kind == EventKind::TwitchRaid {
                 // Welcoming raiders in chat is the streamer's call: off to start.
                 let mut welcome = chat("Welcome, raiders from {user}!");
@@ -2126,6 +2392,10 @@ mod tests {
                     Trigger::Scene { scene, .. } => *scene = "Game".into(),
                     _ => {}
                 }
+            }
+            if p.id == "socials" {
+                assert!(!i.validate().is_empty(), "it waits for the link");
+                i.handlers[0].steps = vec![reply("Join the Discord: discord.gg/mine")];
             }
             assert!(i.validate().is_empty(), "{}: {:?}", p.id, i.validate());
             assert_eq!(i.preset, p.id);

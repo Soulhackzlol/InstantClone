@@ -143,11 +143,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_stays_empty() {
-        assert_eq!(seal(""), "");
-    }
-
-    #[test]
     fn a_damaged_sealed_value_is_unreadable_and_counted() {
         let before = unreadable_count();
         assert_eq!(open("dpapi:AAAA"), None);
@@ -167,6 +162,7 @@ mod tests {
             "fits one key=value line"
         );
         assert_eq!(open(&sealed).as_deref(), Some(key));
+        assert_eq!(seal(""), "", "no key is not a secret");
     }
 
     #[cfg(not(windows))]

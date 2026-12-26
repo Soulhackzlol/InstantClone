@@ -29,6 +29,33 @@
 .rd-sub{flex:1;min-width:0;color:var(--fg-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rd .dl-bar{width:44px}
 
+/* pins: what must not be forgotten, under the readout on every tab. More
+   than fit scroll, so they never push the deck off the screen. */
+.pins{flex:none;margin:8px 14px 0;display:flex;flex-direction:column;gap:6px;max-height:34vh;overflow-y:auto;scrollbar-width:none}
+.pins::-webkit-scrollbar{display:none}
+.pins[hidden]{display:none}
+.pin{--pc:var(--accent);position:relative;flex:none;overflow:hidden;display:flex;align-items:center;gap:12px;min-height:64px;padding:9px 9px 11px 15px;border-radius:16px;
+  background:color-mix(in oklch,var(--pc) 15%,var(--surface));border:1px solid color-mix(in oklch,var(--pc) 48%,transparent);
+  transition:background .3s,border-color .3s,opacity .2s}
+.pin.soon{--pc:var(--warn)}
+.pin.going{opacity:.4}
+.pin.new{animation:pin-new .5s var(--ease-out),pin-flash .45s ease-in-out .3s 3 alternate}
+@keyframes pin-new{from{opacity:0;transform:translateY(-14px) scale(.97)}}
+@keyframes pin-flash{to{background:color-mix(in oklch,var(--pc) 48%,var(--surface));border-color:var(--pc)}}
+.pin-l{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.pin-t{font-size:21px;font-weight:700;line-height:1.2;padding-bottom:2px;letter-spacing:-.01em;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.pin-f{font-size:12px;color:var(--fg-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pin-f:empty{display:none}
+.pin-n{flex:none;font-family:var(--mono);font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.pin.soon .pin-n{color:var(--pc)}
+.pin-x{appearance:none;flex:none;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:12px;background:color-mix(in oklch,var(--fg) 10%,transparent);color:var(--fg);cursor:pointer;touch-action:manipulation;transition:transform .14s var(--ease-out),background .2s}
+.pin-x .ic{width:20px;height:20px}
+.pin-x:active{transform:scale(.94);background:color-mix(in oklch,var(--fg) 20%,transparent)}
+.pin-x:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.pin-b{position:absolute;left:0;right:0;bottom:0;height:3px;background:color-mix(in oklch,var(--pc) 22%,transparent)}
+.pin-b i{display:block;height:100%;background:var(--pc);transform-origin:left;transition:transform 1s linear}
+@media (prefers-reduced-motion:reduce){.pin.new{animation:pin-flash .45s ease-in-out 3 alternate}.pin-b i{transition:none}}
+
 /* deck */
 .deck{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;padding:10px 14px calc(100px + var(--safe-b))}
 .deck::-webkit-scrollbar{display:none}
@@ -64,7 +91,7 @@
 .t:not(.sel) .rs{display:none}
 /* the picked tile's tools: settings, duplicate, remove */
 .tools{position:absolute;z-index:6;display:flex;gap:4px;width:148px;height:44px;padding:4px;border-radius:14px;
-  background:color-mix(in oklch,var(--surface-2) 92%,transparent);border:1px solid color-mix(in oklch,var(--accent) 45%,var(--line));box-shadow:0 12px 30px -10px #000c;
+  background:color-mix(in oklab,var(--surface-2) 92%,transparent);border:1px solid color-mix(in oklch,var(--accent) 45%,var(--line));box-shadow:0 12px 30px -10px #000c;
   -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);animation:tools-in .2s var(--ease-out);
   transition:left .28s var(--ease-out),top .28s var(--ease-out),opacity .15s}
 /* A caret points at the picked tile, so the tools never read as its neighbour's. */
@@ -120,7 +147,7 @@
 .k-emo{display:grid;place-items:center;font-size:clamp(18px,19cqmin,52px);line-height:1;stroke:none}
 .k-val{position:absolute;right:var(--p);top:var(--p);font-family:var(--mono);font-size:clamp(16px,22cqmin,60px);font-weight:600;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
 .k-txt{position:absolute;left:var(--p);right:var(--p);bottom:var(--p);min-width:0}
-.k-label{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:clamp(12px,13.5cqmin,22px);font-weight:650;line-height:1.15}
+.k-label{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:clamp(12px,13.5cqmin,22px);font-weight:650;line-height:1.15;padding-bottom:.14em;margin-bottom:-.14em}
 .k-sub{display:block;max-height:22px;font-size:clamp(11px,10cqmin,15px);line-height:1.25;color:var(--fg-2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   transition:max-height .22s var(--ease-out),opacity .2s,margin .22s var(--ease-out),color .2s}
 .k-sub:empty{max-height:0;opacity:0;margin-top:0}
@@ -213,6 +240,13 @@
   font-size:12px;font-weight:600;cursor:pointer;display:inline-grid;place-items:center;transition:transform .12s var(--ease-out),background .2s}
 .pn-btn .ic{width:15px;height:15px}
 .pn-btn:active{transform:scale(.93)}
+/* the message on stream, over the chat, until its time is up */
+.pn-air{flex:none;display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .24s var(--ease-out),opacity .2s}
+.pn-air.on{grid-template-rows:1fr;opacity:1}
+.pn-air>div{min-height:0;overflow:hidden;display:flex;align-items:center;gap:8px;padding:0 8px 0 var(--p);background:color-mix(in oklch,var(--accent) 14%,transparent)}
+.pn-air-t{flex:1;min-width:0;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg-2)}
+.pn-air-t b{color:var(--fg)}
+.pn-air .pn-btn{min-height:40px;margin:5px 0}
 .pn-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none;padding:4px var(--p) 8px}
 .pn-body::-webkit-scrollbar{display:none}
 .pn-empty{position:absolute;left:var(--p);right:var(--p);top:44px;bottom:0;margin:0;display:grid;place-items:center;text-align:center;font-size:12.5px;line-height:1.45;color:var(--fg-3);pointer-events:none}
@@ -222,6 +256,14 @@
 .dn-large .cm{font-size:16px;padding:5px 0}
 .cm b{font-weight:700;color:oklch(0.8 0.12 var(--nh,220))}
 .cm-v{font-style:normal;font-size:.85em;color:var(--fg-3)}
+.pn:not(.two-twitch) .cm-o{display:none}
+/* a tapped line offers to go on stream */
+.cm-put{appearance:none;display:block;min-height:40px;margin:4px 0 3px;padding:0 12px;border:0;border-radius:8px;background:var(--accent);color:var(--accent-ink);
+  font-size:12px;font-weight:700;cursor:pointer;transition:transform .12s var(--ease-out)}
+.cm-put:active{transform:scale(.96)}
+.cm.live .cm-put{background:var(--surface-3);color:var(--fg)}
+/* the message on stream right now */
+.cm.live{border-radius:6px;background:color-mix(in oklch,var(--accent) 16%,transparent);box-shadow:0 0 0 4px color-mix(in oklch,var(--accent) 16%,transparent)}
 .r-broadcaster{--rc:var(--danger)}.r-mod{--rc:var(--live)}.r-vip{--rc:oklch(0.76 0.17 350)}.r-sub{--rc:oklch(0.74 0.16 295)}
 .p-twitch{--pc:#a970ff}.p-kick{--pc:#53fc18}.p-youtube{--pc:#ff4e45}.p-tiktok{--pc:#25f4ee}
 /* Platform and role marks: each a glyph, cut from its color. */
@@ -273,7 +315,7 @@
 
 /* bottom bars */
 .bar{position:fixed;left:14px;right:14px;bottom:calc(14px + var(--safe-b));height:64px;display:flex;align-items:stretch;gap:4px;padding:6px;border-radius:20px;
-  background:color-mix(in oklch,var(--surface) 88%,transparent);border:1px solid var(--line);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  background:color-mix(in oklab,var(--surface) 88%,transparent);border:1px solid var(--line);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
   transition:opacity .3s,transform .3s var(--ease-out);z-index:10}
 .tb{appearance:none;position:relative;flex:1;min-width:0;border:0;border-radius:14px;background:transparent;color:var(--fg-3);font-size:11.5px;font-weight:600;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .2s,color .2s}

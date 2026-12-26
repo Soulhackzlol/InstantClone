@@ -61,7 +61,7 @@
   .ic-header.fit-6 .ic-header-right.more-l.more-r{mask-image:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
   .ic-header.fit-6 .ic-header-right.more-l:not(.more-r){mask-image:linear-gradient(90deg,transparent,#000 28px)}
 }
-.ic-pill{display:inline-flex;align-items:center;gap:8px;padding:6px 11px;border-radius:999px;
+.ic-pill{display:inline-flex;align-items:center;gap:8px;min-height:30px;padding:5px 11px;border-radius:999px;
   background:var(--surface-3);border:1px solid var(--line);font-size:12px;color:var(--fg-2);
   transition:border-color .2s var(--ease-out),background-color .2s var(--ease-out),color .2s var(--ease-out)}
 .ic-pill:hover{border-color:var(--line-2)}
@@ -123,6 +123,9 @@ button.ic-pill{font-family:inherit;line-height:inherit;cursor:pointer}
   animation:pillIn .22s var(--ease-out)}
 @keyframes pillIn{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:none}}
 #hdr-update,#hdr-whats-new{text-decoration:none}
+/* Facts, not state: an outline without a fill, so OBS and Sending read first. */
+#hdr-codec,#hdr-whats-new{background:transparent;color:var(--fg-3)}
+#hdr-whats-new:hover{color:var(--fg)}
 /* A pulsing dot: a ring on its own layer that grows and fades. Transform and
    opacity run on the compositor; animating box-shadow, as this did, redrew on
    the main thread at every frame for as long as the stream was live.
@@ -142,7 +145,11 @@ button.ic-pill{font-family:inherit;line-height:inherit;cursor:pointer}
   .ic-brand{align-items:baseline;flex-wrap:nowrap}
   .ic-brand-sub{overflow:visible}
   .ic-header-right{margin-left:0;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none;
-    margin-right:-14px;padding-right:14px}
+    margin-right:-14px;padding-right:14px;gap:6px}
+  /* Without the arrows, OBS, Sending and the bitrate all fit on a 390px phone. */
+  .ic-header-right>.ic-pill{gap:6px;padding-inline:10px}
+  #hdr-obs .ic-pill-ic,#hdr-egress .ic-pill-ic{display:none}
+  .ic-header-right>.ic-pill-rate{gap:0;min-width:82px}
   .ic-header-right::-webkit-scrollbar{display:none}
   .ic-header-right>*{flex:none}
   /* The row scrolls: what's wrong comes first, never off the edge. */

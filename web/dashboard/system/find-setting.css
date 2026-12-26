@@ -12,8 +12,7 @@
 .sys-find input:focus~.sys-find-key,.sys-find input:not(:placeholder-shown)~.sys-find-key{display:none}
 .sys-find-results{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:30;display:flex;flex-direction:column;
   padding:5px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line-2);
-  box-shadow:0 16px 40px rgba(0,0,0,.5);animation:softDrop .15s var(--ease-out)}
-.sys-find-results[hidden]{display:none}
+  box-shadow:0 16px 40px rgba(0,0,0,.5);transform-origin:50% 0}
 .sys-find-option{appearance:none;display:flex;justify-content:space-between;align-items:baseline;gap:12px;
   padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--fg-2);font:inherit;font-size:13px;
   text-align:left;cursor:pointer}
@@ -23,15 +22,14 @@
 .sys-find-empty{padding:10px;font-size:12.5px;color:var(--fg-3)}
 /* The same search over any other tab, opened with "/". */
 .find-pop{position:fixed;inset:0;z-index:70;display:flex;justify-content:center;align-items:flex-start;padding-top:14vh;
-  background:rgba(4,6,9,.55);animation:fadeIn .15s var(--ease-out)}
-.find-pop[hidden]{display:none}
+  background:rgba(4,6,9,.55)}
 .find-pop .sys-find{width:min(560px,calc(100% - 32px));margin:0}
 .find-pop .sys-find input{height:48px;font-size:15px;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.55)}
 /* The section a search landed on glows briefly. */
 .sys-found{animation:sysFound 1.6s var(--ease-out)}
 @keyframes sysFound{0%,35%{box-shadow:0 0 0 2px var(--accent)}100%{box-shadow:0 0 0 2px transparent}}
 @media (max-width:640px){.sys-find{width:100%}}
-@media (prefers-reduced-motion: reduce){.sys-found,.sys-find-results,.sys-foot,.find-pop{animation:none}}
+@media (prefers-reduced-motion: reduce){.sys-found{animation:none}}
 .sys-about-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media (max-width:680px){.sys-about-grid{grid-template-columns:1fr}}
 .sys-about-card{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:14px}

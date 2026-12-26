@@ -3,7 +3,8 @@
 // The "⋯" menu of a card or row: everything you can do to it, Delete
 // included, without opening it. Lives on <body> so no card clips it.
 const Menu = {
-  el:null, id:null, btn:null,
+  // `point`: where the mouse right-clicked its card, else null (beside `btn`).
+  el:null, id:null, btn:null, point:null,
   toggle(btn, id){
     if (this.id === id){ this.close(); return; }
     this.open(btn, id);
@@ -14,8 +15,9 @@ const Menu = {
     const r = lastRunOf(i.id);
     return {integration:i.name, run:r && r.status === 'failed' ? reportLog(r) : ''};
   },
-  open(btn, id){
+  open(btn, id, point = null){
     this.close();
+    this.point = point;
     const i = find(id);
     if (!i) return;
     const el = document.createElement('div');
@@ -43,8 +45,9 @@ const Menu = {
     window.addEventListener('scroll', this.dismiss, true);
     window.addEventListener('resize', this.dismiss);
   },
-  // Beside its button, inside the window.
+  // At the mouse, or beside its button, inside the window.
   place(el, btn){
+    if (this.point){ placeContextMenu(el, this.point.x, this.point.y); return; }
     const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
     el.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
     el.style.top = (r.bottom + 6 + h > innerHeight - 8 ? r.top - h - 6 : r.bottom + 6) + 'px';

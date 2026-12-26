@@ -10,7 +10,7 @@
 :root{
   --bg:#07080a;--bg-2:#0c0e12;--surface:#11141a;--surface-2:#171b22;--surface-3:#1f242d;
   --line:rgba(255,255,255,.10);--line-2:rgba(255,255,255,.18);
-  --fg:oklch(0.97 0.005 230);--fg-2:oklch(0.80 0.012 230);--fg-3:oklch(0.62 0.015 230);--fg-4:oklch(0.50 0.018 230);
+  --fg:oklch(0.97 0.005 230);--fg-2:oklch(0.80 0.012 230);--fg-3:oklch(0.66 0.015 230);--fg-4:oklch(0.57 0.018 230);
   --accent:#5ac8fa;--accent-ink:#04121c;
   --live:oklch(0.78 0.18 145);--warn:oklch(0.80 0.17 65);--danger:oklch(0.72 0.21 25);
   --ease-out:cubic-bezier(.2,.7,.2,1);
@@ -61,9 +61,12 @@ button{font-family:inherit}
 @keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .dn-compact .cm{font-size:12px;padding:1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dn-large .cm{font-size:16px;padding:5px 0}
+/* One written from right to left never turns the other around. */
+.cm b,.cm span{unicode-bidi:isolate}
 .cm b{font-weight:700;color:oklch(0.8 0.12 var(--nh,220))}
 .r-broadcaster{--rc:var(--danger)}.r-mod{--rc:var(--live)}.r-vip{--rc:oklch(0.76 0.17 350)}.r-sub{--rc:oklch(0.74 0.16 295)}
 .cm-v{font-style:normal;color:var(--fg-4);font-size:.86em;margin-left:4px;display:inline-block;max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+#app:not(.two-twitch) .cm-o{display:none}
 .p-twitch{--pc:#a970ff}.p-kick{--pc:#53fc18}.p-youtube{--pc:#ff4e45}.p-tiktok{--pc:#25f4ee}.p-none{--pc:var(--fg-3)}
 /* Platform and role marks: each a glyph, cut from its color. */
 .cm-p{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;background:var(--pc,var(--fg-3));
@@ -78,6 +81,15 @@ button{font-family:inherit}
 .r-mod{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6.1c0 5 3.4 9.4 8 10.9 4.6-1.5 8-5.9 8-10.9V5z'/%3E%3C/svg%3E")}
 .r-vip{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 21.5 12 12 21.5 2.5 12z'/%3E%3C/svg%3E")}
 .r-sub{--ri:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z'/%3E%3C/svg%3E")}
+/* a clicked line offers to go on stream */
+.v-dock .cm,.v-popout .cm{cursor:pointer}
+.cm.ask{white-space:normal!important}
+.cm-put{appearance:none;display:block;min-height:30px;margin:4px 0 3px;padding:0 12px;border:0;border-radius:8px;background:var(--accent);color:var(--accent-ink);
+  font-size:12px;font-weight:700;cursor:pointer;transition:transform .12s var(--ease-out)}
+.cm-put:active{transform:scale(.96)}
+.cm.live .cm-put{background:var(--surface-3);color:var(--fg)}
+/* the message on stream right now */
+.cm.live{border-radius:6px;background:color-mix(in oklch,var(--accent) 16%,transparent);box-shadow:0 0 0 4px color-mix(in oklch,var(--accent) 16%,transparent)}
 /* Emotes: a line's height, so a picture loading never moves the lines. */
 .em{height:1.7em;width:auto;min-width:1.2em;max-width:7em;vertical-align:middle;margin:-.3em 0;object-fit:contain}
 .mk-line .cm{padding-left:9px}
@@ -89,7 +101,16 @@ button{font-family:inherit}
 .note.gone{opacity:0}
 .empty{margin:auto;padding:24px 16px;text-align:center;font-size:12.5px;line-height:1.5;color:var(--fg-3)}
 
-/* scrolled up: new lines wait behind this */
+/* the message on stream, over the list, until its time is up */
+.air{flex:none;display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .24s var(--ease-out),opacity .2s}
+.air.on{grid-template-rows:1fr;opacity:1}
+.air>div{position:relative;min-height:0;overflow:hidden;display:flex;align-items:center;gap:8px;padding:0 8px 0 10px;background:color-mix(in oklch,var(--accent) 14%,var(--bg-2))}
+.air-t{flex:1;min-width:0;padding:9px 0;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg-2)}
+.air-t b{color:var(--fg)}
+.air .cm-put{flex:none;margin:6px 0;background:var(--surface-3);color:var(--fg)}
+.air-left{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--accent);transform-origin:0 50%}
+
+/* paused: new lines wait behind this */
 .more{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);appearance:none;border:0;border-radius:999px;padding:6px 12px;
   background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 8px 24px -8px #000;animation:drop .18s var(--ease-out)}
 .foot{flex:none;height:32px;display:flex;align-items:center;gap:6px;padding:0 10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--fg-4)}
@@ -98,7 +119,7 @@ button{font-family:inherit}
 
 /* on stream: no chrome, no background, lines fade after a while */
 .v-stream,.v-stream body{background:transparent}
-.v-stream .top,.v-stream .sheet,.v-stream .foot,.v-stream .more,.v-stream .note,.v-stream .empty{display:none!important}
+.v-stream .top,.v-stream .air,.v-stream .sheet,.v-stream .foot,.v-stream .more,.v-stream .note,.v-stream .empty{display:none!important}
 .v-stream .list{overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:12px}
 .v-stream .cm{font-size:22px;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.85);transition:opacity .8s}
 .v-stream .cm.old{opacity:0}
@@ -119,6 +140,7 @@ button{font-family:inherit}
     <div class="row"><span>Hide !commands</span><button type="button" class="sw" role="switch" data-set="hidecmd" aria-label="Hide !commands"></button></div>
     <div class="row"><span>Hide bots</span><button type="button" class="sw" role="switch" data-set="hidebots" aria-label="Hide bots"></button></div>
   </div>
+  <div class="air" id="air" inert><div><span class="air-t" id="air-t" translate="no"></span><button type="button" class="cm-put" id="air-off">Take it off stream</button><i class="air-left" id="air-left"></i></div></div>
   <div class="list" id="list" aria-live="polite"></div>
   <button type="button" class="more" id="more" hidden></button>
   <div class="foot" id="foot"><i></i><span id="foot-t">Read only</span></div>
@@ -133,6 +155,12 @@ const KEY = 'ic-chat:' + VIEW;
 /** How long before connecting again once the app turned the feed away. */
 const RETRY_MS = 2000;
 const KEEP = 200;
+/** The most lines kept while the list is paused, so what is being read stays. */
+const KEEP_PAUSED = 1000;
+/** Left alone this long, a paused list goes back to the newest line. */
+const RESUME_MS = 30000;
+/** How long a picked message stays on stream, as in chat_log.rs. */
+const FEATURE_MS = 20000;
 /** How long a line stays on stream before it fades. */
 const STREAM_FADE_MS = 30000;
 /** Bots that answer commands: hidden with "Hide bots". */
@@ -158,8 +186,9 @@ function nameHue(name) {
   for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) >>> 0;
   return h % 360;
 }
-/** What a line's pill is: its platform, or "extra" for someone else's chat. */
-const groupOf = l => l.via ? 'extra' : l.platform;
+/** What a line's pill is: its platform, "extra" for someone else's chat, or
+ * a Twitch channel of yours that isn't the logged-in one. */
+const groupOf = l => l.via ? 'extra' : l.platform === 'twitch' && l.channel ? `twitch:${l.channel}` : l.platform;
 function shown(l) {
   if (prefs.hidden.includes(groupOf(l))) return false;
   if (prefs.hidecmd && l.text.startsWith('!')) return false;
@@ -167,6 +196,35 @@ function shown(l) {
   return true;
 }
 const nearBottom = () => list.scrollTop + list.clientHeight >= list.scrollHeight - 24;
+
+// The list keeps to the newest line until someone scrolls up. It also holds
+// still while a line's button is open, a line is being pressed or its text is
+// selected: none of that should slide away from under the pointer.
+let follows = true, pressing = false, lastTop = 0, resumeTimer = 0;
+const isPaused = () => VIEW !== 'stream'
+  && (!follows || pressing || !!list.querySelector('.cm.ask') || (!getSelection().isCollapsed && list.contains(getSelection().anchorNode)));
+/** After anything that adds, removes or resizes lines, or ends a hold. */
+function settle(isAsked = false) {
+  const paused = isPaused();
+  const most = paused ? KEEP_PAUSED : KEEP;
+  while (list.childElementCount > most) list.firstElementChild.remove();
+  clearTimeout(resumeTimer);
+  if (paused) resumeTimer = setTimeout(goToNewest, RESUME_MS);
+  else {
+    unseen = 0;
+    const glides = isAsked === true && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    list.scrollTo({ top: list.scrollHeight, behavior: glides ? 'smooth' : 'auto' });
+    lastTop = list.scrollTop;
+  }
+  showMore(paused);
+}
+function goToNewest() {
+  closeAsk();
+  getSelection().removeAllRanges();
+  follows = true;
+  pressing = false;
+  settle(true);
+}
 
 function applyPrefs() {
   const app = $('app');
@@ -183,17 +241,20 @@ let pillsDrawn = '';
 let footShown = '';
 function renderPills() {
   const groups = [];
-  if (twitchOn) groups.push({ id: 'twitch', name: 'Twitch', warn: false });
+  if (twitchOn) groups.push({ id: 'twitch', platform: 'twitch', name: 'Twitch', warn: false });
   for (const c of chats) {
-    const id = c.kind === 'extra' ? 'extra' : c.platform;
+    const id = c.kind === 'extra' ? 'extra' : c.kind === 'streamed' ? c.key : c.platform;
     const bad = c.state === 'retrying' || c.state === 'paused';
     const have = groups.find(g => g.id === id);
     if (have) { have.warn = have.warn || bad; continue; }
-    groups.push({ id, name: id === 'extra' ? 'Extra chats' : NAMES[c.platform] || c.platform, warn: bad });
+    const name = id === 'extra' ? 'Extra chats' : c.kind === 'streamed' ? c.channel : NAMES[c.platform] || c.platform;
+    groups.push({ id, platform: id === 'extra' ? 'none' : c.platform, name, warn: bad });
   }
   // Marks tell platforms apart: extra chats can be on several.
   const platforms = new Set(chats.map(c => c.platform).concat(twitchOn ? ['twitch'] : []));
   $('app').classList.toggle('one-platform', platforms.size <= 1);
+  // With no chat set up there is nothing to wait for: the middle says so.
+  $('foot').style.display = chats.length || twitchOn ? '' : 'none';
   const reading = chats.filter(c => c.state === 'reading').length + (twitchOn ? 1 : 0);
   $('foot').classList.toggle('on', reading > 0);
   // Set on change only: the page translator redoes every text it sees set.
@@ -203,8 +264,8 @@ function renderPills() {
   const drawn = JSON.stringify([groups, prefs.hidden]);
   if (drawn === pillsDrawn) return;
   pillsDrawn = drawn;
-  $('pills').innerHTML = groups.map(g => `<button type="button" class="pill p-${g.id === 'extra' ? 'none' : g.id}${prefs.hidden.includes(g.id) ? ' off' : ''}${g.warn ? ' warn' : ''}"`
-    + ` data-g="${g.id}" aria-pressed="${!prefs.hidden.includes(g.id)}"><i></i>${esc(g.name)}</button>`).join('');
+  $('pills').innerHTML = groups.map(g => `<button type="button" class="pill p-${g.platform}${prefs.hidden.includes(g.id) ? ' off' : ''}${g.warn ? ' warn' : ''}"`
+    + ` data-g="${esc(g.id)}" aria-pressed="${!prefs.hidden.includes(g.id)}"><i></i>${esc(g.name)}</button>`).join('');
 }
 
 /** A line's text, its emotes as pictures. The app sends each emote's
@@ -225,33 +286,36 @@ document.addEventListener('error', e => {
   if (e.target instanceof HTMLImageElement && e.target.classList.contains('em')) e.target.replaceWith(e.target.alt);
 }, true);
 
+/** The Twitch channels of yours heard so far: a line says which once there are two. */
+const twitchHeard = new Set();
 function addLines(lines) {
-  const stick = nearBottom();
+  const paused = isPaused();
   const frag = document.createDocumentFragment();
   for (const l of lines) {
     const el = document.createElement('div');
     el.className = `cm in r-${l.role || 'none'}`;
     el._line = l;
+    if (l.platform === 'twitch' && !l.via) twitchHeard.add(l.channel || '');
     el.hidden = !shown(l);
     el.innerHTML = `<i class="cm-p p-${esc(l.platform)}" aria-label="${esc(NAMES[l.platform] || l.platform)}"></i>`
       + `<b translate="no" style="--nh:${nameHue(l.user)}">${esc(l.user)}</b>`
-      + (l.via ? `<i class="cm-v" translate="no">· ${esc(l.via)}</i>` : '')
+      + (l.via ? `<i class="cm-v" translate="no">· ${esc(l.via)}</i>` : l.platform === 'twitch' && l.channel ? `<i class="cm-v cm-o" translate="no">· ${esc(l.channel)}</i>` : '')
       + ` <span translate="no">${lineHtml(l)}</span>`;
     if (VIEW === 'stream') setTimeout(() => el.classList.add('old'), STREAM_FADE_MS);
     frag.appendChild(el);
-    if (!el.hidden && !stick) unseen++;
+    if (!el.hidden && paused) unseen++;
   }
+  $('app').classList.toggle('two-twitch', twitchHeard.size > 1);
   list.querySelector('.empty')?.remove();
   list.appendChild(frag);
-  while (list.childElementCount > KEEP) list.firstElementChild.remove();
-  if (stick || VIEW === 'stream') list.scrollTop = list.scrollHeight;
-  showMore();
+  settle();
 }
 
-function showMore() {
+/** The way back to the newest line, there for as long as the list is paused. */
+function showMore(paused) {
   const more = $('more');
-  more.hidden = unseen === 0;
-  if (unseen) more.textContent = unseen === 1 ? '1 new message' : `${unseen} new messages`;
+  more.hidden = !paused || (follows && !unseen);
+  if (!more.hidden) more.textContent = !unseen ? 'Chat paused' : unseen === 1 ? '1 new message' : `${unseen} new messages`;
 }
 
 /** One quiet line when a chat stops, and when it is back. */
@@ -260,19 +324,18 @@ function noteChanges() {
     const was = states.get(c.key);
     states.set(c.key, c.state);
     if (was === undefined || was === c.state) continue;
-    const name = c.kind === 'extra' ? c.channel : (NAMES[c.platform] || c.platform);
+    const name = c.kind === 'extra' || c.kind === 'streamed' ? c.channel : (NAMES[c.platform] || c.platform);
     if (c.state === 'retrying' || c.state === 'paused') note(`${name} chat stopped. Retrying.`, true);
     else if (c.state === 'reading' && (was === 'retrying' || was === 'paused')) note(`${name} is back`, false);
   }
 }
 function note(text, warn) {
-  const stick = nearBottom();
   const el = document.createElement('div');
   el.className = 'note' + (warn ? ' warn' : '');
   el.textContent = text;
   list.appendChild(el);
   if (!warn) setTimeout(() => { el.classList.add('gone'); setTimeout(() => el.remove(), 700); }, 4000);
-  if (stick) list.scrollTop = list.scrollHeight;
+  settle();
 }
 
 function showEmpty() {
@@ -283,9 +346,43 @@ function showEmpty() {
     : 'Chat is quiet. New messages show up here.'}</div>`;
 }
 
-/** One frame from the app: new lines, and how each chat is doing. */
+/** Lines a moderator took down go at once, wherever the list is scrolled. */
+function removeLines(ids) {
+  const gone = new Set(ids);
+  if (!gone.size) return;
+  for (const el of [...list.querySelectorAll('.cm')]) if (gone.has(el._line.id)) el.remove();
+  settle();
+}
+
+/** The message on stream: marked in the list, and over it with the way to
+ * take it off, wherever the list is scrolled. */
+let onAir = 0;
+function showOnAir(f) {
+  const now = f ? f.ends_at_ms : 0;
+  const isNews = now !== onAir;
+  onAir = now;
+  list.querySelectorAll('.cm').forEach(el => el.classList.toggle('live', !!f && el._line.id === f.id));
+  if (!isNews) return;
+  // An open button says what a click does: that may just have changed.
+  closeAsk();
+  settle();
+  $('air').classList.toggle('on', !!f);
+  $('air').inert = !f;
+  if (!f) return;
+  $('air-t').innerHTML = `<b>${esc(f.user)}</b> ${lineHtml(f)}`;
+  const left = $('air-left');
+  left.getAnimations().forEach(a => a.cancel());
+  const ms = Math.max(0, f.ends_at_ms - Date.now());
+  left.animate([{ transform: `scaleX(${Math.min(1, ms / FEATURE_MS)})` }, { transform: 'scaleX(0)' }], { duration: ms, fill: 'forwards' });
+}
+
+/** One frame from the app: new lines, removed ones, and how each chat is
+ * doing. */
+let run = 0; // the app's: its line numbers start again when it does
 function takeFrame(j) {
   failed = false;
+  if (run && j.run !== run) list.querySelectorAll('.cm').forEach(el => el.remove());
+  run = j.run;
   chats = j.chats || [];
   twitchOn = !!j.twitch;
   noteChanges();
@@ -295,6 +392,8 @@ function takeFrame(j) {
     last = lines[lines.length - 1].id;
     addLines(lines);
   }
+  removeLines(j.removed || []);
+  showOnAir(j.featured);
   showEmpty();
 }
 
@@ -328,6 +427,45 @@ function openFeed() {
   };
 }
 
+function closeAsk() {
+  list.querySelectorAll('.cm-put').forEach(b => { b.parentNode.classList.remove('ask'); b.remove(); });
+}
+/** Shows the line `id` on stream, or takes the one there off with 0. */
+async function feature(id) {
+  let r;
+  try {
+    r = await (await fetch('/dock/chat/feature', { method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'id=' + id })).json();
+  } catch (_) { return note("Can't reach InstantClone. Retrying.", true); }
+  if (!r.ok) note(r.error, true);
+  else if (id && !r.shown) note('No overlay in OBS shows messages yet. Add a Featured message layer to one.', true);
+}
+/** A click on a line offers to show it on stream (or to take it off), and a
+ * click on that does it: one click alone never puts anything on air. */
+function lineClicked(row, put) {
+  const live = row.classList.contains('live'), open = row.querySelector('.cm-put');
+  closeAsk();
+  if (!put) {
+    if (open) return settle();
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cm-put';
+    b.textContent = live ? 'Take it off stream' : 'Show on stream';
+    row.classList.add('ask');
+    row.append(b);
+    b.scrollIntoView({ block: 'nearest' });
+    settle();
+    return;
+  }
+  settle();
+  feature(live ? 0 : row._line.id);
+}
+$('air-off').addEventListener('click', () => feature(0));
+if (VIEW !== 'stream') list.addEventListener('click', e => {
+  const row = e.target.closest('.cm');
+  // Selecting text to copy it is not a click on the line.
+  if (row && getSelection().isCollapsed) lineClicked(row, e.target.closest('.cm-put'));
+});
 $('pills').addEventListener('click', e => {
   const pill = e.target.closest('.pill');
   if (!pill) return;
@@ -350,14 +488,36 @@ $('sheet').addEventListener('click', e => {
   save();
   applyPrefs();
 });
+// Only a person moves the list up: new lines, a resize and emotes loading
+// never do, so none of them can pause it.
 list.addEventListener('scroll', () => {
-  if (nearBottom() && unseen) { unseen = 0; showMore(); }
+  const up = list.scrollTop < lastTop - 1;
+  lastTop = list.scrollTop;
+  const was = follows;
+  if (nearBottom()) follows = true;
+  else if (up) follows = false;
+  if (follows !== was) settle();
+  else if (!follows) keepWaiting();
 });
-$('more').addEventListener('click', () => {
-  list.scrollTo({ top: list.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  unseen = 0;
-  showMore();
-});
+new ResizeObserver(() => { if (!isPaused()) settle(); }).observe(list);
+list.addEventListener('load', () => { if (!isPaused()) settle(); }, true);
+/** Someone is still here: the wait before going back starts over. */
+function keepWaiting() {
+  if (!isPaused()) return;
+  clearTimeout(resumeTimer);
+  resumeTimer = setTimeout(goToNewest, RESUME_MS);
+}
+for (const what of ['pointermove', 'keydown']) document.addEventListener(what, keepWaiting, { passive: true });
+list.addEventListener('pointerdown', () => { pressing = true; });
+for (const what of ['pointerup', 'pointercancel', 'blur'])
+  window.addEventListener(what, () => {
+    if (!pressing) return;
+    pressing = false;
+    // After the click it ends in, which may open a line's button.
+    setTimeout(settle);
+  });
+document.addEventListener('selectionchange', () => { if (!pressing) settle(); });
+$('more').addEventListener('click', goToNewest);
 applyPrefs();
 openFeed();
 </script>

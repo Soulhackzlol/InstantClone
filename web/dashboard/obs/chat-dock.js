@@ -20,6 +20,12 @@ function showChatUrls(dockToken){
 function openChatPopout(){
   window.open('/chat?view=popout', 'ic-chat', 'width=380,height=640');
 }
+// A new chat overlay, on its page, with the picked message and votes on it.
+function makeChatOverlay(){
+  showTab('overlay');
+  showSubTab('overlay', 'chat');
+  ChatPage.create();
+}
 // Connections > Chats, where the chats are added.
 function openChatsSetup(){
   if (window.Integrations && window.Integrations.chats) window.Integrations.chats();

@@ -1,33 +1,42 @@
 // - Animated number helper ----------------------
-const numState = new Map(); // id → {to, last, gen}
-// Fixed-duration ease-out tween for the stat readouts. NOTE the fix: the
-// map is now SEEDED on first sight of an id. The old version only stored
-// state on the animate path, which a fresh id could never reach (its
-// throwaway object always had `to === target`), so the map stayed empty
-// and every number SNAPPED - animateNumber never actually animated.
-function animateNumber(id, target, dur, fmt){
-  const el = $(id); if(!el) return;
-  const fmtv = v => fmt ? fmt(v) : Math.round(v).toLocaleString();
-  let cur = numState.get(id);
-  if (!cur){                       // first sighting: show + seed, no anim
-    numState.set(id, { to: target, last: target, gen: 0 });
-    el.textContent = fmtv(target);
+// Fixed-duration ease-out tween for the stat readouts. One loop runs them
+// all, about NUM_WRITE_MS apart, and writes only text that differs: nobody
+// reads digits faster, and on a 165 Hz screen a write per number per frame
+// laid the Stats tab out 170 times a second.
+const NUM_WRITE_MS = 33;
+const numState = new Map(); // id → {el, fmt, from, to, last, start, dur, moving}
+let numRaf = 0;
+const plainNumber = v => Math.round(v).toLocaleString();
+function animateNumber(id, target, dur = 600, fmt = plainNumber){
+  const el = $(id); if (!el) return;
+  const cur = numState.get(id);
+  if (!cur || cur.el !== el || !motionOK()){   // first sighting: show, no count up
+    numState.set(id, {el, fmt, to: target, last: target, moving: false});
+    setText(el, fmt(target));
     return;
   }
-  if (cur.to === target){          // already heading here
-    if (cur.last === target) el.textContent = fmtv(target); // settled: exact
-    return;                        // in-flight: let the running loop finish
+  cur.fmt = fmt;
+  if (cur.to === target){
+    if (!cur.moving) setText(el, fmt(target));   // settled: exact
+    return;                                      // on its way: let it finish
   }
-  cur.from = cur.last; cur.to = target; cur.start = performance.now();
-  const gen = (cur.gen = (cur.gen || 0) + 1);
-  const tick = (now) => {
-    if (cur.gen !== gen) return;   // a newer retarget owns the element now
-    const t = Math.min(1, (now - cur.start) / (dur || 600));
-    const v = cur.from + (cur.to - cur.from) * (1 - Math.pow(1 - t, 3));
-    cur.last = v; el.textContent = fmtv(v);
-    if (t < 1) requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+  Object.assign(cur, {from: cur.last, to: target, start: performance.now(), dur, moving: true});
+  if (!numRaf) numRaf = requestAnimationFrame(numbersTick);
+}
+function numbersTick(now){
+  numRaf = 0;
+  let moving = false;
+  for (const n of numState.values()){
+    if (!n.moving) continue;
+    const t = Math.min(1, Math.max(0, now - n.start) / n.dur);
+    n.last = n.from + (n.to - n.from) * (1 - Math.pow(1 - t, 3));
+    n.moving = t < 1;
+    moving = moving || n.moving;
+    setText(n.el, n.fmt(n.last));
+  }
+  // Asked for only when the next write is due: a frame that draws nothing
+  // still costs the page a style pass.
+  if (moving) numRaf = setTimeout(() => { numRaf = requestAnimationFrame(numbersTick); }, NUM_WRITE_MS - 8);
 }
 
 // - Hero delay number: continuous critically-damped motion ------
@@ -55,7 +64,9 @@ function setHeroDelayNumber(sec, smoothTime){
 function heroNumTick(now){
   const el = $('delay-big');
   if (!el){ heroNum.raf = 0; return; }
-  const dt = Math.min(0.05, Math.max(0.001, (now - heroNum.prev) / 1000));
+  // Real time, however far apart the frames: a window in the background
+  // gets few, and the number must still be the delay there is.
+  const dt = Math.max(0.001, (now - heroNum.prev) / 1000);
   heroNum.prev = now;
   const smoothTime = Math.max(0.02, heroNum.smooth);
   const omega = 2 / smoothTime;
@@ -76,7 +87,9 @@ function heroNumTick(now){
   heroNum.raf = requestAnimationFrame(heroNumTick);
 }
 function writeHeroNumber(el, text){
-  const refit = text.length !== el.textContent.length;
+  const was = el.textContent;
+  if (was === text) return;
+  const refit = text.length !== was.length;
   el.textContent = text;
   if (refit) fitHeroNumber();
 }
@@ -266,7 +279,7 @@ const HERO_COMPACT_PHONE_PX = 600;
 // own frames now and then, and while it gets fewer than CALM.slowFps the
 // loops rest (`html.calm` in the styles). They come back once frames have
 // been fast for a few counts in a row, so it doesn't flicker on and off.
-const CALM = {countMs:1000, everyMs:8000, firstMs:2500, slowFps:30, fineFps:50, fineCounts:3};
+const CALM = {countMs:500, everyMs:12000, firstMs:2500, slowFps:30, fineFps:50, fineCounts:3};
 let fineCounts = 0;
 function countFrames(){
   // A hidden tab draws no frames at all: that says nothing about the GPU.
@@ -312,10 +325,12 @@ const sparkMaxState = {};
 // anchored at 0 so height reflects the TRUE magnitude; ceiling grows
 // instantly to a new peak but decays slowly (`key`-scoped) so a spike
 // leaving the 60s window doesn't snap the axis - it tracks reality.
-function drawSpark(lineEl, fillEl, data, width, height, key){
+/** `floor` is the least the graph's top stands for: under it a value
+ * draws as small as it is, never blown up to fill the height. */
+function drawSpark(lineEl, fillEl, data, width, height, key, floor = 1){
   if (!lineEl || !fillEl) return;
   if (data.length < 2){ lineEl.setAttribute('d',''); fillEl.setAttribute('d',''); return; }
-  const target = Math.max(...data, 1);
+  const target = Math.max(...data, floor);
   const prev = sparkMaxState[key] || target;
   const max = target >= prev ? target : prev + (target - prev) * 0.1;
   sparkMaxState[key] = max;
@@ -325,8 +340,8 @@ function drawSpark(lineEl, fillEl, data, width, height, key){
   lineEl.setAttribute('d', line);
   fillEl.setAttribute('d', line + ` L ${width} ${height} L 0 ${height} Z`);
 }
-function updateSpark(lineId, fillId, data, width, height){
-  drawSpark($(lineId), $(fillId), data, width, height, lineId);
+function updateSpark(lineId, fillId, data, width, height, floor){
+  drawSpark($(lineId), $(fillId), data, width, height, lineId, floor);
 }
 
 // - Action endpoints -------------------------
@@ -347,19 +362,25 @@ async function arm(ms){
     if (cap > 0 && ms > cap){
       const needMB = requiredMBForMs(ms);
       toast(`Too long for the buffer: ${fmtDelay(ms)} at ${capacityRate()} needs at least ${needMB} MB (it has ${runningBufferMb()} MB, so ${fmtDelay(cap)}).`, 'err');
-      return;
+      return false;
     }
   }
+  const moves = lastState && lastState.phase === 'active' && lastState.ingest_alive;
   // The server enforces the same capacity wall (defence in depth); surface
   // its message if bitrate rose between our check above and the request.
   const r = await postAction('/arm', new URLSearchParams({ms: String(ms)}));
   if (!r.ok){
     toastFailure(ms > 0 ? `Could not arm ${fmtDelay(ms)}` : 'Could not disarm', r);
     tick();
-    return;
+    return false;
   }
-  toast(ms > 0 ? `Arming ${fmtDelay(ms)}…` : 'Disarmed', 'ok');
+  const said = moves ? `Moving to ${fmtDelay(ms)}` : `Arming ${fmtDelay(ms)}…`;
+  if (ms === 0) toast('Disarmed', 'ok');
+  else if ((profiles || []).some(p => p.delay_ms === ms)) toast(said, 'ok');
+  // A time typed by hand: keeping it is offered right when it is wanted.
+  else toast(said, 'ok', 7000, {label: 'Save this delay', run: () => saveArmedDelay(ms)});
   tick();
+  return true;
 }
 // The delay actions report what the server did, not what was asked: a
 // refusal or an unreachable app clears the optimistic state and says why.
@@ -369,9 +390,14 @@ async function delayAction(url, phase, done, failed){
   if (r.ok) toast(done[0], done[1]);
   else { clearPending(); toastFailure(failed, r); }
   tick();
+  return r.ok;
 }
 function activate(){ return delayAction('/activate', 'active', ['Delay active', 'ok'], 'Could not activate the delay'); }
-function stop(){ return delayAction('/stop', 'ready', ['Back to live', 'info'], 'Could not cut to live'); }
+// With OBS away nobody goes back to live: the delay is only taken off.
+function stop(){
+  const done = lastState && !lastState.ingest_alive ? 'Delay off' : 'Back to live';
+  return delayAction('/stop', 'ready', [done, 'info'], 'Could not cut to live');
+}
 function disarm(){ return delayAction('/disarm', 'idle', ['Disarmed', 'info'], 'Could not disarm'); }
 
 // "Cut after this airs" - mark the current live moment; the backend
@@ -381,13 +407,13 @@ function disarm(){ return delayAction('/disarm', 'idle', ['Disarmed', 'info'], '
 async function cutAfter(){
   if (lastState && lastState.safe_cut_pending){
     const r = await postAction('/cut-after/cancel');
-    if (r.ok) toast('Scheduled cut cancelled', 'info');
+    if (r.ok) toast('Cut after cancelled', 'info');
     else toastFailure('Could not cancel the scheduled cut', r);
     tick();
     return;
   }
   const r = await postAction('/cut-after');
-  if (r.ok) toast('Marked. Cutting to live once this moment airs.', 'ok');
+  if (r.ok) toast('Cutting after this airs', 'ok');
   else toastFailure('Could not mark the cut', r);
   tick();
 }
@@ -437,12 +463,13 @@ function setDelayInput(sec){
 }
 // A delay armed from elsewhere (the dock, a hotkey, an integration, another
 // tab) shows in the field too, or Activate would read as a change back to
-// what the field last held. Someone typing there keeps what they typed.
+// what the field last held. Someone typing another number there keeps it.
 let delayFieldArmedMs = 0;
 function followArmedDelay(armedMs){
   if (armedMs === delayFieldArmedMs) return;
+  const typing = document.activeElement === $('delay-input') && delayInputSeconds() * 1000 !== delayFieldArmedMs;
   delayFieldArmedMs = armedMs;
-  if (!armedMs || document.activeElement === $('delay-input')) return;
+  if (!armedMs || typing) return;
   if (armedMs % 1000) $('delay-input').value = '';
   else setDelayInput(armedMs / 1000);
 }
@@ -552,15 +579,48 @@ if (delayInputEl){
   });
   delayInputEl.addEventListener('focus', endDelayRoll);
   delayInputEl.addEventListener('blur', settleDelayInput);
-  delayInputEl.addEventListener('keydown', e => { if (e.key === 'Enter') settleDelayInput(); });
+  delayInputEl.addEventListener('keydown', e => {
+    if (e.key === 'Enter') enterDelay();
+    if (e.key === 'Escape') restoreDelayInput();
+  });
 }
 $('s-bmb') && $('s-bmb').addEventListener('input', renderBufferHint);
 
+// Enter in the field is the main button, when that takes the typed delay. It
+// never activates or cuts: those are pressed on purpose.
+function enterDelay(){
+  settleDelayInput();
+  renderCta();
+  const btn = $('cp-cta');
+  if (btn._cta && ['arm', 'rearm', 'adjust'].includes(btn._cta.key)) btn.click();
+}
+
+// Esc drops a number typed over the delay that is set.
+function restoreDelayInput(){
+  const armedMs = lastState && lastState.armed_delay_ms || 0;
+  if (!armedMs) return;
+  clearTimeout(delayClampTimer);
+  $('delay-input').value = armedMs % 1000 ? '' : String(armedMs / 1000);
+  renderCta();
+}
+
+// A double press must not run the button's next action too (Activate, then
+// Cut): after your own press it ignores the next ones until it has shown its
+// new word for this long. Not when it changes on its own, and never the
+// hotkeys, the dock or the phone.
+const CTA_QUIET_MS = 1000;
+let ctaPressed = false, ctaQuietUntil = 0;
+function ctaRun(action){
+  ctaPressed = true;
+  Promise.resolve(action).then(ok => { if (ok === false) ctaPressed = false; });
+}
 function ctaClick(ev){
   const btn = ev.currentTarget;
-  if (btn._busy) return;
+  if (btn._busy || performance.now() < ctaQuietUntil) return;
   btn._busy = true; setTimeout(() => { btn._busy = false; }, 300);
-  if (!lastState) return;
+  // On the reconnect screen there is nothing to switch until OBS is back,
+  // and with the app gone, nothing at all.
+  if (!lastState || lastState.hold || appLost) return;
   const ds = PHASE_TO_STATE[lastState.phase] || 'off';
   const inputMs = delayInputSeconds() * 1000;
   const armedMs = lastState.armed_delay_ms || 0;
@@ -568,15 +628,20 @@ function ctaClick(ev){
   // Re-arm / adjust takes priority over the state's default action: if
   // the user has typed a different value in the input, that's their
   // intent. Empty input or input matching what's already armed falls
-  // through to activate / stop / disarm.
-  if ((ds === 'armed' || ds === 'active') && wantsChange){
-    arm(inputMs);  // arm() repeats the capacity check; the input keeps the value
+  // through to activate / stop / disarm. So does a running delay with a
+  // number the buffer can't hold: the button still says Cut.
+  if (ds !== 'off' && wantsChange && !(ds === 'active' && overBuffer(inputMs))){
+    ctaRun(arm(inputMs));  // arm() repeats the capacity check; the input keeps the value
     return;
   }
-  if (ds === 'active') { stop(); return; }
-  if (ds === 'armed')  { activate(); return; }
-  if (ds === 'arming') { disarm(); return; }
-  if (inputMs > 0) arm(inputMs);
+  if (ds === 'active') { ctaRun(stop()); return; }
+  if (ds === 'armed')  { ctaRun(activate()); return; }
+  if (ds === 'arming') { ctaRun(disarm()); return; }
+  if (inputMs > 0) ctaRun(arm(inputMs));
+}
+function overBuffer(ms){
+  const cap = currentBufferCapMs();
+  return cap > 0 && ms > cap;
 }
 
 // Secondary disarm button - visible during `arming` or `armed` so the user
@@ -661,12 +726,34 @@ function setStatePill(p){
     [{ opacity: 0, transform: 'translateY(8px)', filter: 'blur(3px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }],
     { duration: 260, delay: 60, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' });
 }
+// Whether viewers sit on the delay asked for. A delay lands on a keyframe,
+// up to one keyframe interval past it and never short of it, so that much
+// extra is where it stays, not a jump still to come (controller.rs
+// delay_off_by). The interval is 0 until measured: OBS's 2 s then.
+function delayHasLanded(currentMs, wantedMs, keyframeMs){
+  const extra = (keyframeMs || 2000) + 1000;
+  return currentMs > wantedMs - 1500 && currentMs < wantedMs + extra;
+}
+
 function renderHero(s){
+  if (appLost){
+    setStatePill(computeStatePill(s));
+    setSubText($('delay-sub'), "Can't reach InstantClone. Retrying.", 'lost');
+    renderCta();
+    return;
+  }
   const ds = PHASE_TO_STATE[s.phase] || 'off';
+  // Set, with OBS away: nothing is being saved, so there is no progress.
+  const waitsForObs = (ds === 'arming' || ds === 'armed') && !s.ingest_alive && !s.hold && !(s.tail_ms > 0);
+  const filling = ds === 'arming' && !waitsForObs;
+  const wait = delayWait(s), raise = wait && wait.kind === 'raise' ? wait : null;
+  const pill = computeStatePill(s), amber = pill.c === 'var(--warn)';
   // Aurora behind the readout: when OBS is forwarding without delay
   // ("passthrough") we still want the green "live" glow, not the gray
   // "idle" one - otherwise the hero looks dead while bytes are flowing.
-  const auroraState = (!s.ingest_alive) ? 'off'
+  // Never green while the pill says viewers don't see the stream.
+  const auroraState = amber ? 'arming'
+                     : (!s.ingest_alive) ? 'off'
                      : (ds === 'off') ? 'active'   // passthrough → green
                      : ds;
   const readout = $('hero-readout');
@@ -676,7 +763,7 @@ function renderHero(s){
     if (root.dataset.streamState) restartAnimation($('aurora-bloom'), 'bloom');
     root.dataset.streamState = auroraState;
   }
-  setStatePill(computeStatePill(s));
+  setStatePill(pill);
   // Running short: the buffer can't hold the armed delay, so what is on
   // air is the buffer's reach. The number shows that, in amber, and never
   // claims more delay than viewers are really behind; the line under it
@@ -684,29 +771,32 @@ function renderHero(s){
   const shortNow = s.capacity_short && s.capacity_short.armed_ms === s.armed_delay_ms ? s.capacity_short : null;
   const runsShort = (ds === 'armed' || ds === 'active') ? shortNow : null;
   const big = $('delay-big');
-  const bigClass = 'hero-delay-num mono d-' + ds + (runsShort ? ' d-short' : '');
+  const bigClass = 'hero-delay-num mono d-' + (auroraState === 'off' ? 'off' : ds) + (runsShort || amber && ds !== 'off' ? ' d-short' : '');
   if (big.className !== bigClass) big.className = bigClass;
-  // big number: arming shows fill, otherwise target/current
+  // big number: arming shows fill; a raised delay is the running one until
+  // it moves; otherwise the delay that is set
   const targetSec = (s.armed_delay_ms || 0) / 1000;
   const fillSec = (s.buffer_fill_ms || 0) / 1000;
   // How far the fill can get: the whole delay, or what the buffer holds of
   // it. Counting toward 120 s that can never come reads as stuck.
   const reachSec = shortNow ? Math.min(targetSec, shortNow.holds_ms / 1000) : targetSec;
-  const showSec = ds === 'arming' ? Math.min(fillSec, reachSec)
+  const showSec = filling ? Math.min(fillSec, reachSec)
+                 : raise ? raise.from / 1000
                  : runsShort ? Math.min(targetSec, runsShort.holds_ms / 1000)
-                 : ds === 'armed' || ds === 'active' ? targetSec
+                 : ds !== 'off' ? targetSec
                  : 0;
   // Continuous smooth motion (see setHeroDelayNumber). Tighter spring
   // while arming so the count-up tracks the buffer fill closely; a touch
   // softer for the big jumps (arm / activate / cut / disarm roll-down).
-  setHeroDelayNumber(showSec, ds === 'arming' ? 0.22 : 0.34);
-  if (ds === 'arming'){
+  setHeroDelayNumber(showSec, filling ? 0.22 : 0.34);
+  if (filling){
     setHidden($('delay-of'), false);
     setText($('delay-of'), `/ ${reachSec.toFixed(1)}s`);
     setHidden($('arm-bar'), false);
-    const pct = (reachSec > 0 ? Math.min(100, (fillSec / reachSec) * 100) : 0) + '%';
+    // The full-width fill slides in from the left: a move, not a new width.
+    const slide = `translateX(${reachSec > 0 ? Math.min(0, (fillSec / reachSec - 1) * 100).toFixed(2) : -100}%)`;
     const fill = $('arm-bar-fill');
-    if (fill.style.width !== pct) fill.style.width = pct;
+    if (fill._slide !== slide){ fill._slide = slide; fill.style.transform = slide; }
     // A bar that cannot move looks broken; dim it while there is no feed.
     setClass($('arm-bar'), 'stalled', !s.ingest_alive);
   } else {
@@ -716,7 +806,7 @@ function renderHero(s){
   fitHeroNumber();
   // The aurora grows with the buffer while arming, and is at full strength
   // otherwise. Two decimals, so the tick writes only when the fill moves.
-  const auroraFill = ds === 'arming' && reachSec > 0 ? Math.min(1, fillSec / reachSec).toFixed(2) : '1';
+  const auroraFill = filling && reachSec > 0 ? Math.min(1, fillSec / reachSec).toFixed(2) : '1';
   const aurora = $('hero-aurora');
   if (aurora && aurora.style.getPropertyValue('--fill') !== auroraFill) aurora.style.setProperty('--fill', auroraFill);
   // Adjusting detector: during a live delay change the controller
@@ -726,8 +816,7 @@ function renderHero(s){
   // - armed and current converge within one or two pump ticks. For
   // increases (10→15s) it depends on buffer history: if we already
   // have ≥15s buffered, also instant; otherwise the controller waits
-  // for more bytes to land and the gap stays visible. 1.5 s tolerance
-  // skips the natural ~1s jitter from the per-IDR cut quantum.
+  // for more bytes to land and the gap stays visible.
   const curMs = s.current_delay_ms || 0;
   const armedMs = s.armed_delay_ms || 0;
   // Gated on egress_alive: current_delay_ms is derived from the slowest
@@ -737,55 +826,67 @@ function renderHero(s){
   // Also gated on OBS: with OBS gone the buffer only drains, so the gap
   // grows without anything adjusting.
   const adjusting = ds === 'active' && armedMs > 0 && s.egress_alive && s.ingest_alive
-    && Math.abs(armedMs - curMs) > 1500;
+    && !delayHasLanded(curMs, armedMs, s.keyframe_interval_ms);
   // Sub copy. When OBS hasn't connected there's no signal to forward, so
   // don't claim we're forwarding anything - say we're waiting for it.
   // `subKey` names the message KIND: setSubText only animates the swap
   // when the kind changes, so the live numbers embedded in these lines
   // (buffer fill, bitrate, countdown) tick in place without pulsing.
+  // First what decides whether anybody sees the stream, then the delay.
   let sub = '', subKey = ds;
   if (s.tail_ms > 0){
     sub = 'OBS stopped · your viewers are still watching the delay';
     subKey = 'tail';
   }
-  else if (ds === 'off'){
-    sub = s.ingest_alive
-      ? `Live with no delay · ${fmtKbps(s.stats.bitrate_kbps)} in`
-      : `Waiting for ${encoderApp() || 'your stream'} to connect…`;
-    subKey = s.ingest_alive ? 'off-live' : 'off-wait';
+  // The banner says it all.
+  else if (s.hold) subKey = 'hold';
+  else if (!s.ingest_alive && ds === 'off'){
+    sub = `Waiting for ${encoderApp() || 'your stream'} to connect…`;
+    subKey = 'off-wait';
   }
+  else if (!s.ingest_alive){
+    sub = ds === 'active' ? `Your next stream starts with this ${fmtDelay(armedMs)} delay.`
+      : `A ${fmtDelay(armedMs)} delay is set. ${s.auto_activates ? 'It activates by itself.' : "Press Activate once it's ready."}`;
+    subKey = ds + '-wait';
+  }
+  else if (wait && !raise && !(noneLive(s) && !anyEnabled(s))){
+    sub = wait.kind === 'join' ? `Viewers see you in ${fmtClock(wait.ms)}.`
+      : wait.kind === 'held' ? `OBS is back. Viewers see you in ${fmtClock(wait.ms)}.`
+      : `Saving video for your ${fmtDelay(armedMs)} delay: ${fmtClock(wait.ms)} to go`;
+    subKey = 'wait-' + wait.kind;
+  }
+  else if (noneLive(s)){
+    sub = 'No destination is connected.';
+    subKey = 'none';
+  }
+  // Live with nothing going on: the pill and the number say it all, and the
+  // bitrate is in the header.
+  else if (ds === 'off') subKey = 'off-live';
   // Folded, the delay readout and the bar beside it already say how much is
   // saved, and the full line would be cut short in the room left.
   else if (ds === 'arming') sub = $('hero').classList.contains('compact')
-    ? 'Live until you activate.'
-    : `Saving video: ${fillSec.toFixed(1)}s of ${targetSec.toFixed(1)}s · viewers see you live until you activate.`;
+    ? (s.auto_activates ? 'Live until it activates by itself.' : 'Live until you activate.')
+    : `Saving video: ${fillSec.toFixed(1)}s of ${targetSec.toFixed(1)}s · viewers see you live until ${s.auto_activates ? 'it activates by itself' : 'you activate'}.`;
   else if (ds === 'armed') sub = `Ready. Press Activate to put viewers on the delay.`;
-  else if (ds === 'active' && adjusting){
-    // Honest copy: the delay never "rewinds" gradually - the cut
-    // machinery waits until the ring holds enough history, then does
-    // ONE IDR-aligned jump. While waiting, the server sets
-    // buffer_building; the brief pre-jump window (< ~1 s, the cut
-    // check's throttle) is the only other way to land here.
-    if (s.buffer_building){
-      sub = `Saving more video: moves to ${fmtDelay(armedMs)} once ${fillSec.toFixed(1)}s saved reaches it.`;
-      subKey = 'adjust-building';
-    } else {
-      const dir = armedMs > curMs ? 'back' : 'forward';
-      sub = dir === 'back' ? `Jumping back to ${fmtDelay(armedMs)} of delay…` : `Jumping forward to ${fmtDelay(armedMs)} of delay…`;
-      subKey = 'adjust-' + dir;
-    }
-  }
-  else if (ds === 'active' && s.safe_cut_pending){
-    const cd = Math.max(0, Math.round((s.safe_cut_remaining_ms || 0) / 1000));
-    sub = `Auto-cut armed: going live in ~${cd}s, everything up to your mark still airs.`;
+  else if (s.safe_cut_pending){
+    sub = `Back to live in ~${Math.max(0, Math.round((s.safe_cut_remaining_ms || 0) / 1000))}s, once this airs.`;
     subKey = 'safecut';
   }
-  else if (ds === 'active') sub = `Viewers see you ${fmtDelay(s.armed_delay_ms)} behind${s.ingest_alive ? ` · `+fmtKbps(s.stats.bitrate_kbps)+' in' : '.'}`;
+  // A longer delay waits until enough video is saved for it, then jumps
+  // there once; a shorter one jumps right away.
+  else if (raise){
+    sub = `Viewers are ${fmtDelay(raise.from)} behind. Moves to ${fmtDelay(armedMs)} in ${fmtClock(raise.ms)}.`;
+    subKey = 'raise';
+  }
+  else if (adjusting){
+    sub = `Moving to ${fmtDelay(armedMs)}…`;
+    subKey = 'moving';
+  }
   // The armed delay is longer than the buffer holds at this bitrate, so it
   // runs short (the server measured it: capacity_short). Say so where the
-  // delay is, unless a scheduled cut is the more urgent news.
+  // delay is, unless something above is the more urgent news.
   const short = s.capacity_short;
-  if (short && ds !== 'off' && subKey !== 'safecut' && !(s.tail_ms > 0)){
+  if (short && ['arming', 'armed', 'active', 'raise', 'moving'].includes(subKey)){
     sub = `The buffer holds only ${fmtDelay(short.holds_ms)} of this ${fmtDelay(short.armed_ms)} delay at this bitrate. Make the buffer bigger in System.`;
     subKey = 'short';
   }
@@ -804,6 +905,11 @@ function renderCta(){
     setClass(inputEl, 'field-error', false);
     animateHidden(warn, true);
   };
+  if (appLost){
+    const last = btn._cta || {};
+    setCta(btn, { key: 'lost', cls: 'ic-btn-disabled', pre: last.pre || 'Arm', num: last.num, post: last.post, disabled: true });
+    return;
+  }
   if (pendingPhase){
     setCta(btn, { key: 'applying', cls: 'ic-btn-disabled', pre: 'Applying', disabled: true, busy: true });
     slideHidden(cancel, true);
@@ -818,6 +924,15 @@ function renderCta(){
     clearWarn();
     return;
   }
+  // On the reconnect screen a press would only drop the delay you come back
+  // with. "End now" and the hotkeys stay.
+  if (lastState.hold){
+    setCta(btn, { key: 'hold', cls: 'ic-btn-disabled cp-cta-waiting', pre: 'Waiting for OBS', disabled: true, waiting: true });
+    slideHidden(cancel, true);
+    renderCutAfter('off');
+    clearWarn();
+    return;
+  }
   const ds = PHASE_TO_STATE[lastState.phase] || 'off';
   const inputMs = delayInputSeconds() * 1000;
   const armedMs = lastState.armed_delay_ms || 0;
@@ -827,12 +942,13 @@ function renderCta(){
   // stay accessible without the user clearing the field.
   const wantsChange = inputMs > 0 && inputMs !== armedMs;
   const cap = currentBufferCapMs();
-  const tooBig = wantsChange && cap > 0 && inputMs > cap;
+  const tooBig = wantsChange && overBuffer(inputMs);
   // The secondary Disarm shows only while armed, so the user always has an
   // exit path (without it, "armed" state forced you to activate+cut just to
   // get back to passthrough). While arming, the main button itself reads
-  // "Cancel". Decided once here, so a tick never shows and re-hides it.
-  slideHidden(cancel, ds !== 'armed');
+  // "Cancel", unless another delay was typed. Decided once here, so a tick
+  // never shows and re-hides it.
+  slideHidden(cancel, !(ds === 'armed' || (ds === 'arming' && wantsChange)));
 
   // Capacity refusal is the same message regardless of which state we
   // were in when the user typed an oversize value - pull it out once.
@@ -854,26 +970,29 @@ function renderCta(){
   const capLabel = () =>
     ({ key: 'cap', cls: 'ic-btn-disabled', pre: 'Buffer holds only ', num: fmtDelay(cap), n: cap, post: ': make it bigger first', disabled: true });
 
-  if (ds === 'arming'){
+  if ((ds === 'arming' || ds === 'armed') && wantsChange){
+    // User typed a new delay before it went on -> re-arm at the new value.
+    // arm() handles "smaller is instant, bigger waits for buffer".
+    setText(cancel, 'Disarm');
+    if (tooBig){
+      setCta(btn, capLabel());
+      showCapWarn();
+    } else {
+      setCta(btn, { key: 'rearm', cls: 'ic-btn-primary', pre: '↻ Re-arm' });
+      clearWarn();
+    }
+  } else if (ds === 'arming'){
     // Primary CTA already does "cancel" semantics here; the secondary
     // button is a clearer alias for users who don't read the label.
     setCta(btn, { key: 'cancel-arming', cls: 'ic-btn-ghost', pre: '✕ Cancel' });
     clearWarn();
   } else if (ds === 'armed'){
-    if (wantsChange && tooBig){
-      setCta(btn, capLabel());
-      showCapWarn();
-    } else if (wantsChange){
-      // User typed a new delay while armed → re-arm at the new value.
-      // arm() handles "smaller is instant, bigger waits for buffer".
-      setCta(btn, { key: 'rearm', cls: 'ic-btn-primary', pre: '↻ Re-arm' });
-      clearWarn();
-    } else if (!lastState.ingest_alive){
+    if (!lastState.ingest_alive){
       // Nothing is arriving, so there is no buffer to switch on and the
       // backend refuses this anyway. Say what it is waiting for instead of
       // offering a button that can only fail.
       setCta(btn, { key: 'wait-armed', cls: 'ic-btn-disabled cp-cta-waiting',
-                    pre: `Waiting for ${encoderApp() || 'your stream'}. The delay starts when it connects`, disabled: true, waiting: true });
+                    pre: `Waiting for ${encoderApp() || 'your stream'}`, disabled: true, waiting: true });
       setText(cancel, 'Disarm');
       clearWarn();
     } else {
@@ -883,8 +1002,9 @@ function renderCta(){
       clearWarn();
     }
   } else if (ds === 'active'){
-    if (wantsChange && tooBig){
-      setCta(btn, capLabel());
+    if (tooBig){
+      // Going back to live is never blocked by a number typed too long.
+      setCta(btn, { key: 'cut', cls: 'ic-btn-danger', pre: '✕ Cut' });
       showCapWarn();
     } else if (wantsChange){
       // Live delay adjustment - the backend's arm_delay already routes
@@ -944,6 +1064,10 @@ function setCta(btn, next){
   }
   const prev = btn._cta;
   btn._cta = next;
+  if (ctaPressed && prev && prev.key !== next.key && next.key !== 'applying'){
+    ctaPressed = false;
+    ctaQuietUntil = performance.now() + CTA_QUIET_MS;
+  }
   if (!prev || prev.cls !== next.cls) btn.className = 'ic-btn cp-cta ' + next.cls;
   const disabled = !!next.disabled;
   if (btn.disabled !== disabled) btn.disabled = disabled;
@@ -1018,7 +1142,8 @@ function flipCtaNumber(el, text, dir){
 function renderCutAfter(ds){
   const wrap = $('cp-cutafter-wrap');
   if (!wrap) return;
-  const show = !pendingPhase && !!lastState && ds === 'active';
+  // With OBS away there is no live to cut back to.
+  const show = !pendingPhase && !!lastState && ds === 'active' && (lastState.ingest_alive || lastState.safe_cut_pending);
   slideHidden(wrap, !show);
   if (!show) return;
   const btn = $('cp-cutafter');
@@ -1030,7 +1155,7 @@ function renderCutAfter(ds){
     setText(btn, `⏱ ~${s}s ✕`);
     if (card && card.dataset.mode !== 'pending'){
       card.dataset.mode = 'pending';
-      card.innerHTML = `<b>Mark set.</b>
+      card.innerHTML = `<b>Cutting after this airs.</b>
         <span>Everything up to your press is still going out to viewers. The instant it has aired on every destination, the delay cuts itself to live.</span>
         <span class="cutafter-mini mono">tap the button again to cancel</span>`;
     }
@@ -1063,7 +1188,7 @@ function renderCpProfiles(){
     list.map(p => (cap > 0 && p.delay_ms > cap) ? 1 : 0), more]);
   if (c._sig === sig) return;
   c._sig = sig;
-  // The rest stay one click away in the Profiles tab.
+  // The rest stay one click away in System > General.
   let moreChip = c.querySelector('.cp-more');
   if (moreChip) moreChip.remove();
   // Patch the chips in place instead of rebuilding them: a rebuilt chip
@@ -1084,16 +1209,15 @@ function renderCpProfiles(){
     if (b.className !== cls) b.className = cls;
     // Stay clickable while armed/active so the user can pivot between
     // profiles without disarming first - arm() routes the request to
-    // the live-adjust path. Only the "arming" mid-fill state and the
-    // explicit current profile are disabled. A too-big chip stays
+    // the live-adjust path. Only the current profile is disabled. A too-big chip stays
     // focusable and clickable (aria-disabled) so it can say why it can't
     // arm (explainProfile) - a tooltip alone never reaches touch or
     // keyboard users.
-    const disabled = isCur || ds === 'arming';
+    const disabled = isCur;
     if (b.disabled !== disabled) b.disabled = disabled;
     if (tooBig) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
     const title = tooBig ? `${p.name}: too long for the buffer. Click for details.`
-                : ds === 'active' && !isCur ? `Adjust to ${p.name}` : `Arm: ${p.name}`;
+                : ds === 'active' && !isCur ? `Adjust to ${p.name}. Right-click for more.` : `Arm: ${p.name}. Right-click for more.`;
     if (b.title !== tr(title, b)) b.title = title;
     b.dataset.ms = p.delay_ms;
     b.dataset.name = p.name;
@@ -1116,7 +1240,7 @@ function renderCpProfiles(){
 $('cp-profiles') && $('cp-profiles').addEventListener('click', e => {
   const chip = e.target.closest('.cp-profile-chip');
   if (!chip || chip.disabled) return;
-  if (chip.classList.contains('cp-more')){ showTab('profiles'); return; }
+  if (chip.classList.contains('cp-more')){ openDelayProfiles(); return; }
   const ms = Number(chip.dataset.ms);
   if (chip.classList.contains('too-big')){ explainProfile(chip, ms); return; }
   hideProfileMessage();

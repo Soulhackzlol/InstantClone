@@ -132,7 +132,7 @@ const WIZ_DRAFT = 'instantclone_wizard_draft';
 function saveWizDraft(){
   try {
     sessionStorage.setItem(WIZ_DRAFT, JSON.stringify({app: wizApp, platform: $('w-platform').value, key: $('w-key').value,
-      custom: $('w-custom').value, confirmed: wizObsConfirmed, visited: [...wizVisited], keyboard: wizOnKeyboard}));
+      custom: $('w-custom').value, byHand: wizObsByHand, visited: [...wizVisited], keyboard: wizOnKeyboard}));
   } catch (_){}
 }
 function restoreWizDraft(){
@@ -149,7 +149,7 @@ function restoreWizDraft(){
   $('w-custom').value = draft.custom;
   draft.visited.forEach(step => wizVisited.add(step));
   wizOnKeyboard = draft.keyboard;
-  if (draft.confirmed) wizObsAdvance('connect');
+  wizObsByHand = draft.byHand;
 }
 // Arrow keys walk a question's answers, as in any radio group, and Enter on
 // the marked answer goes on, so the keyboard needs no trip to Next.
@@ -310,23 +310,26 @@ function wizGoTo(step){
 // (OBS publishing into our RTMP server) - a passive read that sends nothing
 // anywhere. No destination is saved during the wizard, and OBS points only at
 // 127.0.0.1, so nothing can egress to a platform while this runs.
+// The codec takes a moment longer than the connection to read: the check says
+// yes at once, and looks a few times more for the name of it.
+const OBS_CODEC_TRIES = 8;
 let _obsCheckTimer = null;
 function wizStopObsCheckTimer(){ if (_obsCheckTimer){ clearInterval(_obsCheckTimer); _obsCheckTimer = null; } }
 function wizStartObsCheck(){
   const panel = $('wiz-obs-verify'); if (!panel) return;
   panel.dataset.state = 'waiting';
   wizStopObsCheckTimer();
+  let triesLeft = OBS_CODEC_TRIES;
   _obsCheckTimer = setInterval(async () => {
     try {
       const s = await (await fetch('/state')).json();
       if (s && s.ingest_alive){
-        wizStopObsCheckTimer();
+        const isKnown = !!s.video_codec && s.video_codec !== '?';
+        if (isKnown || --triesLeft <= 0) wizStopObsCheckTimer();
         panel.dataset.state = 'ok';
-        const codec = (s.video_codec && s.video_codec !== 'unknown') ? ' (' + s.video_codec + ')' : '';
         const ok = panel.querySelector('.wov-status-ok');
-        if (ok) ok.textContent = 'OBS is reaching InstantClone' + codec + '. Nothing left your PC. You can stop streaming now.';
-        const node = document.querySelector('.obs-node[data-node="verify"]');
-        if (node) node.dataset.verified = '1';   // turn the step's dot green ✓
+        if (ok) ok.textContent = isKnown ? `OBS is reaching InstantClone (${s.video_codec}). Nothing left your PC. You can stop streaming now.`
+          : 'OBS is reaching InstantClone. Nothing left your PC. You can stop streaming now.';
       }
     } catch(_){ /* transient fetch error - keep polling */ }
   }, 700);
@@ -337,18 +340,20 @@ function wizStopObsCheck(){
   if (panel && panel.dataset.state !== 'ok') panel.dataset.state = 'idle';
 }
 
-// - Guided OBS flow (the 2-node stepper) ---------------
-const OBS_FLOW = ['connect','verify'];
-// True once the user clicks "I've set this up in OBS" (advances past connect).
-let wizObsConfirmed = false;
-function wizObsNode(node){ return document.querySelector(`.obs-node[data-node="${node}"]`); }
-// Mark a node done and open the next one.
-function wizObsAdvance(node){
-  const el = wizObsNode(node); if (!el) return;
-  el.dataset.state = 'done';
-  const next = OBS_FLOW[OBS_FLOW.indexOf(node) + 1];
-  if (next){ const nx = wizObsNode(next); if (nx && nx.dataset.state !== 'done') nx.dataset.state = 'active'; }
-  if (node === 'connect'){ wizObsConfirmed = true; clearWizMsg(); syncWizNext(); }
+// - The OBS step: connected once an OBS is registered or its video arrives, or
+// once a setup by hand was opened, which this page can't see being done.
+let wizObsByHand = false;
+const wizObsConnected = () => streamArrives() || obsInstallList().some(i => i.state === 'current');
+function syncWizObsByHand(){
+  if (['wiz-obs-custom', 'wiz-obs-remote'].some(id => $(id).classList.contains('is-open'))) wizObsByHand = true;
+  clearWizMsg();
+  syncWizObs();
+}
+function syncWizObs(){
+  const connected = wizObsConnected();
+  animateHidden($('wiz-obs-ways'), connected && !wizObsByHand);
+  animateHidden($('wiz-obs-verify'), !connected && !wizObsByHand);
+  syncWizNext();
 }
 // One bright button at a time: on the OBS step, Next stays quiet until the
 // app is connected, so the eye goes to what connects it first.
@@ -356,14 +361,12 @@ function syncWizNext(){
   const ready = wizCurrent !== 'obs' || !wizStepProblem('obs');
   $('wiz-next').classList.toggle('ic-btn-primary', ready);
   $('wiz-next').classList.toggle('ic-btn-ghost', !ready);
+  const register = document.querySelector('#wiz-obs-installs .obs-inst-reg');
+  if (register){
+    register.classList.toggle('ic-btn-primary', !ready);
+    register.classList.toggle('ic-btn-ghost', ready);
+  }
   syncWizSegments();
-}
-// Re-open a completed node to review or redo it; collapses whatever was open.
-function wizObsReopen(node){
-  const el = wizObsNode(node);
-  if (!el || el.dataset.state === 'locked' || el.dataset.state === 'active') return;
-  OBS_FLOW.forEach(n => { const e = wizObsNode(n); if (e && e.dataset.state === 'active') e.dataset.state = 'done'; });
-  el.dataset.state = 'active';
 }
 
 // What a step still needs before moving on, or '' when nothing. Only two can
@@ -371,11 +374,11 @@ function wizObsReopen(node){
 // from the start.
 function wizStepProblem(id){
   if (id === 'obs'){
-    if (wizApp === 'streamlabs') return slInfo && slInfo.enabled ? '' : 'Connect Streamlabs above to continue.';
-    if (wizObsConfirmed) return '';
-    return obsInstalls && !obsInstallList().length
-      ? 'Install OBS and open it once to continue.'
-      : 'Set OBS up above, then click "I\'ve set this up in OBS" to continue.';
+    if (wizApp === 'streamlabs') return slInfo && slInfo.enabled ? ''
+      : slInfo && !slInfo.installed ? 'Install Streamlabs, or pick OBS Studio above, to continue.' : 'Connect Streamlabs above to continue.';
+    if (wizObsByHand || wizObsConnected()) return '';
+    return obsInstalls && !obsInstallList().length ? 'Install OBS and open it once to continue.'
+      : 'Register with OBS above to continue, or pick another way below it.';
   }
   if (id !== 'key') return '';
   const platform = $('w-platform').value;
@@ -386,6 +389,7 @@ function wizStepProblem(id){
   if (platform === 'custom' && !custom) return 'Enter your custom RTMP URL to continue.';
   if (platform === 'twitch' && wizKeyImported) return '';
   if (platform !== 'custom' && !key) return 'Paste your stream key to continue.';
+  if (/\s/.test(key)) return KEY_HAS_SPACE;
   return '';
 }
 function validateWizStep(id){
@@ -393,7 +397,7 @@ function validateWizStep(id){
   if (!problem) return true;
   wizMsg(problem, 'err');
   if (id === 'obs'){
-    const c = $('wiz-obs-confirm');   // draw the eye to the button that unblocks
+    const c = document.querySelector('#wiz-obs-installs .obs-inst-reg');   // draw the eye to the button that unblocks
     if (c){ c.classList.remove('nudge'); void c.offsetWidth; c.classList.add('nudge'); }
   }
   return false;
@@ -620,7 +624,7 @@ async function wizAllowRemoteObs(btn){
   const r = await postAction('/config', new URLSearchParams({ingest_bind_all: 'true', ingest_key: key}));
   btn.disabled = false;
   if (!r.ok){ toastFailure("Couldn't allow streams from your network", r); return; }
-  await loadConfig();
+  await loadConfig({live: true}); // or it would see a finished setup, and close it
   await renderWizRemote();
 }
 
@@ -633,12 +637,6 @@ window.addEventListener('focus', () => {
   if (wiz && !wiz.hidden && wizCurrent === 'obs') refreshWizObsStatus();
 });
 
-// Per-platform "where do I get my stream key + what gotchas to know"
-// hint. Rendered under the key input in both the wizard and the
-// destination form. Source of truth is /platforms (key_url, key_help,
-// tip). For Kick we mark the tip as a warning because its no-B-frames
-// rule is the kind of thing that drops the stream silently - worth a
-// visual nudge, not just plain grey text.
 // Break a long single-string platform tip into breathable paragraphs at
 // sentence boundaries (~130+ chars each), so a 700-char wall like Twitch's
 // transcoding note reads as a few short paragraphs instead of one slab.
@@ -657,34 +655,40 @@ function formatTip(tip){
   return paras.map(s => `<p>${s}</p>`).join('');
 }
 
-function renderKeyHelp(slug, hostId){
+// Per-platform "where do I get my stream key + what gotchas to know"
+// hint. Rendered under the key input in both the wizard and the
+// destination form. Source of truth is /platforms (key_url, key_help,
+// tip).
+// `button`: a link button beside the field that opens the key's page, so the
+// help only says where on that page to look.
+function renderKeyHelp(slug, hostId, button){
   const host = document.getElementById(hostId);
   if (!host) return;
   const p = platforms.find(x => x.slug === slug);
+  if (button){
+    button.hidden = !p || !p.key_url;
+    if (p && p.key_url) button.href = p.key_url;
+  }
   if (!p || (!p.key_url && !p.tip)){ host.hidden = true; host.innerHTML = ''; return; }
   const parts = [];
   if (p.key_url){
     const where = p.key_help || 'Where to find your stream key';
-    parts.push(`<a class="w-key-link" href="${p.key_url}" target="_blank" rel="noopener">${where} →</a>`);
+    parts.push(button ? `<div>${where}</div>`
+      : `<a class="w-key-link" href="${p.key_url}" target="_blank" rel="noopener">${where} →</a>`);
   }
   if (p.tip){
     // Long platform-specific gotcha goes behind a disclosure. The
     // summary is intentionally short ("Things to know about Twitch")
     // so it doesn't crowd the key input; the user only sees the full
-    // paragraph if they care enough to click. Kick's tip is the
-    // exception - its B-frames rule silently drops the stream, so
-    // we expand it by default for that one platform.
-    const isKick = slug === 'kick';
+    // paragraph if they care enough to click.
     // The sink's tip IS the feature explanation (what it does, where
-    // the player lives) - open it by default like Kick's warning.
+    // the player lives) - so it starts open.
     const isSink = slug === 'sink';
-    const label = isKick ? '⚠ Things to know about Kick'
-                : isSink ? 'What is the test destination?'
+    const label = isSink ? 'What is the test destination?'
                 : `Things to know about ${p.label || 'this platform'}`;
-    const cls = isKick ? 'w-key-tip warn' : 'w-key-tip';
     parts.push(`
-      <details class="ic-disclose w-key-disclose"${isKick || isSink ? ' open' : ''}>
-        <summary class="${cls}">${label}</summary>
+      <details class="ic-disclose w-key-disclose"${isSink ? ' open' : ''}>
+        <summary class="w-key-tip">${label}</summary>
         <div class="ic-disclose-body">${formatTip(p.tip)}</div>
       </details>
     `);
@@ -761,11 +765,14 @@ async function saveWizard(){
 // wired to InstantClone when the wizard finishes, remind them how - never a
 // blocker. A registered user already saw "restart OBS + pick InstantClone", so
 // only the not-registered case (the actual silent dead-end onto OFFLINE) nudges.
+let obsNudge = '';
 async function nudgeObsWiringIfNeeded(){
   try {
     // Streaming from Streamlabs: OBS needs no wiring.
     const sl = await slStatus();
     if (sl && sl.enabled) return;
+    // The check in setup already saw OBS arrive.
+    if ($('wiz-obs-verify').dataset.state === 'ok') return;
     await loadObsInstalls();
     const found = obsInstallList();
     if (found.some(i => i.state === 'current')) return;
@@ -773,7 +780,10 @@ async function nudgeObsWiringIfNeeded(){
     const how = !found.length
       ? `In OBS → Settings → Stream: Service = Custom, Server = ${srv}.`
       : `In OBS → Settings → Stream: Service = Custom, Server = ${srv}. Or close OBS and register InstantClone on the OBS tab.`;
-    toast('One more step to go live: point OBS at InstantClone. ' + how, 'info', 11000);
+    const said = 'One more step to go live: point OBS at InstantClone. ' + how;
+    // The first tour is about to cover it: said when that closes.
+    if (localStorage.getItem('instantclone_onboarded')) toast(said, 'info', 11000);
+    else obsNudge = said;
   } catch(_){ /* status endpoint unreachable; the first-run tour still covers OBS wiring */ }
 }
 function flashFieldErrors(message){

@@ -31,6 +31,7 @@ const PATHS = {
   phone:'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2',
   deck:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   link:'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+  pin:'M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
   bookmark:'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
   cut:'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
@@ -118,10 +119,13 @@ const KINDS = {
   viewer:       {label:'Viewer value',  tag:'VALUE',  c:'#fbbf24', icon:'gem', hint:'Gives, takes or spends what a viewer holds: coins, points. Kept between streams.'},
   math:         {label:'Maths',         tag:'VALUE',  c:'#93c5fd', icon:'hash', hint:'Works out a number: a sum, a share, a random one.'},
   wait_chat:    {label:'Wait for chat', tag:'WAIT',   c:'#c3cad1', icon:'bubble', hint:'Waits for someone to type something, up to a time limit.'},
+  vote:         {label:'Chat vote',     tag:'WAIT',   c:'#5ac8fa', icon:'list', text:'question', hint:'Asks your chat to pick one of a few answers, on every platform you read, and waits for the result.'},
   call:         {label:'Run a block',   tag:'FLOW',   c:'#f0a53a', icon:'layers', hint:'Runs a block of steps this integration keeps under a name.'},
   reward:       {label:'Channel points reward', tag:'TWITCH', c:'#a78bfa', icon:'gift', hint:'Switches a channel points reward on or off, so viewers can only redeem it when it makes sense.'},
   channel:      {label:'Stream title and category', tag:'TWITCH', c:'#a78bfa', icon:'tv', hint:'Sets your stream\'s title, its category, or both, on Twitch.'},
   goal:         {label:'Goal or timer', tag:'STREAM', c:'#86efac', icon:'target', hint:'Adds to a goal, or starts, pauses or adds time to a timer.'},
+  chat_look:    {label:'Chat overlay', tag:'STREAM', c:'#ff7eb6', icon:'bubble', hint:'Gives your chat overlay another look for a while, throws emoji over the stream, or lets viewers style their own messages.'},
+  pin:          {label:'Pin', tag:'DOCK', c:'#5ac8fa', icon:'pin', text:'text', hint:'Keeps a line big on your OBS dock and phone deck, with a countdown if you want one: a challenge, a break, a reminder.'},
   deck_key:     {label:'Deck key', tag:'DECK', c:'#5ac8fa', icon:'deck', hint:'Flashes, lights or relabels the keys that run this integration, on your phone deck and your Stream Deck.'},
   obs:          {label:'OBS',           tag:'OBS',    c:'#86efac', icon:'layers', hint:'Switches a scene, shows or hides a source, records, saves a replay, mutes, switches a filter, plays media or presses an OBS hotkey.'},
 };
@@ -131,11 +135,13 @@ const PRESET_ICON = {
   tell_chat:'bubble', delay_command:'hash', delay_notice:'clock', mod_controls:'cut', socials:'hash',
   vod_markers:'bookmark', webhook:'link', crash_counter:'file', stream_alerts:'bell', api_command:'globe',
   clip_button:'film', delay_status:'clock', smart_alerts:'pulse', stream_timeline:'list', chapters:'bookmark',
-  highlight:'star', hype_clip:'flame', on_air_light:'bulb', scene_delay:'layers', twitch_alerts:'heart',
+  highlight:'star', hype_clip:'flame', on_air_light:'bulb', scene_delay:'layers', twitch_alerts:'heart', chats_alerts:'heart',
   hype_alerts:'flame', stream_log:'list', ad_break_notice:'tv', mute_reward:'mic',
+  challenge_reward:'pin', chat_timer:'clock', chat_vote:'list',
+  viewer_looks:'star', chat_party:'flame',
 };
 // Which step a card previews: the first one that says something.
-const PREVIEW_ORDER = ['discord','chat','phone','overlay','marker','http','light','file','timeline','dock','clip','delay_action','program'];
+const PREVIEW_ORDER = ['discord','chat','phone','overlay','marker','http','light','file','timeline','dock','pin','clip','chat_look','delay_action','program'];
 // A Discord card's colors: the dashboard's palette, readable on Discord.
 const CARD_COLORS = [['#5ac8fa', 'Blue'], ['#3fcf8e', 'Green'], ['#f0a53a', 'Amber'], ['#f2665a', 'Red'],
   ['#fcd34d', 'Gold'], ['#a78bfa', 'Purple'], ['#ff7eb6', 'Pink'], ['#8b949e', 'Grey']];
@@ -147,6 +153,8 @@ const RULES = {
   words:['Saying these words', '% of messages', 'Share of messages with one of the words'],
 };
 const TIMELINE_KINDS = {note:'A line', chapter:'A chapter', highlight:'A highlight'};
+// What a Pin step does; blank puts one up.
+const PIN_ACTIONS = {'':'Put it up', done:'Take one down', clear:'Take them all down'};
 // What a Deck key step does, and the deck's colors. Mirror model::DECK_KEY_ACTIONS
 // and model::DECK_COLORS (the phone page names the colors the same way).
 const DECK_KEY_ACTIONS = {flash:'Flashes once', light:'Lights up', off:'Goes dark', label:'Shows a word under its name'};
@@ -228,6 +236,7 @@ const EDIT_OPS = {
 // destination's reason is free text ("connection timed out"), so only
 // OBS's own reasons are a list.
 function filterChoices(event, name){
+  if (name === 'platform' && CHATS_EVENT_FROM[event]) return CHATS_EVENT_FROM[event];
   if (name === 'reason') return event === 'hold_opened' ? ['crash', 'freeze', 'stopped'] : null;
   return {stopped:['yes', 'no'], protected:['yes', 'no'], state:['live', 'delay', 'crash', 'off'],
     kind:['note', 'chapter', 'highlight'], muted:['yes', 'no'], gift:['yes', 'no'], automatic:['yes', 'no'],

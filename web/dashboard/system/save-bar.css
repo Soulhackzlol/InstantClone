@@ -4,9 +4,11 @@
   padding:9px 10px 9px 16px;border:1px solid var(--line);border-radius:12px;
   background:var(--surface-2);
   box-shadow:0 10px 30px rgba(0,0,0,.35);border-color:color-mix(in oklch,var(--warn) 55%,var(--line));
-  animation:softRise .18s var(--ease-out)}
-.sys-foot[hidden]{display:none}
+  transition:opacity .16s var(--ease-out),transform .24s var(--ease-panel),display .24s allow-discrete}
+.sys-foot[hidden]{display:none;opacity:0;transform:translateY(8px);pointer-events:none}
+@starting-style{.sys-foot{opacity:0;transform:translateY(8px)}}
 .sys-foot-state{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg);font-weight:600;white-space:nowrap}
 .sys-foot-state::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn)}
 @keyframes softRise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 #s-msg{flex:1;min-width:0;font-size:12px}
+@media (max-width:560px){.sys-foot{flex-wrap:wrap}.sys-foot-state,#s-msg{flex:1 1 100%}#s-msg:empty{display:none}.sys-foot .ic-btn{flex:1}}

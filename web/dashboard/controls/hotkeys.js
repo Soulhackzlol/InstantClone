@@ -4,11 +4,11 @@
 // states carry the whole affordance. Order here is display-only (most-used
 // first) and independent of the server-side action ids.
 const HOTKEY_ACTIONS = [
-  ['toggle',    'Toggle delay',        'Go delayed when live, cut to live when delayed. One key, on and off.'],
-  ['activate',  'Activate delay',      'Switch the armed delay on.'],
-  ['cut',       'Cut to live',         'Back to live, keeping the delay armed so the next Activate is instant.'],
-  ['arm',       'Arm / disarm',        'Press once to arm at your default delay; press again to disarm and free the memory.'],
-  ['cut_after', 'Cut after this airs', 'Press once to schedule a cut the instant the live edge reaches every viewer; press again to cancel it.'],
+  ['toggle',    'Toggle delay',        'Delay on, then back to live. One key for both.'],
+  ['activate',  'Activate delay',      'Switches the armed delay on.'],
+  ['cut',       'Cut to live',         'Back to live. The delay stays armed for next time.'],
+  ['arm',       'Arm / disarm',        'Arms your Default delay ({}). Again to disarm.'],
+  ['cut_after', 'Cut after this airs', 'Cuts once viewers have seen this moment. Again to cancel.'],
   ['end_hold',  'End crash protection', 'While the reconnect screen is on air after an OBS crash, end the stream on every destination now.'],
 ];
 // Kept for anyone who bound it already, but not offered: the reconnect
@@ -80,43 +80,72 @@ function hkRenderCapture(el, action){
   el.setAttribute('aria-label', hkTitleOf(action) + ': ' + parts.join(' ') + ', click to change');
 }
 
-function hkRenderList(){
-  const list = $('hk-list'); if (!list) return;
-  list.innerHTML = '';
-  for (const [action, title, sub] of HOTKEY_ACTIONS){
-    if (!isOffered(action, hkBindings)) continue;
+// The table both lists share: one row an action, a keyboard field and a MIDI
+// one. Built again only when the actions offered change, so a field being
+// recorded or a chip on show is never replaced under the user.
+function ctlRenderRows(){
+  const rows = $('ctl-rows');
+  const offered = HOTKEY_ACTIONS.filter(([action]) => isOffered(action, hkBindings) || isOffered(action, midiBindings));
+  const key = [...offered.map(([action]) => action), lastConfig && lastConfig.auto_arm_delay_ms].join();
+  if (rows.dataset.actions === key) return;
+  if (hkRec) hkCancelRecording();
+  rows.dataset.actions = key;
+  const defaultDelay = fmtDelay((lastConfig && lastConfig.auto_arm_delay_ms) || 15000);
+  rows.replaceChildren(...offered.map(([action, title, sub]) => {
     const row = document.createElement('div');
-    row.className = 'hk-row';
-    const main = document.createElement('div');
-    main.className = 'hk-row-main';
-    main.innerHTML = `<div class="hk-row-title">${escAttr(title)}</div>`
-      + `<div class="tab-sub hk-row-sub">${escAttr(sub)}</div>`
-      + `<div class="hk-flag" data-flag="${escAttr(action)}">`
-      + `<span aria-hidden="true">&#9888;</span> Another app owns this combo. Pick a different one`
-      + `</div>`;
-    const cap = document.createElement('div');
-    cap.className = 'hk-capture';
-    cap.dataset.action = action;
-    cap.setAttribute('role','button');
-    cap.setAttribute('tabindex','0');
-    cap.addEventListener('click', () => hkStartRecording(action, cap));
-    cap.addEventListener('keydown', ev => {
-      // Enter/Space starts recording; once recording, the capture-phase
-      // handler owns every key, so this only fires when idle.
-      if (!hkRec && (ev.key === 'Enter' || ev.key === ' ')){ ev.preventDefault(); hkStartRecording(action, cap); }
-    });
-    const clear = document.createElement('button');
-    clear.className = 'hk-clear';
-    clear.type = 'button';
-    clear.innerHTML = '&times;';
-    clear.title = 'Clear ' + title + ' hotkey';
-    clear.setAttribute('aria-label', 'Clear ' + title + ' hotkey');
-    clear.classList.toggle('idle', !hkBindings[action]);
-    clear.addEventListener('click', e => { e.stopPropagation(); hkSaveBinding(action, '', cap); });
-    row.append(main, cap, clear);
-    list.appendChild(row);
-    hkRenderCapture(cap, action);
-  }
+    row.className = 'ctl-row';
+    const text = document.createElement('div');
+    text.className = 'set-t';
+    text.innerHTML = `<b>${escAttr(title)}</b><span>${escAttr(sub.replace('{}', defaultDelay))}</span>`
+      + `<span class="hk-flag" data-flag="${escAttr(action)}">`
+      + `<i aria-hidden="true">&#9888;</i> Another app owns this combo. Pick a different one</span>`;
+    const keys = ctlField('keys', action, `Clear ${title} hotkey`,
+      cap => { if (!hkRec) hkStartRecording(action, cap); }, cap => hkSaveBinding(action, '', cap));
+    const midi = ctlField('midi', action, `Clear ${title} MIDI mapping`,
+      () => midiToggleLearn(action), () => midiClear(action));
+    midi.classList.add('ctl-midi');
+    row.append(text, keys, midi);
+    return row;
+  }));
+}
+// One field and the x inside it that empties it.
+function ctlField(kind, action, clearLabel, onPress, onClear){
+  const field = document.createElement('div');
+  field.className = 'ctl-field';
+  field.dataset.kind = kind;
+  const cap = document.createElement('div');
+  cap.className = 'hk-capture';
+  cap.dataset.action = action;
+  cap.setAttribute('role', 'button');
+  cap.setAttribute('tabindex', '0');
+  cap.addEventListener('click', () => onPress(cap));
+  cap.addEventListener('keydown', e => {
+    // Once a hotkey records, its capture-phase handler owns every key.
+    if (hkRec) return;
+    if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); onPress(cap); }
+    if (e.key === 'Escape' && midiLearnAction === action) midiCancelLearn();
+  });
+  const clear = document.createElement('button');
+  clear.className = 'hk-clear idle';
+  clear.type = 'button';
+  clear.textContent = '×';
+  clear.title = clearLabel;
+  clear.setAttribute('aria-label', clearLabel);
+  clear.addEventListener('click', () => onClear(cap));
+  field.append(cap, clear);
+  return field;
+}
+const ctlFields = kind => $$(`#ctl-rows .ctl-field[data-kind="${kind}"] .hk-capture`);
+const ctlFieldOf = (kind, action) => [...ctlFields(kind)].find(cap => cap.dataset.action === action);
+const showClear = (cap, on) => cap.nextElementSibling.classList.toggle('idle', !on);
+
+function hkRenderList(){
+  ctlRenderRows();
+  ctlFields('keys').forEach(cap => {
+    // The one being recorded shows the keys held, not what is saved.
+    if (!hkRec || hkRec.el !== cap) hkRenderCapture(cap, cap.dataset.action);
+    showClear(cap, hkBindings[cap.dataset.action]);
+  });
   hkApplyConflicts(hkConflicts);
 }
 
@@ -134,14 +163,13 @@ function showFiredAction(fired){
   // action from before the restart.
   if (fired.seq < lastFiredSeq){ lastFiredSeq = fired.seq; return; }
   lastFiredSeq = fired.seq;
-  const where = fired.source === 'midi' ? '#midi-list' : '#hk-list';
-  const via = {midi:'MIDI', integration:'Integration', tray:'Tray menu'}[fired.source] || 'Hotkey';
+  const via = {midi:'MIDI', integration:'Integration', tray:'Tray menu', 'phone deck':'Phone deck'}[fired.source] || 'Hotkey';
   const what = (fired.source === 'integration' && FIRED_BY_INTEGRATION[fired.action]) || hkTitleOf(fired.action) || fired.action;
   const label = `${via} · ${what}`;
   toast(fired.problem ? `${label}: ${fired.problem}` : label, fired.problem ? 'err' : 'ok');
-  // A tray pick is no binding: nothing in the hotkey list to light up.
-  if (fired.source === 'tray') return;
-  const cap = document.querySelector(`${where} .hk-capture[data-action="${fired.action}"]`);
+  // A tray pick or a phone key is no binding: nothing in the list to light up.
+  if (fired.source === 'tray' || fired.source === 'phone deck') return;
+  const cap = ctlFieldOf(fired.source === 'midi' ? 'midi' : 'keys', fired.action);
   if (!cap) return;
   const cls = fired.problem ? 'fired-bad' : 'fired';
   cap.classList.remove('fired','fired-bad');
@@ -158,10 +186,10 @@ function hkApplyConflicts(list){
   const next = Array.isArray(list) ? list : [];
   // /state ticks once a second whether or not anyone is looking at this
   // section; nothing to do unless the set actually moved.
-  if (next.join(',') === hkConflicts.join(',') && $$('#hk-list .hk-flag.on').length === next.length) return;
+  if (next.join(',') === hkConflicts.join(',') && $$('#ctl-rows .hk-flag.on').length === next.length) return;
   hkConflicts = next;
-  $$('#hk-list .hk-flag').forEach(f => f.classList.toggle('on', hkConflicts.includes(f.dataset.flag)));
-  $$('#hk-list .hk-capture').forEach(c =>
+  $$('#ctl-rows .hk-flag').forEach(f => f.classList.toggle('on', hkConflicts.includes(f.dataset.flag)));
+  ctlFields('keys').forEach(c =>
     c.classList.toggle('conflict', hkConflicts.includes(c.dataset.action)));
 }
 
@@ -248,8 +276,7 @@ function hkOnKeydown(e){
   if (dup){
     hkBindings[dup] = '';
     hkRenderList();
-    const moved = document.querySelector(`#hk-list .hk-capture[data-action="${action}"]`);
-    hkSaveBinding(action, combo, moved || el, hkTitleOf(dup));
+    hkSaveBinding(action, combo, el, hkTitleOf(dup));
     return;
   }
   hkSaveBinding(action, combo, el);
@@ -266,8 +293,7 @@ function reloadBindings(key){
 async function hkSaveBinding(action, combo, el, movedOff){
   hkBindings[action] = combo;
   hkRenderCapture(el, action);
-  const clearBtn = el.parentElement && el.parentElement.querySelector('.hk-clear');
-  if (clearBtn) clearBtn.classList.toggle('idle', !combo);
+  showClear(el, combo);
   // The new combo has not been through RegisterHotKey yet; the next /state
   // tick says whether it took. Until then, do not keep flagging the old one.
   hkApplyConflicts(hkConflicts.filter(a => a !== action));

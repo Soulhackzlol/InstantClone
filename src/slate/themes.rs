@@ -409,10 +409,13 @@ mod tests {
     /// Full-size vertical canvases are built in full by the budget tests in
     /// `slate`; this covers the tiny ones, either way up.
     #[test]
-    fn themes_render_on_tiny_canvases_without_panicking() {
+    fn themes_fill_tiny_canvases_either_way_up() {
         for theme in SlateTheme::ALL {
             for (width, height) in [(284, 160), (160, 284), (32, 32)] {
-                render(&style(theme), width, height, 0.3);
+                let frame = render(&style(theme), width, height, 0.3);
+                assert!(frame.width >= width && frame.height >= height, "{theme:?}");
+                let drawn = frame.y.iter().any(|luma| *luma != frame.y[0]);
+                assert!(drawn, "{theme:?} is blank at {width}x{height}");
             }
         }
     }

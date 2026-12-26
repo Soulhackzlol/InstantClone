@@ -24,6 +24,9 @@ const igAlerts = () => igGuide() && igGuide().alerts();
 const igPhoneOn = () => !!(igGuide() && igGuide().phoneOn());
 const igCount = () => (igGuide() ? igGuide().count() : 0);
 const igAmountMoment = () => igGuide() && igGuide().amountMoment();
+// Nothing arrives and no app on this PC is set up to send it. Not known yet
+// (the list wasn't read) counts as no.
+const obsNeedsSetup = () => !streamArrives() && !!obsInstalls && !obsInstallList().some(i => ['current', 'dropped'].includes(i.state)) && !(slInfo && slInfo.enabled);
 const guideShown = sel => { const el = document.querySelector(sel); return !!(el && el.getClientRects().length); };
 const guideClick = sel => { const el = document.querySelector(sel); if (el) el.click(); };
 // The catalog, opened on a category or a search.
@@ -46,16 +49,16 @@ const GUIDE_FOLDERS = [
       {target:'#cp-cta', text:'Press Arm: InstantClone starts saving video while you stay live. Once enough is saved, press Activate and viewers see you that many seconds late.'},
       {target:'#cp-profiles', text:'Delays you use a lot are one click away here.'},
     ]},
-    {id:'obs', title:'Connect OBS', steps:[
+    {id:'obs', title:'Connect OBS', suggest:obsNeedsSetup, steps:[
       {tab:'obs', target:'#obs-reg-card', text:'Close OBS, tick your OBS in the list and press Register with OBS. OBS is then set to stream here, key included.'},
       {tab:'obs', target:'.obs-dock-card', text:'Optional: add this dock to OBS to run the delay without leaving it.'},
     ]},
-    {id:'platform', title:'Stream to your platforms', steps:[
+    {id:'platform', title:'Stream to your platforms', suggest:() => !lastDests.length, steps:[
       {tab:'destinations', target:'#dest-add-btn', text:'Add each platform you stream to, with its stream key.'},
       {tab:'destinations', target:'#dest-grid .dcard', text:'Each platform has a switch: on, it goes live when you do; off, it is left out.'},
     ]},
     {id:'profiles', title:'Your own delay profiles', steps:[
-      {tab:'profiles', target:'.profile-new', text:'Name a delay and save it.'},
+      {tab:'system', sub:'general', target:'#prof-new', text:'Name a delay and save it.'},
       {target:'#cp-profiles', text:'It shows up here: one click arms it.'},
     ]},
     {id:'vod', title:'Keep music off the VOD', steps:[
@@ -77,7 +80,7 @@ const GUIDE_FOLDERS = [
       {...IN_MODAL, target:'.ig-ed-body .ig-opt', text:'Options are rows: click one to change it. A row in orange still needs something from you.'},
       {...IN_MODAL, target:'.dest-form-foot [data-act="ed-test"], .dest-form-foot [data-act="alert-show"]',
         text:'Try it before you save: it runs once, for real.'},
-      {...IN_MODAL, target:'.dest-form-foot [data-act="save"]', text:'Save turns it on. Changed something by mistake? Ctrl+Z undoes it.'},
+      {...IN_MODAL, target:'.dest-form-foot [data-act="save"]', text:'Save keeps your changes. Changed something by mistake? Ctrl+Z undoes it.'},
     ]},
     {id:'ig-accounts', title:'Connect your accounts', suggest:() => !igTwitchOn(), steps:[
       {...IG, target:'.ig-conns [data-tab="twitch"]',
@@ -88,9 +91,9 @@ const GUIDE_FOLDERS = [
           : 'Discord: add a channel and integrations can post there, even cards that update live.'},
       {...IG, target:'.ig-conns [data-tab="phone"]',
         text:() => igPhoneOn() ? 'Your phone is connected: pushes reach it through the ntfy app.'
-          : 'Phone: pushes through the free ntfy app, for when OBS crashes and you\'re away from the PC.'},
+          : 'Push alerts: on your phone, through the free ntfy app, for when OBS crashes and you\'re away from the PC.'},
       {...IG, target:'.ig-conns [data-tab="obs"]', text:'OBS: lets integrations switch scenes, show sources and react to recording. The dashboard connects it for you.'},
-      {...IG, target:'.ig-conns [data-tab="stream"]', text:'Alerts page: where on-stream alerts show up. Add it to OBS once.'},
+      {...IG, target:'.ig-conns [data-tab="stream"]', text:'Alerts: the source that shows them on stream. Add it to OBS once.'},
     ]},
     {id:'ig-discord', title:() => igDiscordOn() ? 'More Discord posts' : 'Post to Discord', steps:[
       {...IG, target:'.ig-conns [data-tab="discord"]',
@@ -152,7 +155,7 @@ const GUIDE_FOLDERS = [
     {id:'goals', title:'Goals and subathon timers', steps:[
       {tab:'overlay', sub:'goals', target:'#ov-goals', text:'Goals and timers count by themselves: follows, subs and bits move them.'},
       {tab:'overlay', sub:'goals', target:'#ov-goals .ovg-primary', skip:() => !guideShown('#ov-goals .ovg-primary'),
-        text:'Press Put it on stream and it becomes an overlay you can restyle in the Studio.'},
+        text:'Press Make its overlay, then restyle it in the Studio and add it to OBS.'},
     ]},
   ]},
 ];
@@ -187,11 +190,14 @@ function helpMenuHtml(){
         <span>${g.steps.length} ${g.steps.length === 1 ? 'step' : 'steps'}</span></button>`).join('')}</div></div>
     </div>`;
   };
-  return `<button role="menuitem" data-guide="tour"><b>Take the tour</b><span>Everything, in a minute</span></button>
+  return `<button role="menuitem" data-guide="tour"><b>Take the tour</b><span>A quick look around</span></button>
     <div class="help-menu-h">Guides</div>${GUIDE_FOLDERS.map(folder).join('')}`;
 }
 
-function openHelpMenu(btn){
+// How long the menu waits for the list of OBS that decides one suggestion.
+const HELP_WAIT_MS = 400;
+async function openHelpMenu(btn){
+  if (!obsInstalls && !$('help-menu')) await Promise.race([loadObsInstalls(), new Promise(done => setTimeout(done, HELP_WAIT_MS))]);
   const old = $('help-menu');
   // Closed through its own shut, so its listeners on the page go with it.
   if (old){ old.shut({type:'keydown', key:'Escape'}); return; }
@@ -208,7 +214,10 @@ function openHelpMenu(btn){
   const shut = e => {
     if (e.type === 'keydown' && e.key !== 'Escape') return;
     if (e.type === 'pointerdown' && (menu.contains(e.target) || btn.contains(e.target))) return;
-    menu.remove();
+    // Without its id, so the ? opens a new one while this one leaves.
+    menu.removeAttribute('id');
+    menu.classList.add('closing');
+    setTimeout(() => menu.remove(), motionOK() ? 150 : 0);
     document.removeEventListener('pointerdown', shut, true);
     document.removeEventListener('keydown', shut, true);
   };
@@ -259,7 +268,7 @@ function startGuide(id){
     const a = e.target.closest('[data-go]');
     if (!a || !guideNow) return;
     const step = guideNow.guide.steps[guideNow.at];
-    if (a.dataset.go === 'next') guideStep(guideNow.at + 1);
+    if (a.dataset.go === 'next') guideNext();
     else if (a.dataset.go === 'back') guideStep(guideNow.at - 1);
     else if (a.dataset.go === 'act' && step.act) step.act.run();
     else stopGuide();
@@ -269,6 +278,19 @@ function startGuide(id){
   document.addEventListener('keydown', guideKey);
   guideFollow = setInterval(followGuide, GUIDE_FOLLOW_MS);
   guideStep(0);
+}
+
+// Skipping what a step asks for also passes over the steps that need it. If
+// nothing is left after them the guide ends there, not ticked as done.
+function guideNext(){
+  const {guide, at} = guideNow, {steps} = guide;
+  let n = at + 1;
+  if (steps[at].wait && !steps[at].wait()){
+    const shown = step => { const el = guideFind(step.target); return !!el && el.getClientRects().length > 0; };
+    while (n < steps.length && steps[n].modal && !shown(steps[n])) n++;
+    if (n >= steps.length){ stopGuide(); return; }
+  }
+  guideStep(n);
 }
 
 function guideKey(e){
@@ -305,7 +327,10 @@ async function guideTarget(step){
   if (step.rail && window.Integrations) Integrations.openRail();
   for (let waited = 0; waited <= GUIDE_LOOK_MS; waited += 100){
     const el = guideFind(step.target);
-    if (el && el.getClientRects().length) return el;
+    if (el && el.getClientRects().length){
+      if (el.tagName === 'DETAILS') el.open = true;
+      return el;
+    }
     await new Promise(done => setTimeout(done, 100));
   }
   return null;

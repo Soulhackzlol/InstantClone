@@ -28,10 +28,10 @@ export function rustConst(file, name) {
   return Number(found[1].replaceAll('_', ''));
 }
 
-/** The strings of a `const NAME: &[&str] = &[...]` list in the Rust source. */
+/** The strings of a `const NAME: &[&str] = &[...]` (or `[&str; 3] = [...]`) list in the Rust source. */
 export function rustList(file, name) {
   const source = fs.readFileSync(path.join(REPO, file), 'utf8');
-  const found = new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\];`).exec(source);
+  const found = new RegExp(`const ${name}: (?:&\\[&str\\] = &|\\[&str; \\d+\\] = )\\[([^\\]]*)\\];`).exec(source);
   if (!found) throw new Error(`no string list ${name} in ${file}`);
   return [...found[1].matchAll(/"([^"]*)"/g)].map(match => match[1]);
 }

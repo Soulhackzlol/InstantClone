@@ -334,7 +334,7 @@ const Recipes = {
       <div class="ig-stage ig-stage-short"><iframe class="ig-stage-frame" src="/alerts?demo" title="Their alerts look" tabindex="-1" aria-hidden="true"></iframe></div>
       <label class="crash-check"><input type="checkbox" data-bind="r-theme" ${al.mine_is_default ? 'checked' : ''}>
         <span><span class="crash-check-title">Use their alerts look (${esc(own.name)}${al.look.css ? ', with custom CSS' : ''})</span>
-        <span class="muted">It becomes an alert design, played by every alert not given another. You can change it any time on the Alerts page.</span></span></label>
+        <span class="muted">It becomes an alert design, played by every alert not given another. You can change it any time in Overlay › Alerts.</span></span></label>
       ${al.media.length ? `<div class="muted">Comes with ${names(al.media)}: saved with your uploads.</div>` : ''}
       ${al.left_out.length ? warnHtml(`Too big to come along: ${names(al.left_out)}. Those alerts play their design's sound, or show no picture, until you pick another.`) : ''}
     </div>`;

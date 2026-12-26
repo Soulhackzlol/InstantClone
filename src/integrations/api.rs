@@ -12,10 +12,12 @@ use super::model::{
     UserValue, MAX_INTEGRATIONS, MAX_USER_VALUES,
 };
 use super::twitch::helix::{RewardEdit, MAX_REWARD_PROMPT, MAX_REWARD_TITLE};
-use super::{alert_media, alerts, engine, lights, obsws, presets, recipe, runner, twitch::Which};
+use super::twitch::{is_elsewhere, key_channel, streamed_channels, Which};
+use super::{alert_media, alerts, engine, lights, obsws, presets, recipe, runner};
 use crate::config::Settings;
 use crate::controller::Controller;
 use crate::json::{self, Value};
+use crate::phone::deck::{new_tile_id, with_key, KeyChange};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -49,7 +51,7 @@ fn done() -> Reply {
 
 /// Why a Program or File step can't be set up from this request.
 const LOCAL_STEPS_LOCKED: &str = "running programs and writing files needs a dashboard password \
-     while the dashboard is open to your network (System > Security)";
+     while the dashboard is open to your network (System > Access)";
 
 pub fn new_id() -> String {
     format!("i{}", &crate::crypto::random_token()[..12])
@@ -78,6 +80,14 @@ pub fn dock(
                 None => fail("that event has no alert to play again"),
             }
         }
+        ("POST", "/dock/pins/done") => match form_id(body).map(|id| handle.pins.done(id)) {
+            Some(_) => done(),
+            None => fail("which pin?"),
+        },
+        ("POST", "/dock/chat/feature") => match form_id(body) {
+            Some(id) => feature(handle, id),
+            None => fail("which message?"),
+        },
         ("POST", "/dock/alerts/skip") => {
             handle.alerts.skip();
             done()
@@ -106,6 +116,35 @@ pub fn dock(
         _ => return None,
     };
     Some(reply)
+}
+
+/// Put the chat line `id` on stream for a moment, or take the one on it
+/// down (0). `shown` says whether an overlay is there to show it.
+pub fn feature(handle: &super::Handle, id: u64) -> Reply {
+    if id == 0 {
+        handle.chat_log.unfeature();
+        return done();
+    }
+    if !handle.chat_log.feature(id, super::twitch::unix_ms()) {
+        return fail("That message is gone from chat.");
+    }
+    ok(json::obj([
+        ("ok", Value::Bool(true)),
+        ("shown", Value::Bool(handle.chat_log.has_stage())),
+        (
+            "seconds",
+            Value::Num((super::chat_log::FEATURE_MS / 1000) as f64),
+        ),
+    ]))
+}
+
+/// The message on stream right now, for the docks that can take it off:
+/// Null when none is up, or no overlay is open to show it.
+pub fn featured(handle: &super::Handle) -> Value {
+    match handle.chat_log.has_stage() {
+        true => handle.chat_log.featured_json(super::twitch::unix_ms()),
+        false => Value::Null,
+    }
 }
 
 /// The integrations a deck key can run: those with a key (shortcut) trigger.
@@ -159,20 +198,23 @@ pub async fn route(
             cfg_path,
             local_steps_allowed,
         )),
-        ("GET", "/integrations/activity") => ok(json::obj([
-            ("activity", handle.activity_json()),
-            ("stats", handle.stats_json()),
-            ("twitch", handle.twitch.status_json()),
-            ("obs", handle.obs_status()),
-            ("alerts", alerts_json(&handle, &settings.borrow(), cfg_path)),
-            ("tracking", handle.goals.to_json()),
-            (
-                "chats",
-                handle
-                    .chats
-                    .to_json(&super::chats::Config::parse(&settings.borrow().chats)),
-            ),
-        ])),
+        ("GET", "/integrations/activity") => {
+            // One read of the settings for the whole answer: a second one
+            // while the first is held waits for good on a save in between.
+            let s = settings.borrow();
+            ok(json::obj([
+                ("activity", handle.activity_json()),
+                ("stats", handle.stats_json()),
+                ("twitch", handle.twitch.status_json()),
+                ("obs", handle.obs_status()),
+                ("alerts", alerts_json(&handle, &s, cfg_path)),
+                ("tracking", handle.goals.to_json()),
+                (
+                    "chats",
+                    handle.chats.to_json(&super::chats::Config::parse(&s.chats)),
+                ),
+            ]))
+        }
         ("POST", "/integrations/save") => save(&req(), settings, cfg_path, local_steps_allowed),
         ("POST", "/integrations/add") => add(&req(), settings, cfg_path, local_steps_allowed),
         ("POST", "/integrations/toggle") => toggle(&req(), settings, cfg_path, local_steps_allowed),
@@ -340,6 +382,13 @@ pub async fn route(
                 Ok(())
             })
         }
+        ("POST", "/twitch/quiet-elsewhere") => {
+            let on = req().bool_or("on", true);
+            update(settings, cfg_path, |s| {
+                s.twitch_quiet_elsewhere = on;
+                Ok(())
+            })
+        }
         ("POST", "/twitch/logout") => {
             handle.twitch_logout(Which::from_id(req().str_or("which", "main")));
             done()
@@ -461,6 +510,14 @@ pub fn chat_lines_after(handle: &super::Handle, after: u64, limit: usize) -> (Va
     (lines, newest)
 }
 
+/// The ids of the lines a moderator took down since `heard`, and the count
+/// to ask with next time (see `ChatLog::removed_after`).
+pub fn chat_removed_after(handle: &super::Handle, heard: u64) -> (Value, u64) {
+    let (ids, total) = handle.chat_log.removed_after(heard);
+    let ids = ids.into_iter().map(|id| Value::Num(id as f64)).collect();
+    (Value::Arr(ids), total)
+}
+
 /// Lines a chat page asks for at most at once.
 pub const CHAT_PAGE_LINES: usize = 100;
 
@@ -548,11 +605,13 @@ fn upload_media(req: &Value, cfg_path: &Path) -> Reply {
 fn test_card(req: &Value) -> alerts::Card {
     let text = req.str_or("text", "").trim();
     if text.is_empty() && req.str_or("title", "").trim().is_empty() {
-        return alerts::Card::plain(
+        let mut card = alerts::Card::plain(
             "InstantClone",
             "This is where your alerts show up on stream.",
             6,
         );
+        card.sound = alerts::THEME_SOUND.to_string();
+        return card;
     }
     alerts::Card {
         title: req.str_or("title", "").to_string(),
@@ -560,7 +619,8 @@ fn test_card(req: &Value) -> alerts::Card {
         message: req.str_or("message", "").trim().to_string(),
         seconds: req.str_or("seconds", "6").trim().parse().unwrap_or(6),
         color: req.str_or("color", "").trim().to_string(),
-        sound: req.str_or("sound", "").trim().to_string(),
+        // The Test alert button names no sound: the design's own plays.
+        sound: req.str_or("sound", alerts::THEME_SOUND).trim().to_string(),
         volume: req
             .str_or("volume", "")
             .trim()
@@ -669,6 +729,10 @@ fn overview(
         ("version", json::str(env!("CARGO_PKG_VERSION"))),
         ("twitch_shared_chat", Value::Bool(s.twitch_shared_chat)),
         (
+            "twitch_quiet_elsewhere",
+            Value::Bool(s.twitch_quiet_elsewhere),
+        ),
+        (
             "values",
             Value::Arr(s.user_values.iter().map(UserValue::to_json).collect()),
         ),
@@ -680,6 +744,18 @@ fn overview(
                 &handle.twitch.main_user_id(),
                 &s.destinations,
             )),
+        ),
+        // Whether steps leave the logged-in channel alone right now. Not with
+        // a destination that may reach it too (see `streamed_channels`).
+        (
+            "twitch_quiet_now",
+            Value::Bool(
+                s.twitch_quiet_elsewhere
+                    && is_elsewhere(
+                        &handle.twitch.main_user_id(),
+                        &streamed_channels(&s.destinations),
+                    ),
+            ),
         ),
         // False on another device while the dashboard has no password:
         // Run a program and Write a file are locked there (see `route`).
@@ -789,7 +865,22 @@ fn save(
     let missing = problems.incomplete;
     // Undoing a delete puts it back where it was.
     let restore_at = req.get("at").and_then(Value::as_f64).map(|n| n as usize);
+    // Its key on the phone deck, when its editor put one there or took it off.
+    let asked_key = req.str_or("deck", "").to_string();
     let reply = update(settings, cfg_path, move |s| {
+        let before = s.integrations.iter().find(|i| i.id == integration.id);
+        let change = match asked_key.as_str() {
+            "put" if integration.has_key_trigger() => Some(KeyChange::Put),
+            "remove" => Some(KeyChange::Remove),
+            _ => before
+                .filter(|i| i.name != integration.name)
+                .map(|i| KeyChange::Rename(&i.name)),
+        };
+        let has_deck = !s.phone_deck.is_empty();
+        if let Some(change) = change.filter(|c| has_deck || matches!(c, KeyChange::Put)) {
+            let (id, name) = (&integration.id, &integration.name);
+            s.phone_deck = with_key(&s.phone_deck, id, name, change, &mut new_tile_id)?;
+        }
         match s.integrations.iter().position(|i| i.id == integration.id) {
             Some(at) => s.integrations[at] = integration,
             None if s.integrations.len() >= MAX_INTEGRATIONS => {
@@ -882,6 +973,11 @@ pub fn unknown_vars(integration: &Integration) -> Vec<String> {
                 "" => "reply.".to_string(),
                 name => format!("{name}."),
             }),
+            StepKind::Vote => prefixes.push(match s.param("save_as").trim() {
+                "" => "vote.".to_string(),
+                name => format!("{name}."),
+            }),
+            StepKind::ChatLook if s.param("action") == "viewer" => known.push("look".to_string()),
             StepKind::EditText => known.push(match s.param("save_as").trim() {
                 "" => "text".to_string(),
                 name => name.to_string(),
@@ -971,19 +1067,39 @@ fn shortcut_taken(integration: &Integration, s: &Settings) -> Option<String> {
     })
 }
 
+/// Whether two chat triggers listen in the same chat: each lists platforms
+/// or channels (see `model::Trigger`), none for every chat.
+fn share_a_chat(a: &[String], b: &[String]) -> bool {
+    let is_same = |x: &String, y: &String| {
+        x == y
+            || match (x.split_once(':'), y.split_once(':')) {
+                (Some((platform, _)), None) => platform == y,
+                (None, Some((platform, _))) => platform == x,
+                _ => false,
+            }
+    };
+    a.is_empty() || b.is_empty() || a.iter().any(|x| b.iter().any(|y| is_same(x, y)))
+}
+
 /// A chat command or alias `integration` answers that another switched-on
-/// integration answers too: the engine runs every match, so one `!delay`
-/// would get two replies. Whether `integration` itself is on is the
+/// integration answers in the same chat: the engine runs every match, so one
+/// `!delay` would get two replies. Whether `integration` itself is on is the
 /// caller's question.
 fn command_taken(integration: &Integration, s: &Settings) -> Option<String> {
-    fn commands(i: &Integration) -> impl Iterator<Item = &String> {
+    fn commands(i: &Integration) -> impl Iterator<Item = (&String, &[String])> {
         i.handlers
             .iter()
             .filter(|h| h.enabled)
             .filter_map(|h| match &h.trigger {
                 Trigger::ChatCommand {
-                    command, aliases, ..
-                } => Some(std::iter::once(command).chain(aliases)),
+                    command,
+                    aliases,
+                    platforms,
+                    ..
+                } => {
+                    let words = std::iter::once(command).chain(aliases);
+                    Some(words.map(|w| (w, platforms.as_slice())))
+                }
                 _ => None,
             })
             .flatten()
@@ -992,7 +1108,10 @@ fn command_taken(integration: &Integration, s: &Settings) -> Option<String> {
         .iter()
         .filter(|other| other.enabled && other.id != integration.id)
         .find_map(|other| {
-            let word = commands(integration).find(|w| commands(other).any(|o| o == *w))?;
+            let clashes = |(word, chats): &(&String, &[String])| {
+                commands(other).any(|(o, theirs)| o == *word && share_a_chat(chats, theirs))
+            };
+            let (word, _) = commands(integration).find(clashes)?;
             Some(format!(
                 "\"{}\" already answers {word}; change the command, or switch that one off",
                 other.name
@@ -1000,7 +1119,6 @@ fn command_taken(integration: &Integration, s: &Settings) -> Option<String> {
         })
 }
 
-/// Every Discord step must point at a connection that exists.
 /// Whether every enabled Twitch destination streams to a channel other
 /// than `user_id`'s. The channel comes from the id Twitch puts in a stream
 /// key (`live_<id>_…`); keys in another shape say nothing either way.
@@ -1013,12 +1131,7 @@ fn streams_to_other_channel(user_id: &str, destinations: &[crate::config::Destin
     !user_id.is_empty() && !channels.is_empty() && !channels.contains(&user_id)
 }
 
-/// The channel id in a Twitch stream key, `live_<digits>_<secret>`.
-fn key_channel(key: &str) -> Option<&str> {
-    let (id, _) = key.trim().strip_prefix("live_")?.split_once('_')?;
-    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
-}
-
+/// Every Discord step must point at a connection that exists.
 fn check_connections(integration: &Integration, s: &Settings) -> Result<(), String> {
     let mut gone = false;
     for h in &integration.handlers {
@@ -1518,17 +1631,15 @@ fn import(
                 ])
             })
             .collect();
+        let s = settings.borrow();
         return ok(json::obj([
             ("ok", Value::Bool(true)),
             ("name", json::str(&parsed.name)),
             ("items", Value::Arr(items)),
             ("uses_discord", Value::Bool(parsed.uses_discord())),
             ("local_effects", Value::Bool(parsed.has_local_effects())),
-            ("values", shared_values_review(&parsed, &settings.borrow())),
-            (
-                "alerts",
-                shared_alerts_review(&parsed, &settings.borrow().alerts_look),
-            ),
+            ("values", shared_values_review(&parsed, &s)),
+            ("alerts", shared_alerts_review(&parsed, &s.alerts_look)),
         ]));
     }
     if parsed.has_local_effects() && !local_steps_allowed {
@@ -1677,7 +1788,9 @@ fn save_goals(
         return saved;
     }
     // The engine hears of it a moment later; the answer shows it now.
-    handle.goals.configure(&goals, &timers);
+    handle
+        .goals
+        .configure(&goals, &timers, super::twitch::unix_ms());
     goals_reply(handle)
 }
 
@@ -1867,6 +1980,12 @@ fn effect_review(i: &Integration) -> Vec<Value> {
             StepKind::Overlay => add("info", "Shows an alert on stream"),
             StepKind::Dock => add("info", "Lists events in your OBS dock"),
             StepKind::DeckKey => add("info", "Lights its phone deck keys"),
+            StepKind::Pin => add("info", "Pins a line on your dock and phone deck"),
+            StepKind::ChatLook if s.param("action") == "viewer" => {
+                add("info", "Lets viewers change how their own messages look")
+            }
+            StepKind::ChatLook => add("info", "Changes how your chat overlay looks for a while"),
+            StepKind::Vote => add("info", "Asks your chat to vote"),
             _ => {}
         });
     }
@@ -2095,6 +2214,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         };
         let mut list = vec![twitch("live_222_x", true)];
         assert!(streams_to_other_channel("111", &list));
@@ -2112,6 +2232,26 @@ mod tests {
             !streams_to_other_channel("111", &off),
             "only enabled ones count"
         );
+
+        // Which channels the stream reaches, for the steps that keep quiet:
+        // none are named once any destination can't say.
+        assert_eq!(streamed_channels(&list), ["222", "111"]);
+        assert!(!is_elsewhere("111", &streamed_channels(&list)));
+        assert!(is_elsewhere("333", &streamed_channels(&list)));
+        assert!(!is_elsewhere("", &streamed_channels(&list)), "logged out");
+        assert!(streamed_channels(&off).is_empty());
+        let mut kick = twitch("sk_1", true);
+        kick.platform = "kick".into();
+        list.push(kick);
+        assert_eq!(streamed_channels(&list), ["222", "111"], "never Twitch");
+        let mut restream = twitch("re_1", true);
+        restream.platform = "restream".into();
+        for unknown in [twitch("odd-key", true), restream] {
+            let mut list = list.clone();
+            list.push(unknown);
+            assert!(streamed_channels(&list).is_empty());
+            assert!(!is_elsewhere("333", &streamed_channels(&list)));
+        }
     }
 
     #[test]
@@ -2331,6 +2471,15 @@ mod tests {
     }
 
     #[test]
+    fn a_test_alert_plays_the_designs_sound_unless_the_alert_says_otherwise() {
+        let sound_of = |body: &str| test_card(&json::parse(body).unwrap()).sound;
+        assert_eq!(sound_of("{}"), alerts::THEME_SOUND);
+        assert_eq!(sound_of(r#"{"title":"Hi"}"#), alerts::THEME_SOUND);
+        assert_eq!(sound_of(r#"{"title":"Hi","sound":"zap"}"#), "zap");
+        assert_eq!(sound_of(r#"{"title":"Hi","sound":""}"#), "");
+    }
+
+    #[test]
     fn summaries_name_the_triggers() {
         // The step count is the preset's own business: only its shape here.
         let i = presets::build("mod_controls", "m".into(), "").unwrap();
@@ -2402,6 +2551,30 @@ mod tests {
         let reply = save(&alias.to_json(), &settings, &cfg, true);
         assert!(reply.2.contains(r#""drafted":false"#), "{}", reply.2);
         assert!(stored(&settings, "second").unwrap().enabled);
+
+        // The same command in another chat is no clash.
+        let within = |chats: &[&str]| {
+            let mut i = presets::build("delay_command", "there".into(), "").unwrap();
+            if let Trigger::ChatCommand { platforms, .. } = &mut i.handlers[0].trigger {
+                *platforms = chats.iter().map(|c| c.to_string()).collect();
+            }
+            i
+        };
+        settings.send_modify(|s| s.integrations = vec![within(&["twitch:luna", "kick"])]);
+        for (chats, clashes) in [
+            (&["twitch:"][..], false),
+            (&["twitch:", "youtube"], false),
+            (&["twitch:luna"], true),
+            (&["twitch"], true),
+            (&["kick:night"], true),
+            (&[], true),
+        ] {
+            let mut other = within(chats);
+            other.id = "other".into();
+            let taken = command_taken(&other, &settings.borrow());
+            assert_eq!(taken.is_some(), clashes, "{chats:?}");
+        }
+        settings.send_modify(|s| s.integrations = vec![first.clone(), alias.clone()]);
 
         // A switched-off one is no clash, and one integration never clashes
         // with itself.

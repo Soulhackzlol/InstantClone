@@ -23,13 +23,16 @@ mod pixel_font;
 mod png;
 mod raster;
 mod residual;
+mod shelf;
 mod soft_themes;
 mod themes;
 
 pub use encoder::StreamShape;
 pub use raster::Rgb;
+pub use shelf::ShelvedLoop;
 
 use crate::crash_protection::CrashProtection;
+use encoder::Shown;
 use raster::Canvas;
 use std::fmt;
 use themes::ScreenStyle;
@@ -262,15 +265,16 @@ fn encode_interval(
     codec: SlateCodec,
     plan: IntervalPlan,
 ) -> Interval {
-    let render = |index: usize| {
-        let mut canvas = Canvas::new(shape.width, shape.height, style.background);
+    let draw = |canvas: &mut Canvas, index: usize| {
         let phase = (plan.first_frame + index) as f32 / plan.loop_frames as f32;
-        themes::draw(&mut canvas, style, phase);
-        canvas
+        themes::draw(canvas, style, phase);
     };
-    let mut source_canvas = render(0);
-    let mut source = source_canvas.to_yuv420_padded(codec.block_size());
-    let (keyframes, mut shown) = match codec {
+    // Two canvases, this picture's and the last one's, taking turns.
+    let blank = || Canvas::new(shape.width, shape.height, style.background);
+    let (mut last_canvas, mut canvas) = (blank(), blank());
+    draw(&mut last_canvas, 0);
+    let mut source = last_canvas.to_yuv420_padded(codec.block_size());
+    let (keyframes, shown) = match codec {
         SlateCodec::H264 => {
             let sets = encoder::parameter_sets(shape);
             let ([first, second], shown) = encoder::encode_idr_pair(&source, plan.tolerance);
@@ -284,21 +288,32 @@ fn encode_interval(
             ([keyframe.clone(), keyframe], idr.shown)
         }
     };
+    let mut shown = Shown::new(shown);
     let mut deltas = Vec::with_capacity(plan.frames - 1);
     for index in 1..plan.frames {
-        let canvas = render(index);
+        canvas.clear(style.background);
+        draw(&mut canvas, index);
         // Only the animated rows change between frames.
-        let frame = canvas.to_yuv420_after(&source_canvas, &source);
-        let frame_num = index as u32;
-        let coded = match codec {
-            SlateCodec::H264 => encoder::encode_p_within(&frame, &shown, frame_num, plan.tolerance),
-            SlateCodec::Hevc => hevc::encode_p_within(&frame, &shown, frame_num, plan.tolerance),
-        };
-        deltas.push(bitstream::length_prefixed(&[&coded.nal]));
-        shown = coded.shown;
-        (source_canvas, source) = (canvas, frame);
+        canvas.update_yuv420(&last_canvas, &mut source);
+        let nal = encode_p(codec, &source, &mut shown, index as u32, plan.tolerance);
+        deltas.push(bitstream::length_prefixed(&[&nal]));
+        std::mem::swap(&mut last_canvas, &mut canvas);
     }
     Interval { keyframes, deltas }
+}
+
+/// The P picture `index` pictures after the keyframe, in `codec`.
+fn encode_p(
+    codec: SlateCodec,
+    frame: &raster::YuvFrame,
+    shown: &mut Shown,
+    index: u32,
+    tolerance: u8,
+) -> Vec<u8> {
+    match codec {
+        SlateCodec::H264 => encoder::encode_p_within(frame, shown, index, tolerance),
+        SlateCodec::Hevc => hevc::encode_p_within(frame, &mut shown.now, index, tolerance),
+    }
 }
 
 /// A legacy FLV H.264 sequence-header tag describing a `width` x `height`
@@ -1054,7 +1069,7 @@ mod tests {
             };
             let what = format!("{codec:?} {width}x{height} within {tolerance}");
             let first = soft_test_frame(width, height, 0);
-            let (keyframe, mut shown) = match codec {
+            let (keyframe, shown) = match codec {
                 SlateCodec::H264 => {
                     let sets = encoder::parameter_sets(shape);
                     let idr = encoder::encode_idr_within(&first, 0, tolerance);
@@ -1074,23 +1089,16 @@ mod tests {
             );
             let mut samples = vec![keyframe];
             let mut expected = frame_bytes(&shown);
+            let mut shown = Shown::new(shown);
             for time in 1..8 {
                 let frame = soft_test_frame(width, height, time);
-                let coded = match codec {
-                    SlateCodec::H264 => {
-                        encoder::encode_p_within(&frame, &shown, time as u32, tolerance)
-                    }
-                    SlateCodec::Hevc => {
-                        hevc::encode_p_within(&frame, &shown, time as u32, tolerance)
-                    }
-                };
+                let nal = encode_p(codec, &frame, &mut shown, time as u32, tolerance);
                 assert!(
-                    worst_difference(&frame, &coded.shown) <= tolerance,
+                    worst_difference(&frame, &shown.now) <= tolerance,
                     "{what}: picture {time}"
                 );
-                samples.push(bitstream::length_prefixed(&[&coded.nal]));
-                expected.extend(frame_bytes(&coded.shown));
-                shown = coded.shown;
+                samples.push(bitstream::length_prefixed(&[&nal]));
+                expected.extend(frame_bytes(&shown.now));
             }
             let stream = annex_b_samples(samples.iter());
             let decoded = decode_with_ffmpeg(&stream, shape.fps, codec, SlateTheme::Whisper);

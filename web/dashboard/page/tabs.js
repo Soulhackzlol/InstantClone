@@ -15,9 +15,14 @@ function showTab(name){
   if (name !== 'overlay'){
     const m = $('ov-studio');
     if (m && !m.hidden && window.ICOverlay && Studio.isDirty && Studio.isDirty()){
-      if (!confirm('You have unsaved overlay changes. Leave the Studio and discard them?')) return;
+      Studio.canLeave().then(ok => { if (ok) showTab(name); });
+      return;
     }
   }
+  // The settings form waits for Save: leaving it says so, and offers it.
+  const leaving = document.querySelector('.tab.on');
+  if (name !== 'system' && leaving && leaving.dataset.tab === 'system' && settingsDirty())
+    toast('Settings not saved yet', 'info', 8000, {label: 'Save', run: async () => { if (!await saveSettings()) showTab('system'); }});
   // Direction of travel across the tab strip, so the pane slides in from the
   // side you moved toward. -1 (unseen) on first switch => no slide, just fade.
   const tabEls = $$('.tab');
@@ -33,6 +38,8 @@ function showTab(name){
   const reduceMo = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cardH0 = (card && !reduceMo) ? card.offsetHeight : null;
 
+  // Another tab starts at its top, not where the last one was scrolled to.
+  if (card && incoming && incoming.hidden) card.scrollTop = 0;
   $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
   $$('.tab-pane').forEach(p => p.hidden = p.dataset.pane !== name);
   moveTabInd();
@@ -45,19 +52,22 @@ function showTab(name){
   }
   if (name === 'obs') showObsTab();
   if (name === 'logs') pollLogs();
+  if (name === 'system') midiWatch();
   // Opening Stats: where the counters are now, with no count up to them.
   if (name === 'stats' && lastState){ numState.clear(); paintStats(lastState); }
   if (window.Integrations){ if (name === 'integrations') Integrations.show(); else Integrations.hide(); }
   if (name === 'overlay') overlaySubShown(overlaySub());
   // The Studio modal lives on <body>, so close it when leaving the tab.
   else {
-    const m = $('ov-studio'); if (m) m.hidden = true;
+    const m = $('ov-studio'); if (m){ m.hidden = true; blockPage(); }
+    ChatPage.hide();
     if (window.Integrations) Integrations.stage(null);
   }
   // Sub-tab indicators only have a real width after the pane unhides,
   // so reposition any sub-tab indicator inside the freshly shown pane.
   const pane = document.querySelector(`.tab-pane[data-pane="${name}"]`);
   if (pane){ moveSubTabInd(pane); reserveCopyButtons(pane); }
+  setClass(card, 'has-strip', !!pane && !!pane.querySelector('.section-tabs'));
   fitPaneCard();
   if (name !== 'system') staggerIn(pane);
   // Run the open sub-tab's hooks (VOD callout, update check), which a
@@ -70,11 +80,9 @@ function showTab(name){
   // tween heads for the height the pane really has.
   if (card && cardH0 != null) morphCardHeight(card, cardH0);
 }
-function moveTabInd(){
+function moveTabInd(glide = true){
   const cur = document.querySelector('.tab.on'); if (!cur) return;
-  const ind = $('tab-ind');
-  ind.style.left = cur.offsetLeft + 'px';
-  ind.style.width = cur.offsetWidth + 'px';
+  moveIndicator($('tab-ind'), cur, glide);
   centerInStrip(cur);
 }
 // A strip of tabs too wide for a phone scrolls sideways: the picked tab
@@ -100,7 +108,7 @@ document.querySelectorAll('.tabs, .sub-tabs, .ic-header-right').forEach(strip =>
 $$('.tab').forEach(t => t.addEventListener('click', () => {
   if (!t.classList.contains('on')) showTab(t.dataset.tab);
 }));
-window.addEventListener('resize', moveTabInd);
+window.addEventListener('resize', () => moveTabInd(false));
 
 // - Warm-up: each tab laid out once before its first click -----------------
 // A pane never shown before lays its text out for the first time when its

@@ -4,7 +4,7 @@
     <div class="tab-head" style="align-items:flex-start">
       <div>
         <div class="tab-title">Overlay</div>
-        <div class="tab-sub">Everything viewers see, by what it shows: your delay, alerts, goals and timers, and anything else. Each one is a browser source in OBS.</div>
+        <div class="tab-sub">Everything viewers see, by what it shows: your delay, alerts, chat, goals and timers, and anything else. Each one is a browser source in OBS.</div>
       </div>
       <!-- What can be added depends on the page showing (overlaySubShown). -->
       <div class="ov-head-acts" data-ovact="delay">
@@ -17,6 +17,11 @@
         <button class="ic-btn dest-add-btn" data-st="newOverlay" data-st-args="[&quot;alerts&quot;]">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           <span>New design</span></button>
+      </div>
+      <div class="ov-head-acts" data-ovact="chat" hidden>
+        <button class="ic-btn dest-add-btn" onclick="ChatPage.create()" title="Your chat, the message you pick and chat votes, ready to style">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>New chat overlay</span></button>
       </div>
       <div class="ov-head-acts" data-ovact="goals" hidden>
         <button class="ic-btn ic-btn-ghost" onclick="Integrations.newTracker('timer')">New timer</button>
@@ -40,6 +45,9 @@
       <button class="sub-tab" data-subtab="alerts" role="tab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 4 1 5 2 6H4c1-1 2-2 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
         <span>Alerts</span></button>
+      <button class="sub-tab" data-subtab="chat" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11h-8l-4.5 4V16H4z"/></svg>
+        <span>Chat</span></button>
       <button class="sub-tab" data-subtab="goals" role="tab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
         <span>Goals and timers</span></button>
@@ -63,9 +71,9 @@
             <span class="ph-cap" id="ovg-phase"></span>
             <div class="st-simbar ovg-viewend" id="ovg-simbar" role="group" aria-label="The delay state the preview plays">
               <button class="st-auto on" data-psim="auto" data-st="previewSim" data-st-args="[&quot;auto&quot;]" title="Auto-cycle the delay states"><span class="ic"></span> Auto</button>
-              <button class="st-sim" data-psim="idle" data-st="previewSim" data-st-args="[&quot;idle&quot;]">Idle</button>
+              <button class="st-sim" data-psim="idle" data-st="previewSim" data-st-args="[&quot;idle&quot;]">Live</button>
               <button class="st-sim" data-psim="preparing" data-st="previewSim" data-st-args="[&quot;preparing&quot;]">Arming</button>
-              <button class="st-sim" data-psim="ready" data-st="previewSim" data-st-args="[&quot;ready&quot;]">Ready</button>
+              <button class="st-sim" data-psim="ready" data-st="previewSim" data-st-args="[&quot;ready&quot;]">Armed</button>
               <button class="st-sim" data-psim="active" data-st="previewSim" data-st-args="[&quot;active&quot;]">Active</button>
               <button class="st-sim" data-psim="error" data-st="previewSim" data-st-args="[&quot;error&quot;]">Error</button>
             </div>
@@ -81,7 +89,7 @@
         <aside class="overlay-section ovg-detail">
           <div class="ovg-detail-head">
             <span class="ovg-ic" id="ovg-ic"></span>
-            <div class="ovg-detail-id"><div class="ovg-title" id="ovg-name"></div><div class="ovg-kind" id="ovg-kind"></div></div>
+            <div class="ovg-detail-id"><div class="ovg-title" id="ovg-name" spellcheck="false"></div><div class="ovg-kind" id="ovg-kind" role="status"></div></div>
           </div>
           <div class="ovg-primary" id="ovg-primary"></div>
           <div class="ovg-urlbox" id="ovg-urlbox">
@@ -98,24 +106,27 @@
 
       <details class="overlay-section ovg-folder" data-only="custom">
         <summary>Overlays folder</summary>
-        <div class="tab-sub">Drop your own <code class="mono">.html</code> files here and they appear on this page. <span id="ov-dir-display" hidden></span></div>
+        <div class="tab-sub">Drop your own <code class="mono">.html</code> files here and they appear on this page.</div>
         <div class="ov-dir-row">
-          <input id="s-ovdir" class="ic-input mono" placeholder="overlays/">
+          <div class="path-field"><input id="s-ovdir" aria-label="Overlays folder" class="ic-input mono" placeholder="overlays/"><button type="button" class="ic-input mono path-short" title="Click to see and change the full path" onclick="uncoverPath(this)" hidden></button></div>
           <button class="ic-btn ic-btn-primary" id="ov-dir-save" onclick="saveOverlaysDir(this)">Save</button>
           <button class="ic-btn ic-btn-ghost" onclick="reveal('overlays')">Open</button>
         </div>
       </details>
       <div class="muted og-note" data-only="delay">To control the delay from inside OBS, the control dock is on the <a href="#" onclick="showTab('obs');return false">OBS tab</a>.</div>
+      <div class="muted og-note" data-only="chat">What it shows comes from the chats you connect in <a href="#" onclick="openChatsSetup();return false">Integrations</a>. Looks that change by themselves, for a raid or a vote, are set there too.</div>
       <div class="muted og-note" data-only="alerts">Which design each alert plays is picked in <a href="#" onclick="showTab('integrations');return false">Integrations</a>: open the alert, then its <b>Design</b>.</div>
     </div>
     </div>
+    <!-- Chat: the gallery too. Its editor opens over the dashboard (chat-page.js). -->
+    <div class="sub-pane" data-subpane="chat" data-title="Chat overlay" data-find="multichat messages votes featured message" hidden><div id="ov-chats" class="ov-stage"></div></div>
     <div class="sub-pane" data-subpane="custom" hidden></div>
 
     <!-- Alerts: integrations.js draws the bar for the alerts page in OBS, and
          the gallery above comes in under it, listing the alert designs. Goals
          and timers: integrations.js draws it all (its Stage). -->
-    <div class="sub-pane" data-subpane="alerts" hidden><div id="ov-alerts" class="ov-stage"></div></div>
-    <div class="sub-pane" data-subpane="goals" hidden><div id="ov-goals" class="ov-stage"></div></div>
+    <div class="sub-pane" data-subpane="alerts" data-title="Alerts on stream" data-find="follows subs bits raids sound design test" hidden><div id="ov-alerts" class="ov-stage"></div></div>
+    <div class="sub-pane" data-subpane="goals" data-title="Goals and timers" data-find="sub goal follower bar subathon countdown" hidden><div id="ov-goals" class="ov-stage"></div></div>
   </div>
 
   <!-- ===== STUDIO: floating editor modal (opened on demand) ===== -->

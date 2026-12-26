@@ -159,7 +159,7 @@ async fn serve(
         sock.write_all(r.as_bytes()).await?;
         return Ok(());
     }
-    if !allow_csrf(method, &origin, &host) {
+    if !allow_csrf(method, path, &origin, &host) {
         let body = r#"{"ok":false,"error":"cross-origin POSTs are blocked (CSRF guard)"}"#;
         let r = format!(
             "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\n\
@@ -277,12 +277,14 @@ async fn serve(
         && (bare_path == "/overlay-runtime.js"
             || bare_path == "/dock.js"
             || bare_path == "/integrations.js"
-            || bare_path == "/studio.js")
+            || bare_path == "/studio.js"
+            || bare_path == "/chat-overlay.js")
     {
         let blob: &'static [u8] = match bare_path {
             "/dock.js" => DOCK_JS,
             "/integrations.js" => INTEGRATIONS_JS,
             "/studio.js" => STUDIO_JS,
+            "/chat-overlay.js" => CHAT_OVERLAY_JS,
             _ => OVERLAY_RUNTIME_JS,
         };
         let r = format!(
@@ -294,6 +296,16 @@ async fn serve(
         sock.write_all(r.as_bytes()).await?;
         sock.write_all(blob).await?;
         return Ok(());
+    }
+
+    if method == "GET" && bare_path == "/chat-overlay.css" {
+        let css = "text/css; charset=utf-8";
+        return write_page(&mut sock, css, CHAT_OVERLAY_CSS).await;
+    }
+    // The chat overlay's editor, which the dashboard shows in a frame.
+    if method == "GET" && bare_path == "/chat-editor" {
+        let html = "text/html; charset=utf-8";
+        return write_page(&mut sock, html, CHAT_EDITOR_HTML).await;
     }
 
     // The pages' strings: English needs none, so its file is the bare
@@ -339,7 +351,10 @@ async fn serve(
     // changed. Clients fall back to `GET /state` polling if EventSource
     // is unavailable or the connection drops.
     if method == "GET" && bare_path == "/events" {
-        return handle_sse(sock, ctrl, settings, sysstat, Feed::Dashboard).await;
+        let feed = Feed::Dashboard {
+            to_other_site: is_other_site(head_str),
+        };
+        return handle_sse(sock, ctrl, settings, sysstat, feed).await;
     }
     // The chat dock, popout and on-stream chat: each line the moment it is
     // heard, on one held connection.
@@ -363,6 +378,17 @@ async fn serve(
     // its own rather than a share of the dashboard's.
     if method == "GET" && bare_path == "/overlay-events" {
         return handle_sse(sock, ctrl, settings, sysstat, Feed::Overlay).await;
+    }
+    // Chat, the featured message and the vote, for an overlay's own layers.
+    if method == "GET" && bare_path == "/overlay-chat-events" {
+        let key = query_param(path, "key").unwrap_or_default();
+        if !crate::crypto::constant_time_eq(key.as_bytes(), chat_key().as_bytes()) {
+            // Readable, so a page from before a restart knows to load again.
+            let body = r#"{"ok":false,"error":"only InstantClone's own overlays read this"}"#;
+            let any = "Access-Control-Allow-Origin: *\r\n";
+            return write_simple(&mut sock, "403 Forbidden", "application/json", body, any).await;
+        }
+        return handle_overlay_chat_sse(sock, ctrl, path, head_str).await;
     }
     // A sound or picture uploaded for alerts.
     if method == "GET" {
@@ -494,6 +520,8 @@ async fn serve(
         is_admin,
         local_steps_allowed,
         from_this_pc: from_this_pc(&peer_ip, head_str),
+        is_other_site: is_other_site(head_str),
+        may_be_rebound: may_be_rebound(&settings.borrow(), head_str),
     };
     let (status, ctype, payload) = route(
         method, path, body, &ctrl, &settings, &cfg_path, &sysstat, caller,
@@ -507,8 +535,8 @@ async fn serve(
     // overlays and widgets loaded from other origins can still read state.
     // Everything else (config, destinations, integrations, logs) gets none,
     // or any website could read stream keys and webhooks from a dashboard
-    // without a password. POSTs get none either.
-    let acao = if method == "GET" && readable_cross_origin(bare_path) {
+    // without a password. POSTs get none either, except a hook's.
+    let acao = if readable_by_any_site(method, bare_path, &payload) {
         "Access-Control-Allow-Origin: *\r\n"
     } else {
         ""
@@ -541,7 +569,8 @@ async fn serve(
 /// `delay` (ms) writes out `{delay}` in the words. Answers the content
 /// type with the bytes, or None for a video a newer request from the same
 /// editor (`slot`) replaced before it was encoded (see `PreviewQueue`).
-/// `is_live`: a stream is on, so a video encodes on one thread.
+/// `is_live`: a stream is on, so a video encodes on one thread; `calm=yes`
+/// asks for that too, for one nobody waits on.
 fn crash_protection_preview(
     query: &str,
     saved: &crate::crash_protection::CrashProtection,
@@ -582,7 +611,8 @@ fn crash_protection_preview(
     if form.get("format").map(String::as_str) == Some("mp4") {
         let ticket = PREVIEWS.ticket(form.get("slot").map(String::as_str));
         let _turn = PREVIEWS.turn(ticket)?;
-        if let Some(video) = crate::slate::preview_mp4(&settings, width, height, is_live) {
+        let is_quiet = is_live || form.get("calm").map(String::as_str) == Some("yes");
+        if let Some(video) = crate::slate::preview_mp4(&settings, width, height, is_quiet) {
             return Some(("video/mp4", video));
         }
     }
@@ -851,9 +881,8 @@ async fn auth_gate(
     // reached by an IP or localhost. A password closes this on its own (the
     // session cookie never belongs to the attacker's origin), so names stay
     // allowed then, for reverse proxies and LAN host names.
-    if settings.borrow().dashboard_password_hash.is_empty()
-        && classify_access(method, bare_path) != Access::Public
-        && !host_is_address(&parse_origin_host(head_str).1)
+    if classify_access(method, bare_path) != Access::Public
+        && may_be_rebound(&settings.borrow(), head_str)
     {
         write_simple(
             sock,
@@ -919,7 +948,7 @@ async fn auth_gate(
             .await?;
             return Ok(AuthDecision::Handled);
         }
-        {
+        let saved = {
             let _wl = settings_write_guard();
             let mut ns = settings.borrow().clone();
             ns.dashboard_password_hash = hash;
@@ -927,8 +956,11 @@ async fn auth_gate(
                 ns.dock_token = crate::crypto::random_token();
             }
             crate::phone::forget_all_phones(&mut ns);
-            let _ = ns.save(cfg_path);
-            let _ = settings.send(ns);
+            save_settings(ns, settings, cfg_path)
+        };
+        if let Err((status, ctype, body)) = saved {
+            write_simple(sock, status, ctype, &body, "").await?;
+            return Ok(AuthDecision::Handled);
         }
         // Every prior session dies; issue a fresh one for whoever set it.
         auth.revoke_all();
@@ -952,14 +984,17 @@ async fn auth_gate(
             write_simple(sock, "200 OK", "application/json", r#"{"ok":true}"#, "").await?;
             return Ok(AuthDecision::Handled);
         }
-        {
+        let saved = {
             let _wl = settings_write_guard();
             let mut ns = settings.borrow().clone();
             ns.dashboard_password_hash.clear();
             ns.dock_token.clear();
             crate::phone::forget_all_phones(&mut ns);
-            let _ = ns.save(cfg_path);
-            let _ = settings.send(ns);
+            save_settings(ns, settings, cfg_path)
+        };
+        if let Err((status, ctype, body)) = saved {
+            write_simple(sock, status, ctype, &body, "").await?;
+            return Ok(AuthDecision::Handled);
         }
         auth.revoke_all();
         crate::phone::sign_out_all();
@@ -984,13 +1019,16 @@ async fn auth_gate(
             return Ok(AuthDecision::Handled);
         }
         let new_token;
-        {
+        let saved = {
             let _wl = settings_write_guard();
             let mut ns = settings.borrow().clone();
             ns.dock_token = crate::crypto::random_token();
             new_token = ns.dock_token.clone();
-            let _ = ns.save(cfg_path);
-            let _ = settings.send(ns);
+            save_settings(ns, settings, cfg_path)
+        };
+        if let Err((status, ctype, body)) = saved {
+            write_simple(sock, status, ctype, &body, "").await?;
+            return Ok(AuthDecision::Handled);
         }
         let msg = format!(r#"{{"ok":true,"dock_token":"{}"}}"#, new_token);
         write_simple(sock, "200 OK", "application/json", &msg, "").await?;
@@ -1013,6 +1051,11 @@ struct RouteCaller {
     /// The request comes from a browser on this PC (see `from_this_pc`), so
     /// a file opened here opens on the screen of whoever asked.
     from_this_pc: bool,
+    /// A page of another origin is asking (see `is_other_site`).
+    is_other_site: bool,
+    /// The app was reached by a name that could be anyone's (see
+    /// `may_be_rebound`).
+    may_be_rebound: bool,
 }
 
 // The central request dispatcher genuinely needs all of these: the request
@@ -1038,7 +1081,9 @@ async fn route(
     // Pluggable overlays: any GET /overlay/<filename> reads from disk.
     if method == "GET" && bare_path.starts_with("/overlay/") {
         let name = overlay_file_name(&bare_path["/overlay/".len()..]);
-        return serve_overlay_file(&name, settings);
+        let (status, ctype, page) = serve_overlay_file(&name, settings);
+        let page = overlay_page(page, query, !caller.may_be_rebound);
+        return (status, ctype, page);
     }
     // Overlay Studio writes: POST /overlays/<slug> saves a baked overlay,
     // POST /overlays/<slug>/delete removes it. The slug is restricted to a
@@ -1115,7 +1160,7 @@ async fn route(
             (
                 "200 OK",
                 "application/json",
-                state_json(ctrl, settings, sysstat),
+                state_json_for(ctrl, settings, sysstat, caller.is_other_site),
             )
         }
         ("GET", "/overlay-state") => (
@@ -1239,9 +1284,9 @@ async fn route(
             };
             let (launch_ok, launch_msg) =
                 match crate::obs_register::launch_obs_with_eb_config(web_port, &dock_token) {
-                    Ok(exe) => {
+                    Ok(_) => {
                         ctrl.log("[vod-eb setup] launched OBS with --config-url");
-                        (true, format!("OBS launched ({})", exe.display()))
+                        (true, "OBS launched".to_string())
                     }
                     Err(e) => (false, e.to_string()),
                 };
@@ -1275,6 +1320,7 @@ async fn route(
                     "created VOD+EB desktop shortcut: {}",
                     path.display()
                 ));
+                let shown = crate::diagnostics::hide_home(&path.display().to_string());
                 let kind = if path.extension().and_then(|e| e.to_str()) == Some("lnk") {
                     "shortcut"
                 } else {
@@ -1285,7 +1331,7 @@ async fn route(
                     "application/json",
                     format!(
                         r#"{{"ok":true,"path":"{p}","kind":"{k}"}}"#,
-                        p = json_escape(&path.display().to_string()),
+                        p = json_escape(&shown),
                         k = kind,
                     ),
                 )
@@ -1421,6 +1467,8 @@ async fn route(
         ("GET", "/dock/events")
         | ("POST", "/dock/events/replay")
         | ("POST", "/dock/alerts/skip")
+        | ("POST", "/dock/pins/done")
+        | ("POST", "/dock/chat/feature")
         | ("GET", "/dock/deck")
         | ("POST", "/dock/deck/press") => {
             let s = settings.borrow();
@@ -1519,7 +1567,11 @@ async fn route(
 /// port, so it gets a payload that is only the numbers it draws.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Feed {
-    Dashboard,
+    /// `to_other_site` when a page of another origin reads it (see
+    /// `is_other_site`).
+    Dashboard {
+        to_other_site: bool,
+    },
     Overlay,
     /// The integrations' on-stream alerts: only the cards themselves, and
     /// where they go. `in_obs` when OBS's browser source is the one asking.
@@ -1558,7 +1610,7 @@ async fn handle_sse(
         _ => None,
     };
     // A dashboard or dock is open: what changes outside the app is watched.
-    let _watching = matches!(feed, Feed::Dashboard).then(crate::revisions::watching);
+    let _watching = matches!(feed, Feed::Dashboard { .. }).then(crate::revisions::watching);
 
     let mut last_payload = String::new();
     let mut last_send = std::time::Instant::now();
@@ -1567,7 +1619,9 @@ async fn handle_sse(
 
     loop {
         let cur = match feed {
-            Feed::Dashboard => state_json(&ctrl, &settings, &sysstat),
+            Feed::Dashboard { to_other_site } => {
+                state_json_for(&ctrl, &settings, &sysstat, to_other_site)
+            }
             Feed::Overlay => overlay_state_json(&ctrl, &settings),
             Feed::Alerts { .. } => board.as_ref().map_or_else(
                 || r#"{"boot":"","alerts":[]}"#.to_string(),
@@ -1612,7 +1666,9 @@ async fn handle_chat_sse(
     path: &str,
     head: &str,
 ) -> io::Result<()> {
-    use crate::integrations::api::{chat_lines_after, chat_status, CHAT_PAGE_LINES};
+    use crate::integrations::api::{
+        chat_lines_after, chat_removed_after, chat_status, featured, CHAT_PAGE_LINES,
+    };
     let Some(handle) = ctrl.integrations().cloned() else {
         // Not 200, so the page's EventSource stops and asks why.
         let reply =
@@ -1630,21 +1686,41 @@ async fn handle_chat_sse(
         .or_else(|| query_param(path, "after").and_then(|v| v.parse().ok()))
         .unwrap_or(0);
     let mut newest = handle.chat_log.subscribe();
+    // From the start: lines taken down while this page was away go too.
+    let mut heard_removed = 0;
     let mut last_status = String::new();
     let mut last_send = std::time::Instant::now();
     let heartbeat = Duration::from_secs(10);
     loop {
         let (chats, twitch) = chat_status(&handle, &settings.borrow());
-        let status = format!("{}{}", chats.to_json(), twitch.to_json());
+        let featured = featured(&handle);
+        let status = format!(
+            "{}{}{}",
+            chats.to_json(),
+            twitch.to_json(),
+            featured.to_json()
+        );
         let (lines, sent_to) = chat_lines_after(&handle, after, CHAT_PAGE_LINES);
-        let fresh = sent_to != after;
+        let (removed, removed_now) = chat_removed_after(&handle, heard_removed);
+        let fresh = sent_to != after || removed_now != heard_removed;
         if fresh || status != last_status || last_send.elapsed() >= heartbeat {
-            let data = crate::json::obj([("lines", lines), ("chats", chats), ("twitch", twitch)]);
+            // Line numbers start again with the app: a page left open drops
+            // its old lines when this changes.
+            let run = crate::json::Value::Num(f64::from(std::process::id()));
+            let data = crate::json::obj([
+                ("run", run),
+                ("lines", lines),
+                ("removed", removed),
+                ("chats", chats),
+                ("twitch", twitch),
+                ("featured", featured),
+            ]);
             let frame = format!("id: {sent_to}\ndata: {}\n\n", data.to_json());
             if sock.write_all(frame.as_bytes()).await.is_err() {
                 return Ok(()); // the page closed
             }
             after = sent_to;
+            heard_removed = removed_now;
             last_status = status;
             last_send = std::time::Instant::now();
         }
@@ -1654,6 +1730,153 @@ async fn handle_chat_sse(
                     tokio::time::sleep(CHAT_STATUS_EVERY).await;
                 }
             }
+            () = tokio::time::sleep(CHAT_STATUS_EVERY) => {}
+        }
+        if let Some(wait) = CHAT_FRAME_GAP.checked_sub(last_send.elapsed()) {
+            tokio::time::sleep(wait).await;
+        }
+    }
+}
+
+/// Lines an overlay gets when it opens: more than any chat box fits.
+const OVERLAY_CHAT_LINES: usize = 40;
+
+/// What marks a baked chat layer. The feed's address does not: every overlay
+/// carries the same script, chat or not.
+const CHAT_LAYER: &str = " data-chat=\"";
+
+/// What an overlay page shows to read chat: the app writes it into the
+/// pages it serves, new each run. An overlay runs with no origin of its
+/// own, so the feed has to be readable from any, and without a key any
+/// website open on this PC could read the chat and learn whose it is.
+fn chat_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(crate::crypto::random_token)
+}
+
+/// An overlay page with its key in it, when it has chat layers.
+fn with_chat_key(html: String) -> String {
+    if !html.contains(CHAT_LAYER) {
+        return html;
+    }
+    let meta = format!("<head><meta name=\"ic-key\" content=\"{}\">", chat_key());
+    html.replacen("<head>", &meta, 1)
+}
+
+/// What an `/overlay/<name>` address answers with. `?look=1` is the file as
+/// saved, without the chat key a page needs to run: what the dashboard edits,
+/// and what an overlay already on stream reads to take its new look.
+/// Without `may_have_key` it goes without too (see `may_be_rebound`).
+fn overlay_page(html: String, query: &str, may_have_key: bool) -> String {
+    if !may_have_key || query.split('&').any(|pair| pair == "look=1") {
+        return html;
+    }
+    with_chat_key(html)
+}
+
+/// What an overlay's Chat, Featured message and Chat vote layers draw. A
+/// frame goes out when something changed, and a quiet chat costs nothing.
+///
+/// A chat overlay (`web/chat-overlay/`) names itself with `page`, and gets
+/// more: subs, gifts and the like, how often it was saved, and what
+/// integrations change on it (see `chat_look`).
+async fn handle_overlay_chat_sse(
+    mut sock: TcpStream,
+    ctrl: Arc<Controller>,
+    path: &str,
+    head: &str,
+) -> io::Result<()> {
+    let Some(handle) = ctrl.integrations().cloned() else {
+        let reply =
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        return sock.write_all(reply.as_bytes()).await;
+    };
+    let headers = b"HTTP/1.1 200 OK\r\n\
+                    Content-Type: text/event-stream\r\n\
+                    Cache-Control: no-store\r\n\
+                    X-Accel-Buffering: no\r\n\
+                    Access-Control-Allow-Origin: *\r\n\
+                    Connection: keep-alive\r\n\r\n\
+                    retry: 1000\n\n";
+    sock.write_all(headers).await?;
+    let _stage = (query_param(path, "featured").is_some()).then(|| handle.chat_log.stage());
+    let page = query_param(path, "page").filter(|name| valid_slug(name));
+    let extra: Vec<String> = query_param(path, "also")
+        .map(|keys| keys.split(',').map(str::to_string).collect())
+        .unwrap_or_default();
+    let _events = page.as_ref().map(|_| {
+        let wanted = query_param(path, "events").unwrap_or_default();
+        handle.chat_log.watch_events(&wanted)
+    });
+    let looks = &handle.chat_looks;
+    let mut heard_looks = looks.listen();
+    let mut looks_news = looks.subscribe();
+    let mut after = last_event_id(head)
+        .or_else(|| query_param(path, "after").and_then(|id| id.parse().ok()))
+        .unwrap_or(0);
+    let mut heard_removed = 0;
+    let (mut chat, mut votes) = (handle.chat_log.subscribe(), handle.votes.subscribe());
+    let mut last = String::new();
+    let mut last_send = std::time::Instant::now();
+    let heartbeat = Duration::from_secs(10);
+    loop {
+        let now = crate::integrations::twitch::unix_ms();
+        let own_look = page
+            .as_deref()
+            .map(|page| move |viewer: &str| looks.of(viewer, page));
+        let (lines, newest) =
+            handle
+                .chat_log
+                .overlay_after(after, OVERLAY_CHAT_LINES, &extra, own_look);
+        let (removed, removed_now) =
+            crate::integrations::api::chat_removed_after(&handle, heard_removed);
+        let mut rest = vec![
+            ("removed", removed),
+            ("featured", handle.chat_log.featured_json(now)),
+            ("vote", handle.votes.to_json(now)),
+        ];
+        // What happened once, so it is sent once; `rest` is how things are.
+        let mut once = String::new();
+        if let Some(page) = &page {
+            let news = looks.news(page, &mut heard_looks, now);
+            let wears = match news.has_worn() {
+                true => news.wears_json(&handle.chat_log.viewers()),
+                false => crate::json::Value::Null,
+            };
+            for (name, value) in [("cues", &news.cues), ("wears", &wears)] {
+                if value.as_array().is_some_and(|all| !all.is_empty()) {
+                    once += &format!("\"{name}\":{},", value.to_json());
+                }
+            }
+            rest.push(("mood", news.mood));
+            rest.push(("saves", crate::json::Value::Num(overlay_saves(page) as f64)));
+        }
+        let rest = rest.into_iter().map(|(name, v)| (name.to_string(), v));
+        let rest = crate::json::Value::Obj(rest.collect()).to_json();
+        let has_lines = lines.as_array().is_some_and(|l| !l.is_empty());
+        if has_lines || !once.is_empty() || rest != last || last_send.elapsed() >= heartbeat {
+            let frame = format!(
+                "id: {newest}\ndata: {{\"now\":{now},\"lines\":{},{once}{}\n\n",
+                lines.to_json(),
+                &rest[1..]
+            );
+            if sock.write_all(frame.as_bytes()).await.is_err() {
+                return Ok(()); // the overlay closed
+            }
+            last = rest;
+            last_send = std::time::Instant::now();
+        }
+        after = newest;
+        heard_removed = removed_now;
+        tokio::select! {
+            changed = chat.changed() => {
+                if changed.is_err() {
+                    tokio::time::sleep(heartbeat).await;
+                }
+            }
+            _ = votes.changed() => {}
+            _ = looks_news.changed(), if page.is_some() => {}
+            // Something on screen may run out by itself meanwhile.
             () = tokio::time::sleep(CHAT_STATUS_EVERY) => {}
         }
         if let Some(wait) = CHAT_FRAME_GAP.checked_sub(last_send.elapsed()) {
@@ -1757,11 +1980,7 @@ fn hold_json(ctrl: &Controller) -> String {
     match ctrl.hold_status() {
         Some(status) => format!(
             r#"{{"reason":"{}","remaining_ms":{},"total_ms":{}}}"#,
-            match status.reason {
-                crate::crash_hold::HoldReason::Crash => "crash",
-                crate::crash_hold::HoldReason::Freeze => "freeze",
-                crate::crash_hold::HoldReason::Stopped => "stopped",
-            },
+            status.reason.id(),
             status.remaining.as_millis(),
             status.total.as_millis()
         ),
@@ -1789,6 +2008,17 @@ fn state_json(
     ctrl: &Controller,
     settings: &Arc<watch::Sender<Settings>>,
     sysstat: &Arc<SysStat>,
+) -> String {
+    state_json_for(ctrl, settings, sysstat, false)
+}
+
+/// The state. Any website may read it, for widgets, so one gets only the
+/// pins that are on stream anyway.
+fn state_json_for(
+    ctrl: &Controller,
+    settings: &Arc<watch::Sender<Settings>>,
+    sysstat: &Arc<SysStat>,
+    to_other_site: bool,
 ) -> String {
     let s = settings.borrow();
     let (alive_count, total_count) = ctrl.destination_alive_summary();
@@ -1859,15 +2089,23 @@ fn state_json(
     let vertical_present = ctrl.ingest_alive() && ctrl.vertical_track_on_wire().is_some();
 
     format!(
-        r#"{{"phase":"{ph}","armed_delay_ms":{ad},"target_delay_ms":{td},"current_delay_ms":{cd},"buffer_fill_ms":{bf},"buffer_target_ms":{btm},"buffer_capacity_ms_est":{bc},"capacity_kbps":{ck},"capacity_measured":{cm},"capacity_short":{cs},"buffer_mb_running":{bmr},"restart_pending":{rp},"ingest_alive":{ia},"egress_alive":{ea},"destinations_alive":{dla},"destinations_total":{dlt},"buffer_building":{bb},"configured":{cfg},"obs_url":"{ou}","webhook_set":{ws},"video_codec":"{vc}","audio_codec":"{ac}","multitrack_video":{mtv},"multitrack_audio":{mta},"vertical_present":{vp},"publisher_app":"{pa}","cpu_pct":{cp:.2},"rss_bytes":{rb},"uptime_secs":{up},"publisher_token":{pt},"consumer_lag":{cl},"backpressure":{bp},"safe_cut_pending":{scp},"safe_cut_remaining_ms":{scr},"hold":{hold},"transition_screens_ready":{tsr},"tail_ms":{tail},"compat_warning":{cw},"hotkey_conflicts":[{hkc}],"last_action":{la},"feed":{fd},"deck_keys":{dk},"rev":{rev},"stats":{{"tags_sent":{ts},"bytes_sent":{bs},"cuts":{cu},"ingest_disconnects":{id},"egress_reconnects":{er},"bitrate_kbps":{br},"video_kbps":{vbr}}},"destinations":[{dl}]}}"#,
+        r#"{{"phase":"{ph}","armed_delay_ms":{ad},"target_delay_ms":{td},"current_delay_ms":{cd},"buffer_fill_ms":{bf},"buffer_target_ms":{btm},"buffer_capacity_ms_est":{bc},"capacity_kbps":{ck},"capacity_measured":{cm},"capacity_short":{cs},"buffer_mb_running":{bmr},"restart_pending":{rp},"ingest_alive":{ia},"egress_alive":{ea},"destinations_alive":{dla},"destinations_total":{dlt},"buffer_building":{bb},"configured":{cfg},"obs_url":"{ou}","webhook_set":{ws},"video_codec":"{vc}","video_res":"{vr}","keyframe_interval_ms":{ki},"audio_codec":"{ac}","multitrack_video":{mtv},"multitrack_audio":{mta},"vertical_present":{vp},"publisher_app":"{pa}","cpu_pct":{cp:.2},"rss_bytes":{rb},"uptime_secs":{up},"publisher_token":{pt},"consumer_lag":{cl},"backpressure":{bp},"auto_activates":{aa},"safe_cut_pending":{scp},"safe_cut_remaining_ms":{scr},"hold":{hold},"transition_screens_ready":{tsr},"tail_ms":{tail},"compat_warning":{cw},"hotkey_conflicts":[{hkc}],"last_action":{la},"feed":{fd},"pins":{pins},"deck_keys":{dk},"rev":{rev},"stats":{{"tags_sent":{ts},"bytes_sent":{bs},"cuts":{cu},"ingest_disconnects":{id},"egress_reconnects":{er},"bitrate_kbps":{br},"video_kbps":{vbr}}},"destinations":[{dl}]}}"#,
         ph = ctrl.phase(),
         // The dock's events list changed: it fetches the list again.
         fd = ctrl.integrations().map_or(0, |h| h.feed.changes()),
+        pins = ctrl.integrations().map_or_else(
+            || "[]".to_string(),
+            |h| match to_other_site {
+                true => h.pins.overlay_json().to_json(),
+                false => h.pins.to_json().to_json(),
+            }
+        ),
         // Each kind of data the pages fetch on their own: one moved, the
         // pages showing it fetch it again (see `revisions`).
         rev = crate::revisions::json(),
         scp = ctrl.safe_cut_pending(),
         scr = ctrl.safe_cut_remaining_ms(),
+        aa = ctrl.auto_activates(s.auto_activate_when_ready),
         hold = hold_json(ctrl),
         // Whether the delay transition's screens are encoded for the live
         // destinations yet (null while none are being kept).
@@ -1939,6 +2177,9 @@ fn state_json(
         br = ctrl.bitrate_kbps(),
         vbr = ctrl.video_bitrate_kbps(),
         vc = ctrl.video_codec().label(),
+        // The main picture (the first track), as OBS sends it.
+        vr = readouts.values().next().map_or("", |(res, _)| res.as_str()),
+        ki = ctrl.keyframe_interval_ms(),
         ac = ctrl.audio_codec().label(),
         mtv = ctrl.multitrack_video(),
         mta = ctrl.multitrack_audio(),
@@ -2075,9 +2316,13 @@ fn overlay_state_json(ctrl: &Controller, settings: &Arc<watch::Sender<Settings>>
         || ("[]".to_string(), "[]".to_string()),
         |handle| handle.goals.overlay_json(),
     );
+    // Only the pins their step lets on stream.
+    let pins = ctrl
+        .integrations()
+        .map_or_else(|| "[]".to_string(), |h| h.pins.overlay_json().to_json());
 
     format!(
-        r#"{{"phase":"{ph}","armed_delay_ms":{ad},"target_delay_ms":{td},"current_delay_ms":{cd},"buffer_fill_ms":{bf},"buffer_target_ms":{btm},"ingest_alive":{ia},"destinations_alive":{dla},"destinations_total":{dlt},"stats":{{"cuts":{cu},"bitrate_kbps":{br}}},"destinations":[{dl}],"goals":{gl},"timers":{tm},"saved":{sv}}}"#,
+        r#"{{"phase":"{ph}","armed_delay_ms":{ad},"target_delay_ms":{td},"current_delay_ms":{cd},"buffer_fill_ms":{bf},"buffer_target_ms":{btm},"ingest_alive":{ia},"live_since_ms":{ls},"destinations_alive":{dla},"destinations_total":{dlt},"stats":{{"cuts":{cu},"bitrate_kbps":{br}}},"destinations":[{dl}],"goals":{gl},"timers":{tm},"pins":{pins},"saved":{sv}}}"#,
         ph = ctrl.phase(),
         ad = ctrl.armed_delay_ms(),
         td = ctrl.target_delay_ms(),
@@ -2085,6 +2330,7 @@ fn overlay_state_json(ctrl: &Controller, settings: &Arc<watch::Sender<Settings>>
         bf = ctrl.buffer_fill_ms(),
         btm = ctrl.target_buffer_ms(),
         ia = ctrl.ingest_alive(),
+        ls = ctrl.live_since_ms(),
         dla = alive_count,
         dlt = total_count,
         cu = ctrl.cuts_performed(),
@@ -3368,20 +3614,13 @@ async fn post_config(
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             });
         }
         let d = &mut new_settings.destinations[0];
-        if let Some(v) = wizard_platform {
-            d.platform = v;
-        }
-        if let Some(v) = wizard_key {
-            if !v.is_empty() {
-                d.stream_key = v;
-            }
-        }
-        if let Some(v) = wizard_custom {
-            d.custom_egress_url = v;
-        }
+        let platform = wizard_platform.unwrap_or_else(|| d.platform.clone());
+        let server = wizard_custom.unwrap_or_else(|| d.custom_egress_url.clone());
+        d.move_to(platform, server, wizard_key.unwrap_or_default());
         // The Twitch step of the wizard can opt into VOD audio mode. Only
         // meaningful for Twitch; the wizard only shows the toggle there, so
         // whatever it posts is already platform-correct.
@@ -3437,7 +3676,7 @@ async fn post_config(
     // Flip the trace switch right away so a toggle in the System tab
     // takes effect this instant - no need to wait for a restart.
     crate::trace::set_enabled(new_settings.tracing_enabled);
-    let _ = settings.send(new_settings.clone());
+    send_settings(new_settings.clone(), ctrl, settings);
     crate::obs_register::set_own_web_port(new_settings.web_port);
     // Both ports rebind live, so a registered OBS service would point at the
     // old ones. Refreshed now while OBS is shut (it only rewrites an entry
@@ -3541,6 +3780,8 @@ async fn post_config_reset(
         next.timers = prev.timers;
         next.discord_channels = prev.discord_channels;
         next.phone = prev.phone;
+        next.phone_deck = prev.phone_deck;
+        next.chats = prev.chats;
         next.integrations_migrated = prev.integrations_migrated;
         // Resetting it would silently log out of Twitch.
         next.twitch_client_id = prev.twitch_client_id;
@@ -3585,6 +3826,8 @@ async fn post_config_reset(
     // The dashboard moves to the default port at once: the page follows it.
     let web_port = next.web_port;
     let _ = settings.send(next);
+    // The password went back to none: phones get in again with a new code.
+    crate::phone::sign_out_all();
     (
         "200 OK",
         "application/json",
@@ -3776,7 +4019,10 @@ fn obs_installs_json(settings: &Arc<watch::Sender<Settings>>) -> String {
             json::obj([
                 ("id", json::str(install.config_dir.display().to_string())),
                 ("portable", Value::Bool(install.portable)),
-                ("path", json::str(shown.display().to_string())),
+                (
+                    "path",
+                    json::str(crate::diagnostics::hide_home(&shown.display().to_string())),
+                ),
                 (
                     "running",
                     Value::Bool(obs_register::is_install_running(install)),
@@ -3921,7 +4167,7 @@ async fn pick_portable_obs(body: &str) -> (&'static str, &'static str, String) {
             "application/json",
             format!(
                 r#"{{"ok":true,"message":"Added the portable OBS in {}."}}"#,
-                json_escape(&root.display().to_string())
+                json_escape(&crate::diagnostics::hide_home(&root.display().to_string()))
             ),
         ),
         Ok(Some(Err(e))) => (
@@ -4233,21 +4479,12 @@ pub(crate) fn persist_delay_state(
     let mut ns = settings.borrow().clone();
     let armed = ctrl.armed_delay_ms();
     let target = ctrl.target_delay_ms();
-    // Track "last manually armed delay" in auto_arm_delay_ms so the
-    // System -> General auto-arm picks up wherever the streamer last
-    // explicitly armed. Only updates on non-zero arm so a Disarm
-    // (arm_delay(0)) doesn't wipe the preference.
-    let new_auto_arm = if armed > 0 { Some(armed) } else { None };
-    let auto_arm_changed = match new_auto_arm {
-        Some(v) => ns.auto_arm_delay_ms != v,
-        None => false,
-    };
-    if ns.armed_delay_ms != armed || ns.target_delay_ms != target || auto_arm_changed {
+    // A disarm (0) is not a delay used: the last one stays.
+    let last = if armed > 0 { armed } else { ns.last_delay_ms };
+    if (ns.armed_delay_ms, ns.target_delay_ms, ns.last_delay_ms) != (armed, target, last) {
         ns.armed_delay_ms = armed;
         ns.target_delay_ms = target;
-        if let Some(v) = new_auto_arm {
-            ns.auto_arm_delay_ms = v;
-        }
+        ns.last_delay_ms = last;
         let _ = ns.save(cfg_path);
         let _ = settings.send(ns);
     }
@@ -4319,8 +4556,9 @@ async fn post_profile_add(
     } else {
         ns.profiles.push(config::DelayProfile { name, delay_ms });
     }
-    let _ = ns.save(cfg_path);
-    let _ = settings.send(ns);
+    if let Err(answer) = save_settings(ns, settings, cfg_path) {
+        return answer;
+    }
     ("200 OK", "application/json", profiles_json(settings))
 }
 
@@ -4334,8 +4572,9 @@ async fn post_profile_del(
     let _wl = settings_write_guard();
     let mut ns = settings.borrow().clone();
     ns.profiles.retain(|p| p.name != name);
-    let _ = ns.save(cfg_path);
-    let _ = settings.send(ns);
+    if let Err(answer) = save_settings(ns, settings, cfg_path) {
+        return answer;
+    }
     ("200 OK", "application/json", profiles_json(settings))
 }
 
@@ -4447,7 +4686,9 @@ async fn post_destination_upsert(
         .unwrap_or_else(|| "twitch".into());
     let stream_key = form.get("stream_key").cloned().unwrap_or_default();
     let custom = form.get("custom_egress_url").cloned().unwrap_or_default();
-    let twitch_ingest = form.get("twitch_ingest").cloned().unwrap_or_default();
+    let twitch_ingest =
+        config::current_twitch_ingest(form.get("twitch_ingest").map_or("", String::as_str))
+            .to_string();
     let youtube_ingest = form.get("youtube_ingest").cloned().unwrap_or_default();
     let vod_audio = matches!(
         form.get("vod_audio").map(String::as_str),
@@ -4478,11 +4719,7 @@ async fn post_destination_upsert(
     if let Some(existing) = ns.destinations.iter_mut().find(|d| d.id == id) {
         existing.name = name;
         existing.enabled = enabled;
-        existing.platform = platform;
-        if !stream_key.is_empty() {
-            existing.stream_key = stream_key;
-        }
-        existing.custom_egress_url = custom;
+        existing.move_to(platform, custom, stream_key);
         existing.twitch_ingest = twitch_ingest;
         existing.youtube_ingest = youtube_ingest;
         existing.vod_audio = vod_audio;
@@ -4505,6 +4742,7 @@ async fn post_destination_upsert(
             vod_audio_inject_eb: vod_audio_inject_eb.unwrap_or(false),
             stream_format,
             audio_track,
+            key_platform: String::new(),
         });
     }
 
@@ -4535,8 +4773,26 @@ async fn post_destination_upsert(
         );
     }
     reconcile_obs_vod_files(&ns, ctrl);
-    let _ = settings.send(ns);
+    send_settings(ns, ctrl, settings);
     ("200 OK", "application/json", r#"{"ok":true}"#.into())
+}
+
+/// Hand the app its new settings. A destination with another key now lets
+/// go of the Twitch session its old key opened: it would keep sending there.
+/// After the settings are in, so no new session is asked for with the old key.
+fn send_settings(new: Settings, ctrl: &Controller, settings: &watch::Sender<Settings>) {
+    let old = settings.send_replace(new);
+    for before in &old.destinations {
+        let has_new_key = settings
+            .borrow()
+            .destinations
+            .iter()
+            .any(|d| d.id == before.id && d.stream_key != before.stream_key);
+        if has_new_key {
+            ctrl.destination_state(&before.id)
+                .invalidate_session_override();
+        }
+    }
 }
 
 /// Turn the Streamlabs connection on or off and save it. The `streamlabs`
@@ -4665,6 +4921,22 @@ async fn check_twitch_key_login(
     }
 }
 
+/// Save changed settings, then put them to use. Settings that can't be
+/// written stay as they were: a password that only held until the next
+/// restart would leave the dashboard open without a word.
+fn save_settings(
+    ns: Settings,
+    settings: &watch::Sender<Settings>,
+    cfg_path: &Path,
+) -> Result<(), (&'static str, &'static str, String)> {
+    ns.save(cfg_path).map_err(|why| {
+        let why = format!("Your settings couldn't be saved: {why}");
+        error_answer("500 Internal Server Error", &why)
+    })?;
+    let _ = settings.send(ns);
+    Ok(())
+}
+
 fn error_answer(status: &'static str, why: &str) -> (&'static str, &'static str, String) {
     (
         status,
@@ -4705,7 +4977,7 @@ fn save_twitch_key(
     }
     ns.save(cfg_path).map_err(|e| e.to_string())?;
     reconcile_obs_vod_files(&ns, ctrl);
-    let _ = settings.send(ns);
+    send_settings(ns, ctrl, settings);
     ctrl.log(format!(
         "[{from}] Twitch key {} destination '{}'",
         if import.outcome == "added" {
@@ -4758,6 +5030,7 @@ fn put_twitch_key(s: &mut Settings, key: String) -> KeyImport {
         vod_audio_inject_eb: false,
         stream_format: normalize_stream_format("twitch", None),
         audio_track: normalize_audio_track(None),
+        key_platform: String::new(),
     });
     KeyImport {
         name: "Twitch".into(),
@@ -5162,7 +5435,7 @@ fn destinations_json(
             ""
         };
         out.push_str(&format!(
-            r#"{{"id":{id},"name":{n},"enabled":{en},"platform":{p},"custom_egress_url":{cu},"custom_egress_url_set":{cus},"twitch_ingest":{ti},"youtube_ingest":{yi},"vod_audio":{va},"vod_audio_inject_eb":{vie},"stream_format":{sf},"audio_track":{at},"vertical_ready":{vr},"vertical_canvas_present":{vcp},"video_res":{vres},"video_codec":{vcod},"stream_key_set":{ks},"url_redacted":{ur},"alive":{al},"bitrate_kbps":{br},"tags_sent":{ts},"bytes_sent":{bs},"cuts":{ct},"reconnects":{rc},"failure":{fl},"chat":{chat}}}"#,
+            r#"{{"id":{id},"name":{n},"enabled":{en},"platform":{p},"custom_egress_url":{cu},"custom_egress_url_set":{cus},"twitch_ingest":{ti},"youtube_ingest":{yi},"vod_audio":{va},"vod_audio_inject_eb":{vie},"stream_format":{sf},"audio_track":{at},"vertical_ready":{vr},"vertical_canvas_present":{vcp},"video_res":{vres},"video_codec":{vcod},"stream_key_set":{ks},"key_platform":{kp},"url_redacted":{ur},"alive":{al},"bitrate_kbps":{br},"tags_sent":{ts},"bytes_sent":{bs},"cuts":{ct},"reconnects":{rc},"failure":{fl},"chat":{chat}}}"#,
             id = json_escape_quoted(&d.id),
             n  = json_escape_quoted(&d.name),
             en = d.enabled,
@@ -5180,6 +5453,7 @@ fn destinations_json(
             vres = json_escape_quoted(&v.res),
             vcod = json_escape_quoted(&v.codec),
             ks = !d.stream_key.is_empty(),
+            kp = json_escape_quoted(&d.key_platform),
             ur = json_escape_quoted(&redact_url(&url)),
             al = alive,
             br = kbps,
@@ -5271,7 +5545,7 @@ fn normalize_audio_track(raw: Option<&str>) -> String {
 /// of the Overlay tab it is on (see `overlay_kind`).
 fn list_overlays(settings: &Arc<watch::Sender<Settings>>) -> String {
     let dir = settings.borrow().overlays_dir.clone();
-    let mut items: Vec<(String, String, bool, bool, &'static str, String)> = Vec::new();
+    let mut items: Vec<(String, String, bool, bool, bool, &'static str, String)> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for e in entries.flatten() {
             let fname = match e.file_name().into_string() {
@@ -5289,27 +5563,29 @@ fn list_overlays(settings: &Arc<watch::Sender<Settings>>) -> String {
             // detect the ic-doc marker is cheap and keeps the list honest.
             let content = std::fs::read_to_string(e.path()).unwrap_or_default();
             let studio = content.contains("<!--ic-doc:");
-            // `autohide` lets the dashboard show a "stays up / hides when live"
-            // quick toggle (it appends ?autohide=off to the copied URL).
-            let autohide = content.contains("data-ah-");
+            // `autohide` gives the overlay the "Auto-hide when live" switch;
+            // `stays` is that switch turned off, written by the baker.
+            let autohide = hides_itself(&content);
+            let stays = content.contains(" data-stays-up>");
             let name = extract_title(&content).unwrap_or_else(|| slug.clone());
             let kind = overlay_kind(&content, &slug);
             let build = overlay_build(&content).to_string();
-            items.push((slug, name, studio, autohide, kind, build));
+            items.push((slug, name, studio, autohide, stays, kind, build));
         }
     }
     items.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::from("[");
-    for (i, (slug, name, studio, autohide, kind, build)) in items.iter().enumerate() {
+    for (i, (slug, name, studio, autohide, stays, kind, build)) in items.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         out.push_str(&format!(
-            r#"{{"slug":{},"name":{},"studio":{},"autohide":{},"kind":"{}","build":"{}"}}"#,
+            r#"{{"slug":{},"name":{},"studio":{},"autohide":{},"stays":{},"kind":"{}","build":"{}"}}"#,
             json_escape_quoted(slug),
             json_escape_quoted(name),
             studio,
             autohide,
+            stays,
             kind,
             build
         ));
@@ -5319,8 +5595,9 @@ fn list_overlays(settings: &Arc<watch::Sender<Settings>>) -> String {
 }
 
 /// The page of the Overlay tab an overlay is on: "delay" (it shows the
-/// delay), "goals" (a goal's or a timer's own, on its card) or "custom"
-/// (anything else). This is the one place that decides: the dashboard takes
+/// delay), "alerts" (an alert design), "chat" (made by the chat overlay's
+/// editor, which also marks it), "goals" (a goal's or a timer's own, on its
+/// card) or "custom" (anything else). This is the one place that decides: the dashboard takes
 /// it as given. A goal's or a timer's own overlay is the file its card
 /// makes, `goal-<id>` or `timer-<id>`; anything else marked as one (a copy)
 /// is custom. Otherwise the Studio writes the page into the file as
@@ -5334,7 +5611,8 @@ fn overlay_kind(content: &str, slug: &str) -> &'static str {
     const MARK: &str = r#"<meta name="ic-kind" content=""#;
     if let Some(at) = content.find(MARK) {
         let rest = &content[at + MARK.len()..];
-        for kind in ["delay", "custom", "alerts"] {
+        let known = if studio { "alerts" } else { "chat" };
+        for kind in ["delay", "custom", known] {
             if rest.starts_with(kind) && rest[kind.len()..].starts_with('"') {
                 return kind;
             }
@@ -5345,6 +5623,16 @@ fn overlay_kind(content: &str, slug: &str) -> &'static str {
     } else {
         "custom"
     }
+}
+
+/// Whether any widget of an overlay hides after a while: it carries
+/// `data-ah-<state>="ms"`. The runtime in every Studio file also names the
+/// attribute, but never with a state right after it.
+fn hides_itself(content: &str) -> bool {
+    content
+        .split("data-ah-")
+        .skip(1)
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase()))
 }
 
 /// The Studio build that baked an overlay (`<meta name="ic-build">`, a
@@ -5371,7 +5659,7 @@ fn extract_title(html: &str) -> Option<String> {
     if title.is_empty() {
         None
     } else {
-        Some(title.to_string())
+        Some(crate::integrations::chats::net::html_unescape(title))
     }
 }
 
@@ -5471,6 +5759,12 @@ fn overlay_saved(slug: &str) {
     *saves.entry(overlay_key(slug)).or_insert(0) += 1;
 }
 
+/// How often one overlay was saved since the app started.
+fn overlay_saves(slug: &str) -> u64 {
+    let saves = OVERLAY_SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    saves.get(&overlay_key(slug)).copied().unwrap_or(0)
+}
+
 /// The save counts as a JSON object, for the overlay feed.
 fn overlay_saves_json() -> String {
     let saves = OVERLAY_SAVES.lock().unwrap_or_else(|e| e.into_inner());
@@ -5568,8 +5862,8 @@ fn overlay_delete(
     ("200 OK", "application/json", r#"{"ok":true}"#.into())
 }
 
-/// Delete every Studio-authored overlay (files carrying the `ic-doc` marker)
-/// in `dir`, plus each one's per-overlay assets directory. Hand-written legacy
+/// Delete every overlay made in the dashboard (the Studio's carry the
+/// `ic-doc` marker, the chat editor's their `ic-look`) in `dir`, plus each one's per-overlay assets directory. Hand-written legacy
 /// `.html` files (no marker) are left alone - they ship with the app and aren't
 /// user data the dashboard can recreate.
 fn wipe_studio_overlays(dir: &Path) {
@@ -5586,10 +5880,8 @@ fn wipe_studio_overlays(dir: &Path) {
         if !is_html {
             continue;
         }
-        if std::fs::read_to_string(&path)
-            .unwrap_or_default()
-            .contains("<!--ic-doc:")
-        {
+        let content = std::fs::read_to_string(&path).unwrap_or_default();
+        if content.contains("<!--ic-doc:") || content.contains(r#"id="ic-look">"#) {
             let _ = std::fs::remove_file(&path);
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 let _ = std::fs::remove_dir_all(dir.join(stem));
@@ -5881,18 +6173,27 @@ fn parse_origin_host(head: &str) -> (String, String) {
 ///     POSTs (the actual CSRF surface) are blocked here - a tab on
 ///     evil.com `fetch('http://127.0.0.1:7799/stop', {method:'POST'})`
 ///     sends `Origin: https://evil.com`, which won't match Host.
+///   * POST to `/hooks/<token>`: allowed from any Origin. The secret token
+///     in the path is the credential, so a page that doesn't know it can't
+///     run anything, and hooks exist to be called from other pages, such
+///     as an overlay that OBS loads from a file (`Origin: null` or
+///     `http://absolute`).
 ///
 /// This is the cheapest defense that closes the CSRF browser surface
 /// without breaking headless API users. A token-based scheme would be
 /// strictly stronger but requires UI plumbing - punt unless asked.
-fn allow_csrf(method: &str, origin: &str, host: &str) -> bool {
+fn allow_csrf(method: &str, path: &str, origin: &str, host: &str) -> bool {
     if !matches!(method, "POST" | "PUT" | "DELETE" | "PATCH") {
         return true;
     }
-    if origin.is_empty() {
+    if origin.is_empty() || (method == "POST" && path.starts_with("/hooks/")) {
         return true;
     }
-    // Origin is "scheme://host[:port]"; we want the host[:port] part.
+    is_own_origin(origin, host)
+}
+
+/// Whether `origin` (`scheme://host[:port]`) is the address asked.
+fn is_own_origin(origin: &str, host: &str) -> bool {
     let origin_host = origin
         .strip_prefix("https://")
         .or_else(|| origin.strip_prefix("http://"))
@@ -5901,6 +6202,14 @@ fn allow_csrf(method: &str, origin: &str, host: &str) -> bool {
         .next()
         .unwrap_or("");
     !host.is_empty() && origin_host.eq_ignore_ascii_case(host)
+}
+
+/// Whether a page of another origin is asking. A browser says so on every
+/// answer such a page could read, and leaves `Origin` out when the app's own
+/// pages read theirs; tools send none.
+fn is_other_site(head: &str) -> bool {
+    let (origin, host) = parse_origin_host(head);
+    !origin.is_empty() && !is_own_origin(&origin, &host)
 }
 
 /// An upload for the alerts page, with the type its extension names and
@@ -6006,6 +6315,10 @@ fn classify_access(method: &str, path: &str) -> Access {
     if method == "GET" && path == "/i18n.js" {
         return Access::Public;
     }
+    // What a chat overlay is drawn with: the same for everyone.
+    if method == "GET" && (path == "/chat-overlay.js" || path == "/chat-overlay.css") {
+        return Access::Public;
+    }
     // The overlay's read-only feed, and only by GET. An OBS browser source
     // cannot log in, so without this an overlay stops updating the moment a
     // dashboard password is set - it paints once and freezes, silently,
@@ -6017,6 +6330,12 @@ fn classify_access(method: &str, path: &str) -> Access {
     // to unauthenticated callers, and Control is arm, activate, cut and
     // go-live. A picture must not be a way to drive the delay.
     if method == "GET" && (path == "/overlay-state" || path == "/overlay-events") {
+        return Access::Public;
+    }
+    // An overlay's chat, for the same reason: the streamer's own chats, as
+    // anyone in them reads them. Which chat that is names the streamer, so
+    // the route answers InstantClone's own pages only (`chat_key`).
+    if method == "GET" && path == "/overlay-chat-events" {
         return Access::Public;
     }
     // The alerts browser source, for the same reason, and safe for the same
@@ -6070,6 +6389,9 @@ fn classify_access(method: &str, path: &str) -> Access {
         | ("GET", "/dock/events")
         | ("POST", "/dock/events/replay")
         | ("POST", "/dock/alerts/skip")
+        | ("POST", "/dock/pins/done")
+        // Putting a chat message on stream, from the chat dock.
+        | ("POST", "/dock/chat/feature")
         // A Stream Deck key that runs an integration: the list to pick
         // from (ids and names only) and the press, like a hotkey's.
         | ("GET", "/dock/deck")
@@ -6185,15 +6507,25 @@ fn wants_html(head: &str) -> bool {
     false
 }
 
-/// Write a small response with an optional extra header block (Set-Cookie).
-/// True if `ip` (a peer address string like "127.0.0.1" or "::1") is an
-/// IPv4/IPv6 loopback address. Used to keep first-time password bootstrap on
-/// the local machine. An unparseable value is treated as non-loopback so the
-/// restriction fails closed.
+/// Whether another origin may read this answer: one of the routes below, but
+/// never an overlay page with its chat key in it.
+fn readable_by_any_site(method: &str, path: &str, payload: &str) -> bool {
+    let keyed = path.starts_with("/overlay/") && payload.contains(chat_key());
+    readable_cross_origin(method, path) && !keyed
+}
+
 /// GET routes another origin may read: the public ones (overlays, alerts)
 /// and the delay status widgets poll. None of them carries a secret.
-fn readable_cross_origin(path: &str) -> bool {
-    classify_access("GET", path) == Access::Public || path == "/state"
+///
+/// A POST to a hook is readable too: its answer is the same for any token, and
+/// a page that can't read it takes a call that worked for a failed one, and
+/// may send it again.
+fn readable_cross_origin(method: &str, path: &str) -> bool {
+    match method {
+        "GET" => classify_access("GET", path) == Access::Public || path == "/state",
+        "POST" => path.starts_with("/hooks/"),
+        _ => false,
+    }
 }
 
 /// True when a `Host` header names an IP address or localhost rather than a
@@ -6209,6 +6541,12 @@ fn host_is_address(host: &str) -> bool {
         || name == "localhost"
         || name.ends_with(".localhost")
         || name.parse::<std::net::IpAddr>().is_ok()
+}
+
+/// Whether a website could be behind this request by pointing its own name
+/// at this PC: only without a password, and never when reached by address.
+fn may_be_rebound(settings: &Settings, head: &str) -> bool {
+    settings.dashboard_password_hash.is_empty() && !host_is_address(&parse_origin_host(head).1)
 }
 
 /// Whether a request may set up integration steps that run programs or
@@ -6345,12 +6683,28 @@ fn log_failed_action(ctrl: &Controller, path: &str, status: &str, payload: &str)
     ctrl.log(line);
 }
 
+/// True if `ip` (a peer address string like "127.0.0.1" or "::1") is an
+/// IPv4/IPv6 loopback address. Used to keep first-time password bootstrap on
+/// the local machine. An unparseable value is treated as non-loopback so the
+/// restriction fails closed.
 fn is_loopback(ip: &str) -> bool {
     ip.parse::<std::net::IpAddr>()
         .map(|a| a.is_loopback())
         .unwrap_or(false)
 }
 
+/// Write a page or a file of one, never cached.
+async fn write_page(sock: &mut TcpStream, ctype: &str, body: &[u8]) -> io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    sock.write_all(head.as_bytes()).await?;
+    sock.write_all(body).await
+}
+
+/// Write a small response with an optional extra header block (Set-Cookie).
 pub(crate) async fn write_simple(
     sock: &mut TcpStream,
     status: &str,
@@ -6450,6 +6804,12 @@ static INDEX_HTML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/index.html"
 static INTEGRATIONS_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/integrations.js"));
 /// The Overlay Studio editor; source in `web/studio.js`, embedded the same way.
 static STUDIO_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio.js"));
+
+/// The chat overlay: what draws it on stream and in its editor
+/// (`web/chat-overlay/`), and the editor itself (`web/chat-editor/`).
+static CHAT_OVERLAY_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chat-overlay.js"));
+static CHAT_OVERLAY_CSS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chat-overlay.css"));
+static CHAT_EDITOR_HTML: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chat-editor.html"));
 
 /// Overlay Studio author-time runtime + baker. Loaded only by the
 /// dashboard (never by a live overlay in OBS). Source lives in
@@ -7016,6 +7376,7 @@ mod tests {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             });
             // `send_replace`, not `send`: the harness drops its receiver, and
             // `send` is a no-op with no receivers - the destination would
@@ -7045,12 +7406,14 @@ mod tests {
             "buffer_fill_ms",
             "buffer_target_ms",
             "ingest_alive",
+            "live_since_ms",
             "destinations_alive",
             "destinations_total",
             "cuts",
             "bitrate_kbps",
             "goals",
             "timers",
+            "pins",
             "saved",
         ] {
             assert!(json.contains(field), "overlays render {field}: {json}");
@@ -7103,6 +7466,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         });
         settings.send_replace(s);
         let json = state_json(&ctrl, &settings, &Arc::new(SysStat::new()));
@@ -7185,6 +7549,10 @@ mod tests {
         // inheriting the read exemption.
         assert_eq!(classify_access("POST", "/overlay-state"), Access::Admin);
         assert_eq!(classify_access("POST", "/overlay-events"), Access::Admin);
+        assert_eq!(
+            classify_access("POST", "/overlay-chat-events"),
+            Access::Admin
+        );
         assert_eq!(classify_access("GET", "/alerts-events"), Access::Public);
         // Alert uploads play on stream; adding, deleting and the look are
         // the dashboard's.
@@ -7217,6 +7585,37 @@ mod tests {
         assert_eq!(classify_access("GET", "/state"), Access::Control);
         assert_eq!(classify_access("GET", "/events"), Access::Control);
         assert_eq!(classify_access("POST", "/arm"), Access::Control);
+    }
+
+    /// An overlay's chat names the streamer, so only a page this app served
+    /// may read it: a page with chat layers is given the key, and no website
+    /// may read that page.
+    #[test]
+    fn an_overlays_chat_key_goes_only_into_pages_with_chat() {
+        let chat = "<html><head></head><div data-chat=\"{}\"></div></html>";
+        let served = with_chat_key(chat.to_string());
+        assert!(served.contains(&format!("content=\"{}\"", chat_key())));
+        assert_eq!(chat_key().len(), 64);
+        assert!(!readable_by_any_site("GET", "/overlay/chat.html", &served));
+
+        // Asked for its look alone, it carries no key, so any page may.
+        let look = overlay_page(chat.to_string(), "v=2&look=1", true);
+        assert_eq!(look, chat);
+        assert!(readable_by_any_site("GET", "/overlay/chat.html", &look));
+        assert_eq!(overlay_page(chat.to_string(), "look=10", true), served);
+        // Reached by a name that could be a website's, it carries none.
+        assert_eq!(overlay_page(chat.to_string(), "", false), chat);
+        let mut s = Settings::defaults();
+        let by = |host: &str| format!("GET /overlay/chat.html HTTP/1.1\r\nHost: {host}\r\n");
+        assert!(may_be_rebound(&s, &by("site.example:7799")));
+        assert!(!may_be_rebound(&s, &by("127.0.0.1:7799")));
+        s.dashboard_password_hash = "set".into();
+        assert!(!may_be_rebound(&s, &by("studio-pc:7799")));
+
+        let plain = "<html><head></head></html>";
+        assert_eq!(with_chat_key(plain.to_string()), plain);
+        assert!(readable_by_any_site("GET", "/overlay/main.html", plain));
+        assert!(!readable_by_any_site("GET", "/config", plain));
     }
 
     /// The shipped overlay JS must ask for the overlay feed, not the
@@ -7469,14 +7868,14 @@ mod tests {
                 key: "delay_transition.headline",
                 set: "Be right back",
                 reads_as: "Be right back",
-                reset: "Going back {delay}",
+                reset: "Going back in time",
                 read: |s| s.delay_transition.headline.clone(),
             },
             SettableRow {
                 key: "delay_transition.subline",
                 set: "Grab a drink",
                 reads_as: "Grab a drink",
-                reset: "Turning the delay on",
+                reset: "Back in a moment",
                 read: |s| s.delay_transition.subline.clone(),
             },
             SettableRow {
@@ -7969,6 +8368,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: format.into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         };
         let twitch = dest("twitch", true, "horizontal");
         let test_sink = dest("sink", true, "horizontal");
@@ -8300,9 +8700,35 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
                 "a host that only starts like ours",
             ),
         ] {
-            assert_eq!(allow_csrf(method, origin, HOST), allowed, "{why}");
+            assert_eq!(allow_csrf(method, "/stop", origin, HOST), allowed, "{why}");
         }
-        assert!(allow_csrf("GET", "", ""), "a GET with no Host either");
+        assert!(allow_csrf("GET", "/", "", ""), "a GET with no Host either");
+    }
+
+    /// A web call hook answers pages on other origins, such as an overlay
+    /// OBS loads from a file; its secret path is what authenticates it.
+    #[test]
+    fn a_hook_accepts_a_post_from_any_page() {
+        const HOST: &str = "127.0.0.1:7799";
+        for origin in ["null", "http://absolute", "https://evil.com"] {
+            assert!(allow_csrf("POST", "/hooks/x", origin, HOST), "{origin}");
+            assert!(
+                allow_csrf("POST", "/hooks/x?user=a", origin, HOST),
+                "{origin} with a query"
+            );
+            assert!(
+                !allow_csrf("POST", "/stop", origin, HOST),
+                "control: {origin}"
+            );
+            assert!(
+                !allow_csrf("POST", "/hooks", origin, HOST),
+                "no token: {origin}"
+            );
+            assert!(
+                !allow_csrf("PUT", "/hooks/x", origin, HOST),
+                "only POST: {origin}"
+            );
+        }
     }
 
     // ── Misc helpers ─────────────────────────────────────────────────
@@ -8342,6 +8768,7 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
             vod_audio_inject_eb: false,
             stream_format: String::new(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         }
     }
 
@@ -8519,6 +8946,20 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
     /// which rewrites the developer's real OBS `user.ini` (it has no test
     /// seam), and a test must never flip someone's VOD-track flag.
     #[tokio::test]
+    async fn arming_by_hand_keeps_the_default_delay() {
+        let mut s = Settings::defaults();
+        s.auto_arm_delay_ms = 30_000;
+        let live = Live::new(s);
+        live.ctrl.arm_delay(120_000);
+        persist_delay_state(&live.ctrl, &live.settings, &live.cfg_path);
+        live.ctrl.arm_delay(0);
+        persist_delay_state(&live.ctrl, &live.settings, &live.cfg_path);
+        let saved = Settings::load(&live.cfg_path).unwrap();
+        assert_eq!(saved.auto_arm_delay_ms, 30_000);
+        assert_eq!(saved.last_delay_ms, 120_000, "a disarm keeps it");
+    }
+
+    #[tokio::test]
     async fn configured_latch_only_rises() {
         let mut s = settings_with_dests(vec![twitch_dest(false, "livekey123")]);
         s.configured = true;
@@ -8551,6 +8992,75 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
             fresh.settings.borrow().configured,
             "a usable destination raises it"
         );
+    }
+
+    /// Setup opened again for a server of one's own, with the key left
+    /// blank: Twitch's key must not end up in that server's URL.
+    #[tokio::test]
+    async fn setup_for_another_platform_leaves_the_old_key_behind() {
+        let live = Live::new(settings_with_dests(vec![twitch_dest(true, "livekey123")]));
+        let (status, _, body) = post_config(
+            "platform=custom&stream_key=&custom_egress_url=rtmp://example.test/live/room",
+            &live.ctrl,
+            &live.settings,
+            &live.cfg_path,
+        )
+        .await;
+        assert_eq!(status, "200 OK", "{body}");
+        let saved = Settings::load(&live.cfg_path).unwrap();
+        assert_eq!(saved.destinations[0].platform, "custom");
+        assert_eq!(saved.destinations[0].stream_key, "");
+    }
+
+    /// The Twitch session opened with a destination's old key goes with that
+    /// key, and one still being asked for is not taken: the stream would go
+    /// on to the old channel. Any other change keeps it, live.
+    #[test]
+    fn a_new_key_lets_go_of_the_old_keys_session() {
+        let live = Live::new(settings_with_dests(vec![
+            twitch_dest_with("a", "key_a"),
+            twitch_dest_with("b", "key_b"),
+        ]));
+        let session = |id: &str| {
+            let state = live.ctrl.destination_state(id);
+            let url = state.eb_override_url.lock().clone();
+            (url, state.session_epoch())
+        };
+        for id in ["a", "b"] {
+            *live.ctrl.destination_state(id).eb_override_url.lock() = Some("rtmps://ivs".into());
+        }
+        let (a, b) = (session("a"), session("b"));
+        let change = |to: &str, key: &str| {
+            let mut s = live.settings.borrow().clone();
+            s.destinations[0].name = format!("on {to}");
+            s.destinations[0].move_to(to.into(), String::new(), key.into());
+            send_settings(s, &live.ctrl, &live.settings);
+        };
+        change("twitch", "");
+        change("sink", "");
+        change("twitch", "key_a");
+        assert_eq!(session("a"), a, "a new name, a test and the same key");
+        change("youtube", "yt-key");
+        assert_eq!(live.settings.borrow().destinations[0].stream_key, "yt-key");
+        let after = session("a");
+        assert!(after.0.is_none() && after.1 > a.1);
+        assert_eq!(session("b"), b, "the other destination streams on");
+    }
+
+    /// The app's own pages and tools send no `Origin` when they read; a
+    /// website's request always names its own.
+    #[test]
+    fn only_a_page_of_another_origin_counts_as_another_site() {
+        let from = |origin: &str| {
+            is_other_site(&format!(
+                "GET /state HTTP/1.1\r\nHost: 127.0.0.1:7799\r\n{origin}"
+            ))
+        };
+        assert!(!from(""));
+        assert!(!from("Origin: http://127.0.0.1:7799\r\n"));
+        assert!(from("Origin: https://site.example\r\n"));
+        assert!(from("Origin: http://127.0.0.1:3000\r\n"));
+        assert!(from("Origin: null\r\n"));
     }
 
     // ── Overlay Studio CRUD ──────────────────────────────────────
@@ -8920,11 +9430,19 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         let settings = settings_with_overlays_dir(&dir);
         let listed = list_overlays(&settings);
         assert!(listed.contains(
-            r#""slug":"studio","name":"S","studio":true,"autohide":true,"kind":"delay""#
+            r#""slug":"studio","name":"S","studio":true,"autohide":true,"stays":false,"kind":"delay""#
         ));
         assert!(listed.contains(
-            r#""slug":"legacy","name":"L","studio":false,"autohide":false,"kind":"custom""#
+            r#""slug":"legacy","name":"L","studio":false,"autohide":false,"stays":false,"kind":"custom""#
         ));
+        // "Auto-hide when live" turned off, as the baker writes it.
+        std::fs::write(
+            dir.join("studio.html"),
+            "<!--ic-doc:%7B%7D--><body data-state=\"idle\" data-stays-up>\
+             <div class=\"icw\" data-ah-active=\"4000\"></div></body>",
+        )
+        .unwrap();
+        assert!(list_overlays(&settings).contains(r#""autohide":true,"stays":true"#));
 
         // A factory reset wipes only the Studio (ic-doc) file; legacy stays.
         wipe_studio_overlays(&dir);
@@ -8943,6 +9461,11 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         assert_eq!(overlay_kind(&marked("custom"), "badge"), "custom");
         assert_eq!(overlay_kind(&marked("delay"), "badge"), "delay");
         assert_eq!(overlay_kind(&marked("alerts"), "follow-alert"), "alerts");
+        // The chat overlay's editor marks its files; the Studio's layers
+        // on a chat stay in the Studio.
+        let chat = r#"<html><head><meta name="ic-kind" content="chat"></head></html>"#;
+        assert_eq!(overlay_kind(chat, "my-chat"), "chat");
+        assert_eq!(overlay_kind(&marked("chat"), "my-chat"), "delay");
         // A card's own file is its card's, whatever it says; a copy of one
         // under another name is an overlay of its own.
         assert_eq!(overlay_kind(&marked("goals"), "goal-subs"), "goals");
@@ -8954,6 +9477,11 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         assert_eq!(overlay_kind(&studio(""), "badge"), "delay");
         assert_eq!(overlay_kind(&studio(""), "goal-subs"), "goals");
         assert_eq!(overlay_kind("<html>my own</html>", "goal-mine"), "custom");
+        assert!(hides_itself(r#"<div id="w1" data-ah-active="4000">"#));
+        assert!(
+            !hides_itself("querySelectorAll('[data-ah-'+stateKey+']')"),
+            "the runtime naming it"
+        );
     }
 
     #[test]
@@ -8966,6 +9494,10 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         assert_eq!(
             extract_title("<title>  spaced  </title>"),
             Some("spaced".to_string())
+        );
+        assert_eq!(
+            extract_title("<title>Tom &amp; &quot;J&quot; &amp;lt; 3</title>"),
+            Some("Tom & \"J\" &lt; 3".to_string())
         );
     }
 
@@ -9270,10 +9802,14 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("GET", "/overlay-runtime.js", Access::Admin),
         ("GET", "/integrations.js", Access::Admin),
         ("GET", "/studio.js", Access::Admin),
+        ("GET", "/chat-editor", Access::Admin),
+        ("GET", "/chat-overlay.js", Access::Public),
+        ("GET", "/chat-overlay.css", Access::Public),
         ("GET", "/obs/vod-script/download", Access::Admin),
         ("GET", "/i18n.js", Access::Public),
         ("GET", "/events", Access::Control),
         ("GET", "/overlay-events", Access::Public),
+        ("GET", "/overlay-chat-events", Access::Public),
         ("GET", "/alerts-events", Access::Public),
         // Renders arbitrary settings from the query: a settings page tool.
         ("GET", "/crash-protection/preview", Access::Admin),
@@ -9338,6 +9874,8 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
         ("GET", "/dock/events", Access::Control),
         ("POST", "/dock/events/replay", Access::Control),
         ("POST", "/dock/alerts/skip", Access::Control),
+        ("POST", "/dock/pins/done", Access::Control),
+        ("POST", "/dock/chat/feature", Access::Control),
         ("GET", "/dock/deck", Access::Control),
         ("POST", "/dock/deck/press", Access::Control),
         ("GET", "/dock/chat", Access::Control),
@@ -10036,7 +10574,11 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
     #[test]
     fn secrets_are_never_readable_cross_origin() {
         for path in ["/overlay", "/overlay-state", "/alerts", "/state"] {
-            assert!(readable_cross_origin(path), "{path}");
+            assert!(readable_cross_origin("GET", path), "{path}");
+            assert!(!readable_cross_origin("POST", path), "POST {path}");
+        }
+        for method in ["GET", "POST"] {
+            assert!(readable_cross_origin(method, "/hooks/x"), "{method} a hook");
         }
         for path in [
             "/config",
@@ -10047,7 +10589,8 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
             "/diagnostics",
             "/docks",
         ] {
-            assert!(!readable_cross_origin(path), "{path}");
+            assert!(!readable_cross_origin("GET", path), "{path}");
+            assert!(!readable_cross_origin("POST", path), "POST {path}");
         }
     }
 
@@ -10420,9 +10963,19 @@ user-agent: Mozilla/5.0 Chrome/141.0 Safari/537.36
     /// destination is cleared (two egresses on one session token collide).
     #[tokio::test]
     async fn a_twitch_session_is_applied_to_exactly_the_matching_destination() {
+        let switched_off = crate::config::Destination {
+            enabled: false,
+            ..twitch_dest_with("off", "key_a")
+        };
+        let not_twitch = crate::config::Destination {
+            platform: "kick".into(),
+            ..twitch_dest_with("kick", "key_a")
+        };
         let live = Live::new(settings_with_dests(vec![
-            twitch_dest_with("a", "key_a"),
+            switched_off,
+            not_twitch,
             twitch_dest_with("b", "key_b"),
+            twitch_dest_with("a", "key_a"),
         ]));
         *live.ctrl.destination_state("b").eb_override_url.lock() = Some("rtmps://stale".into());
         let twitch = r#"{"meta":{"config_id":"x"},"ingest_endpoints":[

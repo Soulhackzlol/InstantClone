@@ -92,8 +92,8 @@
       <div class="wiz-step-t">Which app do you stream with?</div>
       <div class="wiz-step-s">Pick yours, then connect it. You can switch later on the OBS tab.</div>
     </div>
-    <!-- Which app sends the stream. Streamlabs only joins on Windows (see
-         renderStreamlabs); OBS is the default and needs no pick. -->
+    <!-- Which app sends the stream. Shows on Windows, where Streamlabs and
+         SE.Live run (see renderWizStreamlabs); OBS is the default. -->
     <div class="w-app-switch" id="wiz-app-tiles" data-app="obs" role="radiogroup" aria-label="Streaming app" hidden>
       <span class="w-app-ind" aria-hidden="true"></span>
       <button type="button" class="w-app on" data-app="obs" role="radio" aria-checked="true" onclick="wizPickApp('obs')">
@@ -104,112 +104,89 @@
         <span class="w-app-mark sl" data-app-mark="streamlabs"></span>
         <span class="w-app-text"><span class="w-app-name">Streamlabs Desktop</span><span class="w-app-sub">With Twitch</span></span>
       </button>
+      <button type="button" class="w-app" data-app="streamelements" role="radio" aria-checked="false" onclick="wizPickApp('streamelements')">
+        <span class="w-app-mark" data-app-mark="streamelements"></span>
+        <span class="w-app-text"><span class="w-app-name" translate="no">StreamElements</span><span class="w-app-sub">SE.Live in OBS</span></span>
+      </button>
     </div>
-    <!-- One pane per app; switching folds one closed while the other opens. -->
-    <div class="w-app-pane on" data-pane-app="obs"><div class="w-app-pane-body">
-    <!-- Guided 2-step flow: set OBS up, then verify. A step expands when active
-         and collapses to a check when done; a "Step N" eyebrow turns green as it
-         completes. [data-state] = locked | active | done; see wizObs* in JS. -->
-    <ol class="obs-flow" id="obs-flow">
-      <li class="obs-node" data-node="connect" data-state="active">
-        <div class="obs-node-main">
-          <button type="button" class="obs-node-head" onclick="wizObsReopen('connect')">
-            <span class="obs-eyebrow">First</span>
-            <span class="obs-node-title">Point OBS at InstantClone</span>
-          </button>
-          <div class="obs-node-clip"><div class="obs-node-body">
-            <p class="obs-node-hint">One click and InstantClone joins OBS's <b>Service</b> list, next to Twitch and YouTube.</p>
-            <div class="wizard-obs-card obs-recommended" id="wiz-obs-service">
-              <div class="wizard-obs-title">
-                <span>Register as an OBS service</span>
-              </div>
-              <p class="wizard-obs-body">Tick each OBS you stream with.</p>
-              <div class="obs-installs-host" id="wiz-obs-installs"></div>
-              <p class="wizard-obs-after" id="wiz-obs-after">Then reopen OBS and choose <b>InstantClone</b> in <b>Settings &rarr; Stream &rarr; Service</b>.</p>
-              <p class="wizard-obs-after" id="wiz-obs-ready" hidden>Done: OBS now streams to <b>InstantClone</b>, key included. Nothing to pick in OBS.</p>
-              <details class="ic-disclose">
-                <summary>How it works</summary>
-                <div class="ic-disclose-body">
-                  <p>InstantClone appears next to Twitch / YouTube in OBS's <b>Settings &rarr; Stream &rarr; Service</b> list. Multi-track via InstantClone works out of the box on Auto, so pick InstantClone and stream.</p>
-                  <p>Edits that OBS's <code class="mono">services.json</code> (in <code class="mono">%APPDATA%</code>, or inside a portable OBS's own folder) with a <code class="mono">.bak</code> backup. Unregister any time from the <b>OBS</b> tab.</p>
-                  <p>It also sets your current OBS profile to stream to InstantClone, key included. Your old stream settings are kept, and unregistering puts them back.</p>
-                </div>
-              </details>
-            </div>
-            <details class="ic-disclose wiz-obs-manual" id="wiz-obs-custom" onclick="syncWizObsConfirm()">
-              <summary>Prefer a Custom RTMP server?</summary>
-              <div class="ic-disclose-body">
-                <p>Set <b>Service: Custom</b> in OBS and paste these. It applies live, nothing to close. Handy for OBS before 30.2, multi-RTMP plugins or other streaming apps. Your real platform key goes in the next step, not in OBS.</p>
-                <div class="wizard-obs-copy-row">
-                  <span class="muted">Server</span>
-                  <code class="mono" id="wiz-obs-srv">rtmp://localhost:1935/live</code>
-                  <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-obs-srv','Server URL')">Copy</button>
-                </div>
-                <div class="wizard-obs-copy-row">
-                  <span class="muted">Stream key</span>
-                  <code class="mono">anything (e.g. main)</code>
-                </div>
-              </div>
-            </details>
-            <!-- OBS on a second PC or a server: open the stream port to the
-                 network, locked with a stream key, and show this PC's address.
-                 See renderWizRemote in wizard.js. -->
-            <details class="ic-disclose wiz-obs-manual" id="wiz-obs-remote" onclick="syncWizObsConfirm()">
-              <summary>OBS on another PC or a server?</summary>
-              <div class="ic-disclose-body">
-                <p>OBS sends here over your network. Allow it once: then OBS on your network can stream to InstantClone, and only with the stream key below. If Windows asks, allow InstantClone on private networks.</p>
-                <button class="ic-btn ic-btn-primary" id="wiz-remote-allow" onclick="wizAllowRemoteObs(this)">Allow streams from my network</button>
-                <div id="wiz-remote-rows" hidden>
-                  <p>In OBS, set <b>Service: Custom</b> and paste these.</p>
-                  <div class="wizard-obs-copy-row">
-                    <span class="muted">Server</span>
-                    <code class="mono blur-secret" id="wiz-remote-srv"></code>
-                    <button class="ic-btn ic-btn-ghost" onclick="toggleSecret('wiz-remote-srv',this)">Show</button>
-                    <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-remote-srv','Server URL')">Copy</button>
-                  </div>
-                  <div class="wizard-obs-copy-row">
-                    <span class="muted">Stream key</span>
-                    <code class="mono blur-secret" id="wiz-remote-key"></code>
-                    <button class="ic-btn ic-btn-ghost" onclick="toggleSecret('wiz-remote-key',this)">Show</button>
-                    <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-remote-key','stream key')">Copy</button>
-                  </div>
-                  <p class="muted" id="wiz-remote-far">On a server or over the internet, use its public address instead, and open port <span id="wiz-remote-port"></span> in its firewall.</p>
-                </div>
-              </div>
-            </details>
-            <button class="ic-btn ic-btn-primary obs-advance" id="wiz-obs-confirm" onclick="wizObsAdvance('connect')">I've set this up in OBS &rarr;</button>
-          </div></div>
+    <!-- StreamElements is a plugin in OBS, so both share a pane; Streamlabs
+         has its own. Switching folds one closed while the other opens. -->
+    <div class="w-app-pane on" data-pane-app="obs streamelements"><div class="w-app-pane-body">
+    <div class="wizard-obs-card obs-recommended" id="wiz-obs-service">
+      <div class="wizard-obs-title">
+        <span data-app-only="obs">Connect your OBS</span>
+        <span data-app-only="streamelements" hidden>Connect the OBS you use SE.Live in</span>
+      </div>
+      <p class="wizard-obs-body" data-app-only="obs">Tick each OBS you stream with. InstantClone joins its <b>Service</b> list, next to Twitch and YouTube.</p>
+      <p class="wizard-obs-body" data-app-only="streamelements" hidden>SE.Live is a plugin inside OBS, so your overlays and alerts come along. Leave its <b>Multistreaming</b> off: it skips the delay. Add those platforms here instead.</p>
+      <div class="obs-installs-host" id="wiz-obs-installs"></div>
+      <p class="wizard-obs-after" id="wiz-obs-after" hidden>One more thing: reopen OBS and choose <b>InstantClone</b> in <b>Settings &rarr; Stream &rarr; Service</b>.</p>
+      <p class="wizard-obs-after" id="wiz-obs-ready" hidden>Done: OBS now streams to <b>InstantClone</b>, key included. Nothing to pick in OBS.</p>
+    </div>
+    <!-- Optional and local: reads whether OBS's video arrives. No destination
+         is saved yet and OBS points at this PC, so nothing reaches a platform.
+         Offered once there is something to check (syncWizObs). -->
+    <div class="wiz-obs-verify" id="wiz-obs-verify" data-state="idle" hidden>
+      <span class="wov-idle">Want to be sure? <b>Nothing is sent to any platform.</b></span>
+      <button class="ic-btn ic-btn-ghost wov-start" onclick="wizStartObsCheck()">Check connection</button>
+      <span class="wov-spinner" aria-hidden="true"></span>
+      <span class="wov-status">In OBS, press <b>Start Streaming</b> now, watching for it&hellip;</span>
+      <button class="ic-btn ic-btn-ghost wov-cancel" onclick="wizStopObsCheck()">Cancel</button>
+      <span class="wov-check" aria-hidden="true">&#10003;</span>
+      <span class="wov-status-ok"></span>
+    </div>
+    <!-- Only while OBS still has to be connected. -->
+    <div class="wiz-obs-ways" id="wiz-obs-ways">
+      <details class="ic-disclose">
+        <summary>How it works</summary>
+        <div class="ic-disclose-body">
+          <p>InstantClone appears next to Twitch / YouTube in OBS's <b>Settings &rarr; Stream &rarr; Service</b> list. Multi-track via InstantClone works out of the box on Auto, so pick InstantClone and stream.</p>
+          <p>Edits that OBS's <code class="mono">services.json</code> (in <code class="mono">%APPDATA%</code>, or inside a portable OBS's own folder) with a <code class="mono">.bak</code> backup. Unregister any time from the <b>OBS</b> tab.</p>
+          <p>It also sets your current OBS profile to stream to InstantClone, key included. Your old stream settings are kept, and unregistering puts them back.</p>
         </div>
-      </li>
-
-      <li class="obs-node" data-node="verify" data-state="locked">
-        <div class="obs-node-main">
-          <button type="button" class="obs-node-head" onclick="wizObsReopen('verify')">
-            <span class="obs-eyebrow">Then · Optional</span>
-            <span class="obs-node-title">Check it's connected</span>
-          </button>
-          <div class="obs-node-clip"><div class="obs-node-body">
-            <!-- Local-only: passive read of ingest, no destination saved yet, OBS
-                 points at 127.0.0.1, so nothing can reach a platform during this. -->
-            <div class="wiz-obs-verify" id="wiz-obs-verify" data-state="idle">
-              <p class="wov-sub">A private local test. We just watch for OBS's video arriving here, so <b>nothing is sent to Twitch or any platform.</b></p>
-              <div class="wov-body">
-                <button class="ic-btn ic-btn-primary wov-start" onclick="wizStartObsCheck()">Check connection</button>
-                <div class="wov-waiting">
-                  <span class="wov-spinner" aria-hidden="true"></span>
-                  <span class="wov-status">In OBS, click <b>Start Streaming</b> now, watching for it&hellip;</span>
-                  <button class="ic-btn ic-btn-ghost wov-cancel" onclick="wizStopObsCheck()">Cancel</button>
-                </div>
-                <div class="wov-ok">
-                  <span class="wov-check" aria-hidden="true">&#10003;</span>
-                  <span class="wov-status-ok">OBS is reaching InstantClone. Nothing left your PC. You can stop streaming now.</span>
-                </div>
-              </div>
-            </div>
-          </div></div>
+      </details>
+      <details class="ic-disclose" id="wiz-obs-custom" onclick="syncWizObsByHand()">
+        <summary>Prefer a Custom RTMP server?</summary>
+        <div class="ic-disclose-body">
+          <p>Set <b>Service: Custom</b> in OBS and paste these. It applies live, nothing to close. Handy for OBS before 30.2, multi-RTMP plugins or other streaming apps. Your real platform key goes in the next step, not in OBS.</p>
+          <div class="wizard-obs-copy-row">
+            <span class="muted">Server</span>
+            <code class="mono" id="wiz-obs-srv">rtmp://localhost:1935/live</code>
+            <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-obs-srv','Server URL')">Copy</button>
+          </div>
+          <div class="wizard-obs-copy-row">
+            <span class="muted">Stream key</span>
+            <code class="mono">anything (e.g. main)</code>
+          </div>
         </div>
-      </li>
-    </ol>
+      </details>
+      <!-- OBS on a second PC or a server: open the stream port to the
+           network, locked with a stream key, and show this PC's address.
+           See renderWizRemote in wizard.js. -->
+      <details class="ic-disclose" id="wiz-obs-remote" onclick="syncWizObsByHand()">
+        <summary>OBS on another PC or a server?</summary>
+        <div class="ic-disclose-body">
+          <p>OBS sends here over your network. Allow it once: then OBS on your network can stream to InstantClone, and only with the stream key below. If Windows asks, allow InstantClone on private networks.</p>
+          <button class="ic-btn ic-btn-primary" id="wiz-remote-allow" onclick="wizAllowRemoteObs(this)">Allow streams from my network</button>
+          <div id="wiz-remote-rows" hidden>
+            <p>In OBS, set <b>Service: Custom</b> and paste these.</p>
+            <div class="wizard-obs-copy-row">
+              <span class="muted">Server</span>
+              <code class="mono blur-secret" id="wiz-remote-srv"></code>
+              <button class="ic-btn ic-btn-ghost" onclick="toggleSecret('wiz-remote-srv',this)">Show</button>
+              <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-remote-srv','Server URL')">Copy</button>
+            </div>
+            <div class="wizard-obs-copy-row">
+              <span class="muted">Stream key</span>
+              <code class="mono blur-secret" id="wiz-remote-key"></code>
+              <button class="ic-btn ic-btn-ghost" onclick="toggleSecret('wiz-remote-key',this)">Show</button>
+              <button class="ic-btn ic-btn-ghost" onclick="copyEl(this,'wiz-remote-key','stream key')">Copy</button>
+            </div>
+            <p class="muted">On a server or over the internet, use its public address instead, and open port <span id="wiz-remote-port"></span> in its firewall.</p>
+          </div>
+        </div>
+      </details>
+    </div>
     </div></div>
     <div class="w-app-pane" data-pane-app="streamlabs"><div class="w-app-pane-body">
       <!-- [data-state] = connect | missing | connected; see renderWizStreamlabs. -->
@@ -291,10 +268,6 @@
       <span class="muted" id="w-sl-import-msg">Streamlabs is signed in with Twitch, so it can hand over your key.</span>
     </div>
     <div id="w-key-help" class="w-key-help" hidden></div>
-    <div class="wiz-callout tip">
-      <span class="ic" aria-hidden="true">&#9733;</span>
-      <span><span class="wiz-callout-t">Playing ranked behind a delay?</span>While the delay is live, a <b>Cut after</b> button lets your reaction air in full, then cuts to live on its own, no counting seconds.</span>
-    </div>
   </div>
 
   <!-- STEP 4 (Twitch only): Enhanced Broadcasting + VOD audio -->
@@ -307,7 +280,7 @@
     <div class="wiz-feature">
       <div class="wiz-feature-h">Enhanced Broadcasting <span class="wiz-tag wiz-tag-twitch">Twitch feature</span></div>
       <p class="wiz-feature-b">Twitch's multi-track quality ladder (1080p / 720p / 480p&hellip;) so every viewer gets a smooth stream. <b>It just works</b>: InstantClone passes it on untouched. Nothing to set here.</p>
-      <details class="ic-disclose" data-app-only="obs">
+      <details class="ic-disclose" data-app-only="obs streamelements">
         <summary>How to turn it on in OBS</summary>
         <div class="ic-disclose-body">
           <p><b>In OBS:</b> if you registered InstantClone as a service (on the OBS step), open <b>Settings &rarr; Stream</b>, keep <b>Service</b> on <b>InstantClone</b> and turn on <b>Multi-track via InstantClone</b>, left on <b>Auto</b>.</p>
@@ -325,7 +298,7 @@
     <div class="wiz-feature">
       <div class="wiz-feature-h">Separate VOD audio <span class="wiz-tag wiz-tag-twitch">Twitch feature</span></div>
       <p class="wiz-feature-b">A second audio track for your Twitch VOD: keep copyrighted music in the <b>live</b> stream but out of the <b>recording</b>. Optional, and you can do it later in <b>System &rarr; Twitch &amp; OBS</b>.</p>
-      <details class="ic-disclose" data-app-only="obs">
+      <details class="ic-disclose" data-app-only="obs streamelements">
         <summary>Set it up now in OBS (3 steps)</summary>
         <div class="ic-disclose-body">
           <div data-vod-guide></div>
@@ -340,11 +313,9 @@
     </div>
   </div>
 
-  <div id="w-msg"></div>
-
   <div class="wiz-nav">
     <button class="wiz-skip" onclick="skipWizard()">Skip setup</button>
-    <span class="spacer"></span>
+    <div id="w-msg" role="status"></div>
     <button class="ic-btn ic-btn-ghost" id="wiz-back" onclick="wizBack()" hidden>&larr; Back</button>
     <button class="ic-btn ic-btn-primary" id="wiz-next" onclick="wizNext()">Next &rarr;</button>
   </div>

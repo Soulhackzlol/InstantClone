@@ -177,7 +177,7 @@ fn pps_rbsp() -> Vec<u8> {
     w.finish()
 }
 
-/// A coded picture, and the picture a decoder shows for it, which is what
+/// A coded keyframe, and the picture a decoder shows for it, which is what
 /// the next picture is coded against.
 pub struct Coded {
     pub nal: Vec<u8>,
@@ -229,11 +229,29 @@ fn idr_rbsp(frame: &YuvFrame, idr_pic_id: u32, tolerance: u8) -> (Vec<u8>, usize
     w.bit(false); // no_output_of_prior_pics_flag
     w.bit(false); // long_term_reference_flag
     write_slice_tail(&mut w);
-    let mut coder = PictureCoder::new(frame, None, tolerance);
+    let mut shown = frame.clone();
+    let mut coder = PictureCoder::new(frame, &mut shown, None, tolerance);
     for index in 0..coder.mb_count() {
         coder.code_intra(&mut w, index, 0);
     }
-    (w.finish(), id_at, coder.shown)
+    (w.finish(), id_at, shown)
+}
+
+/// What a decoder shows, kept from one P picture to the next.
+pub struct Shown {
+    pub now: YuvFrame,
+    /// Room for the picture before `now` while a P picture is coded: its
+    /// blocks can move from anywhere in it.
+    before: YuvFrame,
+}
+
+impl Shown {
+    pub fn new(now: YuvFrame) -> Self {
+        Self {
+            now,
+            before: YuvFrame::default(),
+        }
+    }
 }
 
 /// P picture, exact: blocks identical to `previous` are skipped, the rest
@@ -241,7 +259,7 @@ fn idr_rbsp(frame: &YuvFrame, idr_pic_id: u32, tolerance: u8) -> (Vec<u8>, usize
 /// skip against it; `frame_num` counts up from 1 after the IDR.
 #[cfg(test)]
 pub fn encode_p(frame: &YuvFrame, previous: &YuvFrame, frame_num: u32) -> Vec<u8> {
-    encode_p_within(frame, previous, frame_num, 0).nal
+    encode_p_within(frame, &mut Shown::new(previous.clone()), frame_num, 0)
 }
 
 /// P picture whose every sample lands within `tolerance` of `frame`.
@@ -249,10 +267,10 @@ pub fn encode_p(frame: &YuvFrame, previous: &YuvFrame, frame_num: u32) -> Vec<u8
 /// block already that close to `frame` is skipped.
 pub fn encode_p_within(
     frame: &YuvFrame,
-    shown_before: &YuvFrame,
+    shown: &mut Shown,
     frame_num: u32,
     tolerance: u8,
-) -> Coded {
+) -> Vec<u8> {
     let mut w = BitWriter::new();
     w.ue(0); // first_mb_in_slice
     w.ue(SLICE_TYPE_P);
@@ -263,7 +281,9 @@ pub fn encode_p_within(
     w.bit(false); // adaptive_ref_pic_marking_mode_flag
     write_slice_tail(&mut w);
 
-    let mut coder = PictureCoder::new(frame, Some(shown_before), tolerance);
+    let Shown { now, before } = shown;
+    before.copy_from(now);
+    let mut coder = PictureCoder::new(frame, now, Some(before), tolerance);
     let mut skip_run = 0;
     for index in 0..coder.mb_count() {
         if coder.try_skip(index) {
@@ -277,10 +297,7 @@ pub fn encode_p_within(
     if skip_run > 0 {
         w.ue(skip_run);
     }
-    Coded {
-        nal: bitstream::nal_unit(2, bitstream::NAL_SLICE, &w.finish()),
-        shown: coder.shown,
-    }
+    bitstream::nal_unit(2, bitstream::NAL_SLICE, &w.finish())
 }
 
 /// slice_qp_delta and the deblocking switch, shared by both slice types.
@@ -359,7 +376,7 @@ struct Attempt {
 struct PictureCoder<'a> {
     source: &'a YuvFrame,
     /// The decoder's picture: the one before, until a block is coded.
-    shown: YuvFrame,
+    shown: &'a mut YuvFrame,
     /// The picture before, which a P picture's blocks are moved from.
     /// `None` in an IDR.
     reference: Option<&'a YuvFrame>,
@@ -380,13 +397,20 @@ struct PictureCoder<'a> {
 }
 
 impl<'a> PictureCoder<'a> {
-    fn new(source: &'a YuvFrame, shown_before: Option<&'a YuvFrame>, tolerance: u8) -> Self {
+    /// `shown` starts as the picture before (any picture, for an IDR,
+    /// which codes every block).
+    fn new(
+        source: &'a YuvFrame,
+        shown: &'a mut YuvFrame,
+        reference: Option<&'a YuvFrame>,
+        tolerance: u8,
+    ) -> Self {
         let width_mbs = source.width / MB;
         let mb_count = width_mbs * (source.height / MB);
         Self {
             source,
-            shown: shown_before.unwrap_or(source).clone(),
-            reference: shown_before,
+            shown,
+            reference,
             motions: vec![None; mb_count],
             width_mbs,
             tolerance: i32::from(tolerance),
@@ -436,12 +460,12 @@ impl<'a> PictureCoder<'a> {
         let (luma_source, chroma_source) = macroblock_of(self.source, position);
         let luma = pick_luma(
             &luma_source,
-            &luma_predictions(&self.shown, position),
+            &luma_predictions(self.shown, position),
             self.tolerance,
         );
         let chroma = pick_chroma(
             &chroma_source,
-            &chroma_predictions(&self.shown, position),
+            &chroma_predictions(self.shown, position),
             self.tolerance,
         );
         let (Some(luma), Some(chroma)) = (luma, chroma) else {

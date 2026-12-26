@@ -14,6 +14,7 @@
 //! included, and says what each would have been.
 
 use super::alerts;
+use super::chat_look::{self, Asked};
 use super::chat_room::{self, ChatRoom};
 use super::clock;
 use super::event::{Event, EventKind};
@@ -67,6 +68,10 @@ const MAX_SAVED_LEN: usize = 500;
 /// How long a "Wait for chat" step waits when it names no time, and at most.
 const WAIT_CHAT_SECONDS: u64 = 30;
 const MAX_WAIT_CHAT_SECONDS: u64 = 300;
+/// The same for a "Chat vote" step.
+const VOTE_SECONDS: u64 = 30;
+const MIN_VOTE_SECONDS: u64 = 5;
+const MAX_VOTE_SECONDS: u64 = 600;
 /// How far back "everyone who chatted lately" looks when a step names no
 /// time, in minutes.
 const ACTIVE_MINUTES: u64 = 10;
@@ -81,6 +86,11 @@ pub const DEFAULT_CARD_COLOR: u32 = 0x5a_c8_fa;
 const TIMELINE_CHARS: usize = 4000;
 /// Why a step reaching past this PC was skipped on a test stream.
 const TEST_STREAM_SKIP: &str = "test stream: only the Test destination is on, so nothing was sent";
+/// Why a step for the logged-in Twitch channel was skipped.
+const OTHER_CHANNEL_SKIP: &str = "you're streaming to another Twitch channel";
+
+/// How long a pin put up by a test stays.
+const TEST_PIN_S: u64 = 10;
 
 /// Connections and persistent values a run can use.
 pub struct RunEnv {
@@ -96,6 +106,12 @@ pub struct RunEnv {
     /// Goals and timers (`{goal.subs}`, `{timer.subathon}`), which save
     /// themselves.
     pub goals: Arc<super::goals::Tracker>,
+    /// What "Pin" steps put up. It saves itself too.
+    pub pins: Arc<super::pins::Pins>,
+    /// The vote a "Chat vote" step runs.
+    pub votes: Arc<super::votes::Votes>,
+    /// What "Chat overlay" steps change on stream.
+    pub chat_looks: Arc<super::chat_look::ChatLooks>,
     /// Who chatted lately, and the messages steps are waiting for.
     pub chat_room: Arc<ChatRoom>,
     /// The streamer's own values (`{my.name}`), by name.
@@ -310,6 +326,10 @@ impl Kept {
     }
 }
 
+/// The variable with the chat log's id of the message that set a run off.
+/// For steps, not for texts: the editor never offers it.
+pub const CHAT_LINE: &str = "chat_line";
+
 /// The login a step means by "the viewer" (who started the run) or "the
 /// target" (who their command named). Twitch events name the viewer too.
 fn login_of(vars: &BTreeMap<String, String>, who: &str) -> Option<String> {
@@ -443,6 +463,7 @@ impl Runner {
         match step.kind {
             StepKind::If => return self.check(step).await,
             StepKind::Call => return self.call(step).await,
+            StepKind::Vote => return self.vote(step).await,
             StepKind::Stop => {
                 self.quiet = step.param("quiet") == "yes";
                 self.record("Stop", StepStatus::Ok, "");
@@ -479,6 +500,8 @@ impl Runner {
             StepKind::Overlay => self.overlay(step),
             StepKind::Dock => self.dock(step),
             StepKind::DeckKey => self.deck_key(step),
+            StepKind::Pin => self.pin(step),
+            StepKind::ChatLook => self.chat_look(step),
             StepKind::EditText => self.edit_text(step),
             StepKind::Timeline => self.timeline(step),
             StepKind::Obs => self.obs(step).await,
@@ -509,6 +532,21 @@ impl Runner {
         }
         self.record(label, StepStatus::Skipped, TEST_STREAM_SKIP);
         true
+    }
+
+    /// `skip_on_test_stream`, for a step that touches the logged-in Twitch
+    /// channel: also skipped while the stream goes to another one. Why, when
+    /// the step was skipped.
+    fn skip_twitch(&mut self, label: impl Into<String>) -> Option<&'static str> {
+        let label = label.into();
+        if self.skip_on_test_stream(label.clone()) {
+            return Some(TEST_STREAM_SKIP);
+        }
+        if self.ctx.test || self.ctx.dry || !self.host.live().other_channel {
+            return None;
+        }
+        self.record(label, StepStatus::Skipped, OTHER_CHANNEL_SKIP);
+        Some(OTHER_CHANNEL_SKIP)
     }
 
     /// In a dry run, record what a step would have sent instead of sending
@@ -863,6 +901,10 @@ impl Runner {
                     format!("/me {said}")
                 }
             }
+            Some(_) if self.ctx.vars.contains_key("own_channel") => {
+                let why = "Twitch commands only run in the channel you're logged in to";
+                return self.record("Twitch chat", StepStatus::Skipped, why);
+            }
             Some((name, words)) => return self.twitch_command(name, words).await,
             None => safe_chat_text(&self.marked(self.fill(step, "text"))),
         };
@@ -870,7 +912,17 @@ impl Runner {
             self.record("Chat", StepStatus::Skipped, "the message came out empty");
             return;
         }
-        if self.dry("Twitch chat", text.clone()) || self.skip_on_test_stream("Twitch chat") {
+        if self.dry("Twitch chat", text.clone()) {
+            return;
+        }
+        // Asked in the streamer's other Twitch channel: answered there, which
+        // is where they stream.
+        let channel = self.ctx.vars.get("own_channel").cloned();
+        let is_skipped = match channel {
+            Some(_) => self.skip_on_test_stream("Twitch chat"),
+            None => self.skip_twitch("Twitch chat").is_some(),
+        };
+        if is_skipped {
             return;
         }
         let as_bot = step.param("as") == "bot";
@@ -879,7 +931,7 @@ impl Runner {
             .flatten();
         let shown = text.clone();
         match self
-            .blocking(move |h| h.chat(&text, as_bot, reply_to.as_deref()))
+            .blocking(move |h| h.chat(&text, as_bot, (channel.as_deref(), reply_to.as_deref())))
             .await
         {
             Ok(()) => self.record("Twitch chat", StepStatus::Ok, shown),
@@ -887,11 +939,16 @@ impl Runner {
         }
     }
 
-    /// Where the run's chat message was typed, when that isn't the
-    /// streamer's Twitch chat (the only one InstantClone posts in).
+    /// Where the run's chat message was typed, when that isn't one of the
+    /// streamer's Twitch chats (the only ones InstantClone posts in).
     fn asked_elsewhere(&self) -> Option<String> {
-        if let Some(channel) = self.ctx.vars.get("chat_channel") {
+        let vars = &self.ctx.vars;
+        if let Some(channel) = vars.get("chat_channel") {
             return Some(format!("{channel}'s chat"));
+        }
+        // A destination's event names its platform too, and nobody asked.
+        if self.ctx.vars.contains_key("destination") {
+            return None;
         }
         match self.ctx.vars.get("platform").map(String::as_str) {
             None | Some("twitch") => None,
@@ -959,7 +1016,7 @@ impl Runner {
             Err(why) => return self.record(label, StepStatus::Failed, why),
         };
         let said = command.describe();
-        if self.dry(label, said.clone()) || self.skip_on_test_stream(label) {
+        if self.dry(label, said.clone()) || self.skip_twitch(label).is_some() {
             return;
         }
         if self.ctx.test {
@@ -1114,7 +1171,7 @@ impl Runner {
             );
             return;
         }
-        if self.skip_on_test_stream("VOD marker") {
+        if self.skip_twitch("VOD marker").is_some() {
             return;
         }
         let shown = description.clone();
@@ -1136,9 +1193,9 @@ impl Runner {
             );
             return;
         }
-        if self.skip_on_test_stream("Clip") {
+        if let Some(why) = self.skip_twitch("Clip") {
             self.set("clip.ok", "no");
-            self.set("clip.error", TEST_STREAM_SKIP);
+            self.set("clip.error", why);
             return;
         }
         match self.blocking(|h| h.clip()).await {
@@ -1295,6 +1352,151 @@ impl Runner {
         };
         self.host.dock_event(&self.fill(step, "group"), &text, card);
         self.record("Dock event", StepStatus::Ok, text);
+    }
+
+    /// Keep a line up on the dock and the phone deck, or take it down. A
+    /// test puts it up too, for a moment, so it can be seen landing.
+    fn pin(&mut self, step: &Step) {
+        let text = self.fill(step, "text");
+        let action = step.param("action");
+        if matches!(action, "done" | "clear") {
+            if self.ctx.test {
+                let detail = "would take pins down (tests leave yours up)";
+                return self.record("Pin", StepStatus::Skipped, detail);
+            }
+            // "Done" with no words left must not take every pin down.
+            let gone = match (action, text.trim()) {
+                ("clear", _) => self.env.pins.clear(""),
+                (_, "") => 0,
+                (_, words) => self.env.pins.clear(words),
+            };
+            let detail = match gone {
+                0 => "it wasn't up".to_string(),
+                1 => "took 1 down".to_string(),
+                n => format!("took {n} down"),
+            };
+            return self.record("Pin", StepStatus::Ok, detail);
+        }
+        let length = self.fill(step, "for");
+        let Some(seconds) = super::pins::seconds_in(&length) else {
+            let why = format!("\"{}\" isn't a time, like 3m or 90", length.trim());
+            return self.record("Pin", StepStatus::Failed, why);
+        };
+        let from = self.ctx.vars.get("user").cloned().unwrap_or_default();
+        let new = super::pins::NewPin {
+            text: &text,
+            from: &from,
+            seconds: match self.ctx.test {
+                true => TEST_PIN_S,
+                false => seconds,
+            },
+            on_stream: !self.ctx.test && step.param("stream") != "no",
+            test: self.ctx.test,
+        };
+        if self.dry("Pin", text.as_str()) {
+            return;
+        }
+        match self.env.pins.put(&new, super::twitch::unix_ms()) {
+            Ok(_) if self.ctx.test => {
+                let detail = format!("{text} (a test: up for {TEST_PIN_S} s)");
+                self.record("Pin", StepStatus::Ok, detail);
+            }
+            Ok(0) => self.record("Pin", StepStatus::Ok, text),
+            Ok(left) => {
+                let clock = super::goals::clock_text(left * 1000);
+                self.record("Pin", StepStatus::Ok, format!("{text} ({clock})"));
+            }
+            Err(why) => self.record("Pin", StepStatus::Failed, why),
+        }
+    }
+
+    /// Change the chat overlays that are on stream (see `chat_look`).
+    fn chat_look(&mut self, step: &Step) {
+        const LABEL: &str = "Chat overlay";
+        let overlay = step.param("overlay").trim().to_string();
+        let action = step.param("action").to_string();
+        let words = match action.as_str() {
+            "look" => self.fill(step, "look"),
+            "emoji" => self.fill(step, "emoji"),
+            "viewer" => self.fill(step, "words"),
+            _ => String::new(),
+        };
+        let mut words = words.trim().to_string();
+        let seconds = self.fill(step, "seconds");
+        let seconds = seconds
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(chat_look::DEFAULT_SECONDS);
+        let user = self.ctx.vars.get("user").cloned().unwrap_or_default();
+        let detail = match action.as_str() {
+            "look" if matches!(words.to_lowercase().as_str(), "" | "reset" | "off" | "none") => {
+                return self.record(LABEL, StepStatus::Skipped, "no look named")
+            }
+            "look" => format!("{words} for {seconds} s"),
+            "emoji" if words.is_empty() => {
+                return self.record(LABEL, StepStatus::Skipped, "no emoji")
+            }
+            "viewer" => match self.asked_look(&words) {
+                Asked::Unknown => {
+                    let why = "none of it is a colour or a style";
+                    return self.record(LABEL, StepStatus::Skipped, why);
+                }
+                Asked::Reset => {
+                    words.clear();
+                    format!("{user}: everyone's look again")
+                }
+                Asked::Look(look) => {
+                    words = look;
+                    format!("{user}: {words}")
+                }
+            },
+            "back" => "back to its own look".to_string(),
+            _ => words.clone(),
+        };
+        if self.ctx.test {
+            let detail = format!("would change it: {detail} (tests stay off stream)");
+            return self.record(LABEL, StepStatus::Skipped, detail);
+        }
+        let looks = self.env.chat_looks.clone();
+        match action.as_str() {
+            "look" => looks.put_on(&overlay, &words, seconds, super::twitch::unix_ms()),
+            "back" => looks.take_off(&overlay),
+            "emoji" => {
+                let line = self.ctx.vars.get(CHAT_LINE);
+                let line = line.and_then(|id| id.parse().ok()).unwrap_or(0);
+                looks.fly(&overlay, &words, step.param("how"), line);
+            }
+            _ => {
+                let Some(login) = login_of(&self.ctx.vars, "user") else {
+                    let why = "there is no viewer to change it for";
+                    return self.record(LABEL, StepStatus::Failed, why);
+                };
+                let platform = self
+                    .ctx
+                    .vars
+                    .get("platform")
+                    .map_or("twitch", String::as_str);
+                looks.wear(platform, &login, &user, &words);
+            }
+        }
+        self.record(LABEL, StepStatus::Ok, detail);
+    }
+
+    /// The look a viewer typed. The next steps get it as `{look}`, empty
+    /// when nothing in it was one, to say so in chat. Nothing at all takes
+    /// their look off.
+    fn asked_look(&mut self, words: &str) -> Asked {
+        let asked = match words {
+            "" => Asked::Reset,
+            words => chat_look::read_words(words),
+        };
+        let look = match &asked {
+            Asked::Look(look) => look.clone(),
+            Asked::Reset => "reset".to_string(),
+            Asked::Unknown => String::new(),
+        };
+        self.set("look", look);
+        asked
     }
 
     /// Light, flash or relabel the phone deck keys that run this
@@ -1648,6 +1850,116 @@ impl Runner {
         }
     }
 
+    /// Ask chat to pick one of a few answers and wait for the result. The
+    /// count stays open for as long as the delay is, on top of the clock on
+    /// stream: viewers see that clock late. Switching the integration off
+    /// takes the vote off the stream and ends the run here, as nothing after
+    /// it has a result to work with.
+    async fn vote(&mut self, step: &Step) -> Flow {
+        const LABEL: &str = "Chat vote";
+        let name = save_name(step, "vote");
+        let question = self.fill(step, "question").trim().to_string();
+        let answers = super::votes::answers_in(&self.fill(step, "answers"));
+        let numbered = |(n, answer)| format!("{} {answer}", n + 1);
+        let asked = answers.iter().enumerate().map(numbered);
+        let asked = asked.collect::<Vec<_>>().join(", ");
+        let seconds = self
+            .fill(step, "seconds")
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(VOTE_SECONDS)
+            .clamp(MIN_VOTE_SECONDS, MAX_VOTE_SECONDS);
+        if self.ctx.test {
+            let sample = super::votes::Tally {
+                winner: answers.first().cloned().unwrap_or_default(),
+                votes: 12,
+                total: 20,
+                tie: false,
+            };
+            self.voted(&name, &sample);
+            self.invite(step, &asked).await;
+            let detail = format!("would ask chat for {seconds}s (a test picks the first answer)");
+            self.record(LABEL, StepStatus::Skipped, detail);
+            return Flow::Continue;
+        }
+        const OFF: &str = "stopped: the integration was switched off";
+        let asker = self.ctx.integration_id.clone();
+        let votes = self.env.votes.clone();
+        if !votes.may_ask(&asker) {
+            self.record(LABEL, StepStatus::Skipped, OFF);
+            return Flow::Stop;
+        }
+        let late = u64::from(self.host.live().delay_ms) + super::votes::LATE_MS;
+        let now = super::twitch::unix_ms();
+        let id = match votes.open(&asker, &question, answers, (seconds * 1000, late), now) {
+            Ok(id) => id,
+            Err(why) => {
+                self.voted(&name, &super::votes::Tally::default());
+                self.set(format!("{name}.why"), &why);
+                self.record(LABEL, StepStatus::Failed, why);
+                return Flow::Continue;
+            }
+        };
+        let until = tokio::time::Instant::now() + Duration::from_millis(seconds * 1000 + late);
+        self.invite(step, &asked).await;
+        if let Some(gate) = &mut self.ctx.gate {
+            gate.give_back();
+        }
+        let is_over = tokio::select! {
+            _ = tokio::time::sleep_until(until) => true,
+            _ = votes.canceled(id) => false,
+        };
+        if !is_over {
+            self.record(LABEL, StepStatus::Skipped, OFF);
+            return Flow::Stop;
+        }
+        // Before waiting for a place to run in: overlays show the result now.
+        let tally = votes.close(id, super::twitch::unix_ms());
+        if let Some(gate) = &mut self.ctx.gate {
+            gate.take_again().await;
+        }
+        self.voted(&name, &tally);
+        let detail = if tally.total == 0 {
+            format!("{asked}: nobody voted")
+        } else {
+            let (won, votes, total) = (&tally.winner, tally.votes, tally.total);
+            format!("{won}, with {votes} of {total} votes")
+        };
+        self.record(LABEL, StepStatus::Ok, detail);
+        Flow::Continue
+    }
+
+    /// What a "Chat vote" step says in chat, once the vote is open. In it
+    /// `{answers}` is the vote's own, whatever the run calls that otherwise.
+    async fn invite(&mut self, step: &Step, asked: &str) {
+        const ANSWERS: &str = "answers";
+        let say = step.param("say");
+        if say.trim().is_empty() {
+            return;
+        }
+        let others = self.ctx.vars.insert(ANSWERS.into(), asked.into());
+        self.chat(&Step::new(StepKind::Chat, &[("text", say)]))
+            .await;
+        match others {
+            Some(others) => self.set(ANSWERS, others),
+            None => {
+                self.ctx.vars.remove(ANSWERS);
+            }
+        }
+    }
+
+    /// What a "Chat vote" step hands the next steps.
+    fn voted(&mut self, name: &str, tally: &super::votes::Tally) {
+        let yes_no = |yes: bool| if yes { "yes" } else { "no" };
+        self.set(format!("{name}.ok"), yes_no(tally.total > 0));
+        self.set(format!("{name}.winner"), &tally.winner);
+        self.set(format!("{name}.votes"), tally.votes.to_string());
+        self.set(format!("{name}.total"), tally.total.to_string());
+        self.set(format!("{name}.percent"), tally.percent().to_string());
+        self.set(format!("{name}.tie"), yes_no(tally.tie));
+        self.set(format!("{name}.why"), "");
+    }
+
     /// Switch a channel points reward on or off, so viewers can only
     /// redeem it when it makes sense (not while a round is already running).
     async fn reward(&mut self, step: &Step) {
@@ -1661,7 +1973,7 @@ impl Runner {
                 "tests never change your Twitch rewards",
             );
         }
-        if self.skip_on_test_stream(label.clone()) {
+        if self.skip_twitch(label.clone()).is_some() {
             return;
         }
         match self.blocking(move |h| h.reward(&title, enabled)).await {
@@ -1699,9 +2011,9 @@ impl Runner {
             let detail = format!("would set {wanted} (tests never change your channel)");
             return self.record(label, StepStatus::Skipped, detail);
         }
-        if self.skip_on_test_stream(label) {
+        if let Some(why) = self.skip_twitch(label) {
             self.set("stream.ok", "no");
-            self.set("stream.error", TEST_STREAM_SKIP);
+            self.set("stream.error", why);
             return;
         }
         let done = self
@@ -2636,6 +2948,8 @@ mod tests {
         offline: bool,
         /// OBS streams only to the Test destination.
         test_stream: bool,
+        /// The stream goes to another Twitch channel than the login's.
+        other_channel: bool,
     }
 
     impl Host for FakeHost {
@@ -2648,6 +2962,7 @@ mod tests {
                 hold_left_ms: 102_000,
                 channel: "texaz".into(),
                 test_stream: self.test_stream,
+                other_channel: self.other_channel,
                 ..LiveState::default()
             }
         }
@@ -2698,10 +3013,16 @@ mod tests {
                 .push(format!("phone {topic} {title} {text}"));
             Ok(())
         }
-        fn chat(&self, text: &str, as_bot: bool, reply_to: Option<&str>) -> Result<(), String> {
+        fn chat(
+            &self,
+            text: &str,
+            as_bot: bool,
+            (channel, reply_to): (Option<&str>, Option<&str>),
+        ) -> Result<(), String> {
+            let to = channel.map_or(String::new(), |c| format!("#{c} "));
             self.calls
                 .lock()
-                .push(format!("chat bot={as_bot} reply={reply_to:?} {text}"));
+                .push(format!("chat {to}bot={as_bot} reply={reply_to:?} {text}"));
             Ok(())
         }
         fn chat_command(&self, command: &ChatCommand) -> Result<(), String> {
@@ -2803,6 +3124,15 @@ mod tests {
             saved: Default::default(),
             data_changed: Box::new(|| {}),
             goals: Arc::new(crate::integrations::goals::Tracker::new(
+                None,
+                Default::default(),
+            )),
+            pins: Arc::new(crate::integrations::pins::Pins::new(
+                None,
+                Default::default(),
+            )),
+            votes: Default::default(),
+            chat_looks: Arc::new(crate::integrations::chat_look::ChatLooks::new(
                 None,
                 Default::default(),
             )),
@@ -3180,6 +3510,53 @@ mod tests {
             .map(|l| l.label.as_str())
             .collect();
         assert_eq!(skipped.len(), 5, "{log:?}");
+    }
+
+    /// Streaming to another Twitch channel, nothing touches the logged-in
+    /// one, and what isn't Twitch goes on as always.
+    #[tokio::test]
+    async fn a_stream_to_another_channel_leaves_the_logged_in_one_alone() {
+        let host = Arc::new(FakeHost {
+            other_channel: true,
+            ..FakeHost::default()
+        });
+        let steps = [
+            Step::new(StepKind::Chat, &[("text", "the delay is on")]),
+            Step::new(StepKind::Chat, &[("text", "/announce hi")]),
+            Step::new(StepKind::Marker, &[("description", "clutch")]),
+            Step::new(StepKind::Clip, &[]),
+            Step::new(StepKind::Reward, &[("title", "Hydrate"), ("action", "on")]),
+            Step::new(StepKind::Channel, &[("title", "testing")]),
+            Step::new(
+                StepKind::Http,
+                &[("url", "https://example.com/{clip.ok}{stream.ok}")],
+            ),
+        ];
+        let (_, log) = go(&host, &steps, ctx(&[], false)).await;
+        assert_eq!(
+            host.calls.lock().as_slice(),
+            ["http POST https://example.com/nono "]
+        );
+        let skipped = log.iter().filter(|l| l.detail == OTHER_CHANNEL_SKIP);
+        assert_eq!(skipped.count(), 6, "{log:?}");
+
+        // Asked in the channel streamed to, it is answered there.
+        let asked = [("platform", "twitch"), ("own_channel", "second_me")];
+        let (_, log) = go(&host, &steps[..2], ctx(&asked, false)).await;
+        assert_eq!(
+            log[1].status,
+            StepStatus::Skipped,
+            "commands run as its owner"
+        );
+        let calls = host.calls.lock().clone();
+        assert_eq!(
+            calls[1..],
+            ["chat #second_me bot=false reply=None the delay is on"]
+        );
+
+        // The streamer's own Test button still posts.
+        let (_, log) = go(&host, &steps[..1], ctx(&[], true)).await;
+        assert_eq!(log[0].status, StepStatus::Ok);
     }
 
     /// A clip skipped on a test stream tells the next steps it failed, so
@@ -3565,6 +3942,17 @@ mod tests {
         let (_, log) = go(&host, &steps, ctx(&extra, false)).await;
         assert_eq!(log[0].status, StepStatus::Skipped);
         assert_eq!(host.calls.lock().as_slice(), ["overlay Ana|hi Ana|8||"]);
+        // A destination that dropped asked nothing: Twitch chat hears of it.
+        let dropped = [("destination", "Main"), ("platform", "kick")];
+        let steps = [Step::new(
+            StepKind::Chat,
+            &[("text", "{destination} is back")],
+        )];
+        let (_, log) = go(&host, &steps, ctx(&dropped, false)).await;
+        assert_eq!(
+            (log[0].status, log[0].detail.as_str()),
+            (StepStatus::Ok, "Main is back")
+        );
     }
 
     #[tokio::test]
@@ -4009,6 +4397,7 @@ mod tests {
         env.goals.configure(
             &[Goal::from_json(&subs.unwrap()).unwrap()],
             &[Timer::from_json(&break_.unwrap()).unwrap()],
+            0,
         );
         let goal = |pairs: &[(&str, &str)]| Step::new(StepKind::Goal, pairs);
         let steps = [
@@ -4049,6 +4438,42 @@ mod tests {
         let (_, log) = run(&steps, ctx(&[("arg1", "5")], true), host, env.clone()).await;
         assert_eq!(log[0].status, StepStatus::Skipped);
         assert_eq!(env.goals.goal_text("subs").unwrap(), "3");
+    }
+
+    /// A redeem pins its challenge with its time, words that aren't a time
+    /// say so, "done" takes down only the one it names, and a test's pin is
+    /// gone in a moment and never on stream.
+    #[tokio::test]
+    async fn a_pin_step_puts_lines_up_and_takes_them_down() {
+        let env = env();
+        let pin = |pairs: &[(&str, &str)]| Step::new(StepKind::Pin, pairs);
+        let steps = [
+            pin(&[("text", "{reward}"), ("for", "3m")]),
+            pin(&[("text", "Water"), ("stream", "no")]),
+            pin(&[("text", "Bad"), ("for", "{arg1}")]),
+            pin(&[("action", "done"), ("text", "water")]),
+            pin(&[("action", "done"), ("text", "{nothing}")]),
+        ];
+        let vars = [("reward", "No scope"), ("arg1", "pizza"), ("user", "Nat")];
+        let host = Arc::new(FakeHost::default());
+        let (_, log) = run(&steps, ctx(&vars, false), host, env.clone()).await;
+        let details: Vec<&str> = log.iter().map(|l| l.detail.as_str()).collect();
+        assert_eq!(details[..2], ["No scope (3:00)", "Water"]);
+        assert_eq!(log[2].status, StepStatus::Failed);
+        assert_eq!(details[3..], ["took 1 down", "it wasn't up"]);
+        let up = env.pins.to_json();
+        assert_eq!(up.as_array().unwrap().len(), 1);
+        assert_eq!(up.as_array().unwrap()[0].str_or("from", ""), "Nat");
+
+        let all = [
+            pin(&[("action", "clear")]),
+            pin(&[("text", "Try me"), ("for", "1h")]),
+        ];
+        let host = Arc::new(FakeHost::default());
+        let (_, log) = run(&all, ctx(&[], true), host, env.clone()).await;
+        assert_eq!(log[0].status, StepStatus::Skipped, "yours stay up");
+        assert_eq!(env.pins.to_json().as_array().unwrap().len(), 2);
+        assert_eq!(env.pins.overlay_json().as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -4232,6 +4657,93 @@ mod tests {
         assert!(wrote.ends_with("no"), "{wrote}");
     }
 
+    /// A vote's clock runs out, then it waits for the delay before it
+    /// counts: a viewer's vote sent on seeing the last second still counts.
+    #[tokio::test(start_paused = true)]
+    async fn a_vote_waits_for_viewers_behind_the_delay() {
+        let env = env();
+        let steps = [
+            Step::new(
+                StepKind::Vote,
+                &[("question", "Who?"), ("answers", "Jett, Sova")],
+            ),
+            says("{vote.ok} {vote.winner} {vote.percent}"),
+        ];
+        let votes = env.votes.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(29)).await;
+            let now = super::super::twitch::unix_ms();
+            votes.heard("twitch", "bo", "2", now);
+            votes.heard("kick", "bo", "sova", now);
+            votes.heard("twitch", "cy", "1", now);
+        });
+        let started = tokio::time::Instant::now();
+        let wrote = as_ana(&env, &steps, false).await;
+        assert!(wrote.ends_with("yes Sova 67"), "{wrote}");
+        assert!(started.elapsed() >= Duration::from_secs(30));
+        let test = as_ana(&env, &steps, true).await;
+        assert!(test.ends_with("yes Jett 60") || test.is_empty(), "{test}");
+    }
+
+    /// Switched off in the middle of its vote, a run ends there and says no
+    /// result; one that comes to its vote later never opens it. Steps of a
+    /// run without a vote go on: what they changed is put back.
+    #[tokio::test(start_paused = true)]
+    async fn switching_an_integration_off_ends_its_vote() {
+        let vote = || Step::new(StepKind::Vote, &[("answers", "Jett, Sova")]);
+        let wait = |s| Step::new(StepKind::Wait, &[("seconds", s)]);
+        let off_after = |env: &Arc<RunEnv>, seconds| {
+            let votes = env.votes.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(seconds)).await;
+                votes.allow(Default::default());
+            });
+        };
+        let started = tokio::time::Instant::now();
+        let (host, during) = (Arc::new(FakeHost::default()), env());
+        off_after(&during, 5);
+        let steps = [vote(), says("result")];
+        let (status, _) = run(&steps, ctx(&[], false), host.clone(), during).await;
+        assert_eq!(status, RunStatus::Stopped);
+        assert_eq!(started.elapsed().as_secs(), 5);
+        let before = env();
+        off_after(&before, 5);
+        let steps = [wait("10"), vote(), says("result")];
+        let (status, _) = run(&steps, ctx(&[], false), host.clone(), before.clone()).await;
+        assert_eq!(status, RunStatus::Stopped);
+        assert_eq!(before.votes.to_json(0), crate::json::Value::Null);
+        assert!(host.calls.lock().is_empty());
+        let without = env();
+        off_after(&without, 5);
+        let steps = [wait("10"), says("put back")];
+        let (status, _) = run(&steps, ctx(&[], false), host.clone(), without).await;
+        assert_eq!(status, RunStatus::Ok);
+        assert_eq!(host.calls.lock().len(), 1);
+    }
+
+    /// A vote's invitation lists its own answers, also when the run calls
+    /// something else that, which it has back afterwards.
+    #[tokio::test]
+    async fn a_votes_invitation_names_its_answers() {
+        let steps = [
+            Step::new(
+                StepKind::Vote,
+                &[("answers", "{typed}"), ("say", "Pick: {answers}")],
+            ),
+            says("{answers}"),
+        ];
+        let vars = [("typed", "Jett|Sova"), ("answers", "mine")];
+        let host = Arc::new(FakeHost::default());
+        let (_, log) = go(&host, &steps, ctx(&vars, true)).await;
+        assert!(
+            log.iter()
+                .any(|l| l.detail.contains("Pick: 1 Jett, 2 Sova")),
+            "{:?}",
+            log.iter().map(|l| &l.detail).collect::<Vec<_>>()
+        );
+        assert!(!log.iter().any(|l| l.detail.contains("Pick: mine")));
+    }
+
     #[tokio::test]
     async fn a_block_runs_in_place_and_its_stop_ends_the_run() {
         let call = |block| Step::new(StepKind::Call, &[("block", block)]);
@@ -4363,7 +4875,12 @@ mod tests {
             fn phone(&self, _: &str, _: &str, _: &str, _: &str, _: &str) -> Result<(), String> {
                 Ok(())
             }
-            fn chat(&self, _: &str, _: bool, _: Option<&str>) -> Result<(), String> {
+            fn chat(
+                &self,
+                _: &str,
+                _: bool,
+                _: (Option<&str>, Option<&str>),
+            ) -> Result<(), String> {
                 Ok(())
             }
             fn chat_command(&self, _: &ChatCommand) -> Result<(), String> {

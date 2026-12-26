@@ -48,9 +48,18 @@ pub enum EventKind {
     TwitchRaid,
     TwitchRedeem,
     TwitchAd,
+    // From Kick, YouTube and TikTok, read from their chats (see `chats`).
+    ChatsSub,
+    ChatsGift,
+    ChatsPaid,
+    ChatsHost,
+    ChatsReward,
+    ChatsFollow,
     // Made by the goals and timers (see `goals`).
     GoalReached,
     TimerEnded,
+    /// A pin's countdown ended (see `pins`).
+    PinEnded,
 }
 
 /// One variable an event carries: its name and a sample value.
@@ -60,11 +69,14 @@ pub type VarSpec = (&'static str, &'static str);
 /// label). Saved among the trigger's filters, read by the engine.
 pub type ParamSpec = (&'static str, &'static str, &'static str);
 
+/// The group of what the chats beside Twitch's report.
+const OTHER_CHATS: &str = "Kick, YouTube and TikTok";
+
 /// The most any trigger setting can be. See `EventKind::param`.
 const MAX_PARAM: f64 = 1_000_000.0;
 
 impl EventKind {
-    pub const ALL: [EventKind; 38] = [
+    pub const ALL: [EventKind; 45] = [
         EventKind::ObsConnected,
         EventKind::ObsDisconnected,
         EventKind::EbDetected,
@@ -102,8 +114,15 @@ impl EventKind {
         EventKind::TwitchRaid,
         EventKind::TwitchRedeem,
         EventKind::TwitchAd,
+        EventKind::ChatsSub,
+        EventKind::ChatsGift,
+        EventKind::ChatsPaid,
+        EventKind::ChatsHost,
+        EventKind::ChatsReward,
+        EventKind::ChatsFollow,
         EventKind::GoalReached,
         EventKind::TimerEnded,
+        EventKind::PinEnded,
     ];
 
     pub fn id(self) -> &'static str {
@@ -144,8 +163,15 @@ impl EventKind {
             EventKind::TwitchRaid => "twitch_raid",
             EventKind::TwitchRedeem => "twitch_redeem",
             EventKind::TwitchAd => "twitch_ad",
+            EventKind::ChatsSub => "chats_sub",
+            EventKind::ChatsGift => "chats_gift",
+            EventKind::ChatsPaid => "chats_paid",
+            EventKind::ChatsHost => "chats_host",
+            EventKind::ChatsReward => "chats_reward",
+            EventKind::ChatsFollow => "chats_follow",
             EventKind::GoalReached => "goal_reached",
             EventKind::TimerEnded => "timer_ended",
+            EventKind::PinEnded => "pin_ended",
         }
     }
 
@@ -191,8 +217,15 @@ impl EventKind {
             EventKind::TwitchRaid => "A raid comes in",
             EventKind::TwitchRedeem => "Someone redeems channel points",
             EventKind::TwitchAd => "An ad break starts",
+            EventKind::ChatsSub => "Someone subscribes or becomes a member",
+            EventKind::ChatsGift => "Someone sends a gift",
+            EventKind::ChatsPaid => "A Super Chat comes in",
+            EventKind::ChatsHost => "Someone hosts you on Kick",
+            EventKind::ChatsReward => "Someone redeems a Kick reward",
+            EventKind::ChatsFollow => "Someone follows on TikTok",
             EventKind::GoalReached => "A goal is reached",
             EventKind::TimerEnded => "A timer runs out",
+            EventKind::PinEnded => "A pin's time is up",
         }
     }
 
@@ -234,14 +267,22 @@ impl EventKind {
             | EventKind::TwitchRaid
             | EventKind::TwitchRedeem
             | EventKind::TwitchAd => "Twitch",
-            EventKind::GoalReached | EventKind::TimerEnded => "Goals and timers",
+            EventKind::ChatsSub
+            | EventKind::ChatsGift
+            | EventKind::ChatsPaid
+            | EventKind::ChatsHost
+            | EventKind::ChatsReward
+            | EventKind::ChatsFollow => OTHER_CHATS,
+            EventKind::GoalReached | EventKind::TimerEnded | EventKind::PinEnded => {
+                "Goals and timers"
+            }
         }
     }
 
-    /// Something InstantClone itself saw happen, not OBS or Twitch telling
-    /// it (those need a connection to them while a trigger listens).
+    /// Something InstantClone itself saw happen, not OBS or a platform
+    /// telling it (those need a connection to them).
     pub fn is_own(self) -> bool {
-        !matches!(self.group(), "OBS" | "Twitch")
+        !matches!(self.group(), "OBS" | "Twitch" | OTHER_CHATS)
     }
 
     /// Heard from OBS's WebSocket server, which must then be connected.
@@ -367,6 +408,47 @@ impl EventKind {
                 ("input", "with lemon"),
             ],
             EventKind::TwitchAd => &[("seconds", "90"), ("automatic", "yes")],
+            // `months` is 0 for a new one, or where the platform keeps it.
+            EventKind::ChatsSub => &[
+                ("user", "Nat"),
+                ("user_login", "nat"),
+                ("platform", "kick"),
+                ("months", "3"),
+            ],
+            // `gift_name` is TikTok's ("Rose"), blank for gifted subs.
+            EventKind::ChatsGift => &[
+                ("user", "Nat"),
+                ("user_login", "nat"),
+                ("platform", "kick"),
+                ("count", "5"),
+                ("gift_name", ""),
+            ],
+            // `amount` as YouTube writes it, in the viewer's currency.
+            EventKind::ChatsPaid => &[
+                ("user", "Nat"),
+                ("user_login", "nat"),
+                ("platform", "youtube"),
+                ("amount", "5.00 €"),
+                ("message", "love the stream"),
+            ],
+            EventKind::ChatsHost => &[
+                ("user", "Nat"),
+                ("user_login", "nat"),
+                ("platform", "kick"),
+                ("viewers", "42"),
+            ],
+            EventKind::ChatsReward => &[
+                ("user", "Nat"),
+                ("user_login", "nat"),
+                ("platform", "kick"),
+                ("reward", "Hydrate"),
+                ("input", "with lemon"),
+            ],
+            EventKind::ChatsFollow => &[
+                ("user", "Nat"),
+                ("user_login", "nat"),
+                ("platform", "tiktok"),
+            ],
             // `goal` and `timer` are the names you gave them; the ids are
             // what `{goal.subs}` and a step know them by.
             EventKind::GoalReached => &[
@@ -376,6 +458,8 @@ impl EventKind {
                 ("target", "50"),
             ],
             EventKind::TimerEnded => &[("timer", "Subathon"), ("timer_id", "subathon")],
+            // Who asked for it, blank when no viewer did.
+            EventKind::PinEnded => &[("pin", "No scope"), ("user", "Nat")],
             EventKind::ObsConnected
             | EventKind::EbDetected
             | EventKind::AllDestinationsDown
@@ -397,9 +481,14 @@ impl EventKind {
             // The least amount that runs it (`min_<variable>`, see
             // `at_least`). 1 is any: every one has at least that.
             EventKind::TwitchCheer => &[("min_bits", "1", "At least (bits)")],
-            EventKind::TwitchRaid => &[("min_viewers", "1", "At least (viewers)")],
+            EventKind::TwitchRaid | EventKind::ChatsHost => {
+                &[("min_viewers", "1", "At least (viewers)")]
+            }
             EventKind::TwitchGift => &[("min_count", "1", "At least (subs)")],
-            EventKind::TwitchResub => &[("min_months", "1", "At least (months)")],
+            EventKind::ChatsGift => &[("min_count", "1", "At least (gifts)")],
+            EventKind::TwitchResub | EventKind::ChatsSub => {
+                &[("min_months", "1", "At least (months)")]
+            }
             _ => &[],
         }
     }

@@ -1,8 +1,41 @@
+/* - Over the page: dialogs, menus, popovers -------- */
+/* They all come and go the same way: a short rise and fade in, quicker out.
+   Transitions, not keyframes, so one closed half way in, or opened again
+   half way out, turns around from where it is. `hidden` is the closed state
+   (.closing for one about to be removed), and `display` waits for the way
+   out (allow-discrete). */
+
 /* The dialog frame every dialog uses (Reset, the destination editor,
    Integrations): over the page, centred, on a dimmed backdrop. While one is
-   open the page behind it does not scroll. */
+   open (showDialog) the page behind it does not scroll. */
+html.dialog-open{overflow:hidden;scrollbar-gutter:stable}
 .ic-modal{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px}
-.ic-modal[hidden]{display:none}
-.ic-modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(4px);
-  animation:fadeIn .18s var(--ease-out)}
-html:has(.ic-modal:not([hidden])){overflow:hidden;scrollbar-gutter:stable}
+.ic-modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(4px)}
+.ic-modal{transition:display .24s allow-discrete}
+.ic-modal-backdrop,.st-modal,.find-pop{transition:opacity .24s var(--ease-out),display .24s allow-discrete}
+.ic-modal>:not(.ic-modal-backdrop),.st-modal>.st-modal-card,.find-pop>*{
+  transition:opacity .2s var(--ease-out),transform .32s var(--ease-panel)}
+:is(.ic-modal,.st-modal,.find-pop)[hidden]{pointer-events:none}
+.ic-modal[hidden]>.ic-modal-backdrop,.st-modal[hidden],.find-pop[hidden]{opacity:0;transition-duration:.18s}
+.ic-modal[hidden]>:not(.ic-modal-backdrop),.st-modal[hidden]>.st-modal-card,.find-pop[hidden]>*{
+  opacity:0;transform:translateY(8px) scale(.98);transition-duration:.16s}
+@starting-style{
+  .ic-modal>.ic-modal-backdrop,.st-modal,.find-pop{opacity:0}
+  .ic-modal>:not(.ic-modal-backdrop),.st-modal>.st-modal-card,.find-pop>*{opacity:0;transform:translateY(12px) scale(.97)}
+}
+/* A menu grows out of what opened it (its transform-origin). */
+.ig-menu,.st-menu-pop,.sys-find-results,.cp,.help-menu,.ig-vmenu{
+  transition:opacity .14s var(--ease-out),transform .24s var(--ease-panel),display .24s allow-discrete}
+:is(.ig-menu,.st-menu-pop,.sys-find-results,.cp,.help-menu):is([hidden],.closing),.ig-vmenu:not(.on){
+  opacity:0;transform:translateY(-3px) scale(.97);pointer-events:none;transition-duration:.12s}
+@starting-style{
+  .ig-menu,.st-menu-pop,.sys-find-results,.cp,.help-menu,.ig-vmenu.on{opacity:0;transform:translateY(-5px) scale(.95)}
+}
+/* A question (askFirst): the dialog frame, small. */
+.ic-ask{z-index:1100}
+.ic-ask .ic-modal-card{width:min(420px,100%)}
+.ic-ask .ic-modal-head{padding-bottom:6px}
+.ic-ask .ic-modal-body{padding-bottom:20px;line-height:1.55;color:var(--fg-3);text-wrap:pretty}
+.ic-ask .ic-modal-body:empty{display:none}
+.ic-ask.calm .ic-modal-card{border-color:var(--line-2)}
+.ic-ask.calm .ic-modal-foot{background:var(--bg-2);border-top-color:var(--line)}

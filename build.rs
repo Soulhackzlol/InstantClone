@@ -55,6 +55,10 @@ fn main() {
         ("integrations.js", false),
         // The Overlay Studio editor, the same way.
         ("studio.js", false),
+        // The chat overlay: what draws it, and its editor.
+        ("chat-overlay.js", false),
+        ("chat-overlay.css", false),
+        ("chat-editor.html", false),
     ] {
         let raw = match PIECED.iter().find(|(served, _)| served == name) {
             Some((_, skeleton)) => read_pieced(&web_dir, skeleton),
@@ -135,6 +139,8 @@ const PIECED: &[(&str, &str)] = &[
     ("index.html", "dashboard/index.html"),
     ("integrations.js", "integrations/integrations.js"),
     ("phone.html", "phone/phone.html"),
+    ("chat-overlay.js", "chat-overlay/chat-overlay.js"),
+    ("chat-editor.html", "chat-editor/chat-editor.html"),
 ];
 
 /// A served file built from its skeleton (see src/pieced.rs for the

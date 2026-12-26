@@ -3,7 +3,8 @@
 // own design, sound and words). Kept as If steps in the moment's own
 // steps, "if {bits} is less than 1000: the alert, otherwise: the bigger
 // one", each inside the last, so the builder shows them as they are.
-const TIER_VARS = {twitch_cheer:'bits', twitch_raid:'viewers', twitch_gift:'count', twitch_resub:'months'};
+const TIER_VARS = {twitch_cheer:'bits', twitch_raid:'viewers', twitch_gift:'count', twitch_resub:'months',
+  chats_gift:'count', chats_host:'viewers', chats_sub:'months'};
 const TIER_UNITS = {bits:'bits', viewers:'viewers', count:'subs', months:'months'};
 const TIER_FIRST = {bits:1000, viewers:50, count:5, months:12};
 // The amount's word in the page's language ("months", "meses").

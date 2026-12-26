@@ -5,21 +5,26 @@
 //! until a Mach impl is added.
 
 use crate::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-/// One sampler per process. Cheap to create; calling `sample()` more
-/// than once per second is wasted work since the OS counters update in
-/// 100 ns ticks and CPU% needs a non-trivial wall delta to be meaningful.
+/// How long one reading is handed out. Every open page asks several times a
+/// second: a fresh one each time would be too short to mean anything, and
+/// would send every page a new state for a number that only jittered.
+const SAMPLE_EVERY: Duration = Duration::from_secs(1);
+
+/// One sampler per process, shared by every open page.
 pub struct SysStat {
     // Previous (user + kernel) jiffy total and the wall time we read it.
-    // Mutex<…> is fine - there's exactly one caller (the web /state path).
     prev: Mutex<Option<(u64, Instant)>>,
+    /// The last reading and when it was taken.
+    last: Mutex<Option<(Instant, (f32, u64))>>,
 }
 
 impl SysStat {
     pub fn new() -> Self {
         Self {
             prev: Mutex::new(None),
+            last: Mutex::new(None),
         }
     }
 
@@ -27,7 +32,15 @@ impl SysStat {
     /// are zero. Errors are swallowed - a missing metric is better than
     /// a 500 from /state.
     pub fn sample(&self) -> (f32, u64) {
-        platform::sample(self)
+        let mut last = self.last.lock();
+        match *last {
+            Some((at, reading)) if at.elapsed() < SAMPLE_EVERY => reading,
+            _ => {
+                let reading = platform::sample(self);
+                *last = Some((Instant::now(), reading));
+                reading
+            }
+        }
     }
 }
 

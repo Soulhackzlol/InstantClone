@@ -3,7 +3,11 @@
 // can scan: errors red, warnings amber, good news green, each source in its
 // own colour. Filters narrow it by severity, source or text, and the text
 // found is marked. The log only grows at the end, so new lines are appended
-// (and ease in) rather than the whole list rebuilt every poll.
+// (and ease in) rather than the whole list rebuilt every poll, and only the
+// newest LOG_PAGE that match are drawn, with another page each time you
+// scroll up to the first: all 1,500 at once froze the page as the tab opened.
+const LOG_PAGE = 250;
+const LOG_OLDER_AT_PX = 400;   // this near the top, the page before is drawn
 const LOG_ERROR = /\b(disconnected|failed|failure|error|errors|refused|rejected|invalid|denied|aborted)\b|could not|couldn't/i;
 const LOG_WARN = /\b(retry|retrying|retries|waiting|timed out|stale|warning|fallback|too small)\b|holding off|nothing goes out|can't|cannot/i;
 const LOG_RETRY = /\b(retry|retrying|retries)\b/i;
@@ -15,7 +19,8 @@ const LOG_HUES = [210, 160, 280, 40, 330, 120, 250, 15, 185, 300];
 // `unseen`: lines that arrived while scrolled up to read.
 // `clears`: how many times Clear went through, so a poll sent before one
 // can't draw the old lines back.
-const logView = {lines: [], level: 'all', source: '', text: '', started: 0, unseen: 0, clears: 0};
+// `entries`: every line, parsed. `drawn`: the ones with a row on the page.
+const logView = {lines: [], entries: [], drawn: [], level: 'all', source: '', text: '', started: 0, unseen: 0, clears: 0};
 const logClock = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit', second:'2-digit'});
 
 function parseLogLine(line){
@@ -46,14 +51,14 @@ function logSourceHue(name){
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   return LOG_HUES[hash % LOG_HUES.length];
 }
-// `fresh`: it arrived while the log was on screen, so it eases in.
-function logRow(line, fresh){
-  const entry = parseLogLine(line);
-  const row = document.createElement('div');
+const logEntry = line => ({...parseLogLine(line), line, text: line.toLowerCase(), row: null});
+// An entry's row, made once. `fresh`: it arrived while the log was on
+// screen, so it eases in.
+function logRow(entry, fresh){
+  if (entry.row) return entry.row;
+  const row = entry.row = document.createElement('div');
   row.className = 'log-row lvl-' + entry.level + (fresh ? ' log-new' : '');
-  row.dataset.level = entry.level;
   row.dataset.source = entry.source;
-  row.dataset.text = line.toLowerCase();
   const time = document.createElement('span');
   time.className = 'log-t';
   const since = fmtLogTime(entry.secs);
@@ -71,7 +76,7 @@ function logRow(line, fresh){
   message.className = 'log-msg';
   message.textContent = entry.message;
   row._message = entry.message;
-  row._line = line;
+  row._line = entry.line;
   row.title = 'Click to copy this line';
   row.append(time, source, message);
   return row;
@@ -86,17 +91,14 @@ async function copyLogRow(row){
 }
 // Every warning and error, oldest first.
 function copyLogProblems(btn){
-  const problems = logView.lines.filter(line => {
-    const level = parseLogLine(line).level;
-    return level === 'err' || level === 'warn';
-  });
+  const problems = logView.entries.filter(entry => entry.level === 'err' || entry.level === 'warn').map(entry => entry.line);
   copyText(btn, problems.join('\n'), 'the problems');
 }
-function logRowVisible(row){
-  if (logView.level === 'err' && row.dataset.level !== 'err') return false;
-  if (logView.level === 'problems' && row.dataset.level !== 'err' && row.dataset.level !== 'warn') return false;
-  if (logView.source && row.dataset.source !== logView.source) return false;
-  return !logView.text || row.dataset.text.includes(logView.text);
+function logMatches(entry){
+  if (logView.level === 'err' && entry.level !== 'err') return false;
+  if (logView.level === 'problems' && entry.level !== 'err' && entry.level !== 'warn') return false;
+  if (logView.source && entry.source !== logView.source) return false;
+  return !logView.text || entry.text.includes(logView.text);
 }
 // Mark where the filter text is in a row's message.
 function markLogText(row){
@@ -119,28 +121,63 @@ function markLogText(row){
   parts.push(text.slice(from));
   box.replaceChildren(...parts);
 }
-function applyLogFilters(){
-  let shown = 0, lastSource = null;
+// The rows of `entries`, dressed for what is above each: a run of lines from
+// one source names it once.
+function logRows(entries, above, fresh){
+  return entries.map(entry => {
+    const row = logRow(entry, fresh);
+    row.classList.toggle('same-src', !!above && above.source === entry.source);
+    markLogText(row);
+    above = entry;
+    return row;
+  });
+}
+// The newest page that matches the filters, from scratch.
+function drawLogs(){
+  if (logView.source && !logView.entries.some(entry => entry.source === logView.source)) logView.source = '';
+  // Lines already here don't come in again.
+  logView.drawn.forEach(entry => entry.row && entry.row.classList.remove('log-new'));
+  logView.drawn = logView.entries.filter(logMatches).slice(-LOG_PAGE);
+  $('logs').replaceChildren(...logRows(logView.drawn));
+  paintLogTools();
+}
+// Rows added or taken off above what is on screen leave it where it is.
+function changeLogTop(change){
+  const el = $('logs'), fromEnd = el.scrollHeight - el.scrollTop;
+  change(el);
+  el.scrollTop = el.scrollHeight - fromEnd;
+}
+// The page before the first row, once you have scrolled up to it.
+function drawOlderLogs(){
+  const first = logView.drawn[0];
+  if (!first) return;
+  const older = logView.entries.slice(0, logView.entries.indexOf(first)).filter(logMatches).slice(-LOG_PAGE);
+  if (!older.length) return;
+  changeLogTop(el => el.prepend(...logRows(older)));
+  first.row.classList.toggle('same-src', older[older.length - 1].source === first.source);
+  logView.drawn.unshift(...older);
+}
+// The rows of lines the log no longer has go, and so does all but the
+// newest page while you follow the end.
+function dropOldLogs(gone){
+  const drawn = logView.drawn;
+  let drop = 0;
+  while (drop < drawn.length && gone.has(drawn[drop])) drop++;
+  if ($('logs')._follow !== false && drawn.length > LOG_PAGE * 2) drop = Math.max(drop, drawn.length - LOG_PAGE);
+  if (drop) changeLogTop(() => drawn.splice(0, drop).forEach(entry => { entry.row.remove(); entry.row = null; }));
+}
+// The counts, the sources there are, and "no lines match".
+function paintLogTools(){
   const counts = {err: 0, warn: 0};
   const seen = new Set();
-  for (const row of $('logs').children){
-    row.hidden = !logRowVisible(row);
-    if (row.dataset.level in counts) counts[row.dataset.level]++;
-    seen.add(row.dataset.source);
-    if (row.hidden) continue;
-    shown++;
-    row.classList.toggle('same-src', row.dataset.source === lastSource);
-    lastSource = row.dataset.source;
-    markLogText(row);
+  for (const entry of logView.entries){
+    if (entry.level in counts) counts[entry.level]++;
+    seen.add(entry.source);
   }
-  if (logView.source && !seen.has(logView.source)){
-    logView.source = '';
-    return applyLogFilters();
-  }
-  fadeHidden($('logs-nomatch'), shown > 0 || !logView.lines.length);
-  $('logs-n-problems').textContent = counts.err + counts.warn || '';
+  fadeHidden($('logs-nomatch'), logView.drawn.length > 0 || !logView.entries.length);
+  setText($('logs-n-problems'), String(counts.err + counts.warn || ''));
   fadeHidden($('logs-copy-problems'), !(counts.err + counts.warn));
-  $('logs-n-err').textContent = counts.err || '';
+  setText($('logs-n-err'), String(counts.err || ''));
   const select = $('logs-source');
   const known = [...select.options].map(o => o.value).filter(Boolean);
   const sources = [...seen].sort();
@@ -150,8 +187,7 @@ function applyLogFilters(){
   }
 }
 // Per-line motion in the console. Only rows in or near its view animate:
-// the rest switch at once, as a log of 1,500 rows would cost more in
-// animations than anyone sees. A row's own rect is empty while hidden.
+// the rest switch at once.
 const LOG_STAGGER_MS = 14, LOG_STAGGER_ROWS = 20;
 function logRowsInView(rows){
   const box = $('logs').getBoundingClientRect();
@@ -184,7 +220,7 @@ function showLogsView(hasLines){
   fadeHidden(gone, true, () => {
     fadeHidden(shown, false);
     // A console that was hidden couldn't follow the tail: catch up.
-    if (hasLines && list._follow !== false) list.scrollTop = list.scrollHeight;
+    if (hasLines && list._follow !== false) toLogsEnd();
   });
 }
 // A filter change: the lines on screen it drops fade out together, then
@@ -199,21 +235,20 @@ function refilterLogs(){
     clearTimeout(logFilterFade.timer);
     logFilterFade = null;
   }
-  if (!motionOK() || el.hidden || !el.clientHeight){ applyLogFilters(); return; }
-  const before = new Set([...el.children].filter(row => !row.hidden));
-  let fadingOut = [];
+  if (!motionOK() || el.hidden || !el.clientHeight){ drawLogs(); return; }
+  const before = new Set(logView.drawn);
   const settle = () => {
     logFilterFade = null;
-    applyLogFilters();
-    // Their rows are hidden now. Left running, the held opacity 0 would
+    drawLogs();
+    // Their rows are off the page. Left running, the held opacity 0 would
     // come back with a row that a later filter shows without a fade-in.
     fadingOut.forEach(anim => anim.cancel());
-    if (el._follow !== false) el.scrollTop = el.scrollHeight;
-    fadeLogRows(logRowsInView([...el.children].filter(row => !row.hidden && !before.has(row))), false);
+    if (el._follow !== false) toLogsEnd();
+    fadeLogRows(logRowsInView(logView.drawn.filter(entry => !before.has(entry)).map(entry => entry.row)), false);
   };
-  const leaving = typing ? [] : logRowsInView([...before].filter(row => !logRowVisible(row)));
+  const leaving = typing ? [] : logRowsInView(logView.drawn.filter(entry => !logMatches(entry)).map(entry => entry.row));
+  const fadingOut = fadeLogRows(leaving, true, 0);
   if (!leaving.length){ settle(); return; }
-  fadingOut = fadeLogRows(leaving, true, 0);
   logFilterFade = {anims: fadingOut, timer: setTimeout(settle, 120)};
 }
 // How many of the shown lines are still in `lines`, at its front. The
@@ -230,6 +265,11 @@ function showUnseenLogs(){
   const button = $('logs-latest');
   fadeHidden(button, $('logs')._follow !== false);
   button.textContent = logView.unseen === 1 ? '↓ 1 new line' : logView.unseen ? `↓ ${logView.unseen} new lines` : '↓ Jump to latest';
+}
+// To the newest line.
+function toLogsEnd(){
+  const el = $('logs');
+  el.scrollTop = el.scrollHeight;
 }
 // The log is read only while the Logs tab is on screen: a new line moves
 // its counter (see Live), and opening the tab or the window catches up.
@@ -255,20 +295,27 @@ async function pollLogs(){
       kept = -1;
     }
     if (kept === old.length && kept === lines.length) return;
-    if (kept < 0) el.replaceChildren();
-    else for (let i = old.length - kept; i > 0; i--) el.firstElementChild.remove();
-    // Only lines that come in while the log is on screen ease in.
-    const fresh = kept >= 0 && el.clientHeight > 0;
-    const added = lines.slice(Math.max(kept, 0));
-    const rows = added.map(line => logRow(line, fresh));
-    // Lines that came in together ease in one after another.
-    if (fresh) rows.slice(-LOG_STAGGER_ROWS).forEach((row, i) => row.style.setProperty('--log-delay', i * 35 + 'ms'));
-    el.append(...rows);
     logView.lines = lines;
-    applyLogFilters();
+    const added = lines.slice(Math.max(kept, 0)).map(logEntry);
+    if (kept < 0){
+      logView.entries = added;
+      drawLogs();
+    } else {
+      const gone = new Set(logView.entries.splice(0, old.length - kept));
+      dropOldLogs(gone);
+      const matching = added.filter(logMatches);
+      // Lines that came in together ease in one after another, and only
+      // those that come in while the log is on screen.
+      const rows = logRows(matching, logView.drawn[logView.drawn.length - 1], el.clientHeight > 0);
+      rows.slice(-LOG_STAGGER_ROWS).forEach((row, i) => row.style.setProperty('--log-delay', i * 35 + 'ms'));
+      el.append(...rows);
+      logView.entries.push(...added);
+      logView.drawn.push(...matching);
+      paintLogTools();
+    }
     // Follow the tail unless you've scrolled up to read (see the scroll
     // listener). A hidden pane can't scroll, so it catches up when shown.
-    if (el._follow !== false) el.scrollTop = el.scrollHeight;
+    if (el._follow !== false) toLogsEnd();
     else if (kept >= 0){
       logView.unseen += added.length;
       showUnseenLogs();
@@ -284,6 +331,7 @@ async function pollLogs(){
     el._follow = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
     if (el._follow) logView.unseen = 0;
     showUnseenLogs();
+    if (el.scrollTop < LOG_OLDER_AT_PX) drawOlderLogs();
   });
   $('logs-latest').onclick = () => {
     el._follow = true;
@@ -311,14 +359,15 @@ async function clearLogs(){
   if (!r.ok){ toastFailure('Could not clear the logs', r); return; }
   logView.clears++;
   logView.lines = [];
+  logView.entries = [];
   logView.unseen = 0;
   toast('Logs cleared','info');
   const el = $('logs');
-  const rows = motionOK() && el.clientHeight ? logRowsInView([...el.children].filter(row => !row.hidden)) : [];
+  const rows = motionOK() && el.clientHeight ? logRowsInView([...el.children]) : [];
   const fades = fadeLogRows(rows, true);
   await Promise.all(fades.map(anim => anim.finished.catch(() => {})));
   // A line that came in meanwhile has drawn its own view.
   if (logView.lines.length) return;
   showLogsView(false);
-  el.replaceChildren();
+  drawLogs();
 }

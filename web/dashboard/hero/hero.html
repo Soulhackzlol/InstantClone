@@ -27,7 +27,7 @@
       <div class="arm-bar" id="arm-bar" hidden>
         <div class="arm-bar-fill" id="arm-bar-fill" style="width:0%"></div>
       </div>
-      <div class="hero-delay-sub" id="delay-sub">Live with no delay.</div>
+      <div class="hero-delay-sub" id="delay-sub"></div>
     </div>
 
     <div class="hero-control">
@@ -36,16 +36,16 @@
         <span class="cp-cap mono" id="cp-cap" title="The longest delay that fits in the buffer at this bitrate. Make the buffer bigger in System, up to 1 hour."></span>
       </div>
       <div class="cp-input-row">
-        <button class="cp-step" onclick="bumpDelay(-1)" id="cp-minus" aria-label="decrement">−</button>
+        <button class="cp-step" onclick="bumpDelay(-1)" id="cp-minus" aria-label="One second less">−</button>
         <span class="cp-input-wrap" id="cp-input-wrap">
           <input class="cp-input mono" id="delay-input" type="number" min="0" max="3600" step="1" placeholder="0">
           <span class="cp-roll" id="cp-roll" aria-hidden="true" hidden></span>
         </span>
-        <button class="cp-step" onclick="bumpDelay(1)" id="cp-plus" aria-label="increment">+</button>
+        <button class="cp-step" onclick="bumpDelay(1)" id="cp-plus" aria-label="One second more">+</button>
         <span class="cp-unit">SECONDS</span>
       </div>
       <div class="cp-cap-warn" id="cp-cap-warn" hidden></div>
-      <div class="cp-hint">Save common delays in <b>Profiles</b> for one-click insta-arm.</div>
+      <div class="cp-hint"><span>Delay profiles</span><button type="button" class="cp-hint-link" onclick="openDelayProfiles()" aria-label="Edit delay profiles">Edit</button></div>
       <div class="cp-profiles" id="cp-profiles"></div>
       <!-- Why a greyed-out profile can't arm. Owned by explainProfile(), so
            renderCta's per-tick warning reset never hides it early. -->

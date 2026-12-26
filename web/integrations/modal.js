@@ -21,7 +21,7 @@ const Modal = {
       wrap.setAttribute('role', 'dialog');
       wrap.setAttribute('aria-modal', 'true');
       wrap.innerHTML = '<div class="ic-modal-backdrop" data-act="modal-close"></div><div class="dest-form" tabindex="-1"></div>';
-      document.body.appendChild(wrap);
+      showDialog(wrap);
       wrap.addEventListener('click', onClick);
       wrap.addEventListener('input', onInput);
       wrap.addEventListener('keydown', onActivateKey);
@@ -93,9 +93,9 @@ const Modal = {
     Meter.stop();
     ObsLive.stop();
     document.removeEventListener('keydown', onModalKey);
-    el.classList.add('closing');
+    hideDialog(el);
     el.inert = true;
-    setTimeout(() => el.remove(), reduced() ? 0 : 180);
+    setTimeout(() => el.remove(), reduced() ? 0 : 220);
     if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus({preventScroll:true});
     if (!S.visible && !S.stage) clearInterval(S.pollTimer);
   },
@@ -135,9 +135,27 @@ const Modal = {
   hideGuard(){
     const g = this.form && this.form.querySelector('.ig-guard');
     if (g) g.remove();
+    // Staying after all: what a link here was about to open is dropped too.
+    if (this.after && this.after.leaving) this.after = null;
   },
 };
 function modalOpen(){ return !!Modal.el; }
+
+// Goes somewhere else in the dashboard (`go`), after whatever is open here
+// has closed: saving or discarding in its unsaved-changes bar still gets
+// you there, staying does not.
+function whenClosed(go){
+  if (!modalOpen()) return go();
+  if (Modal.after){
+    // Closing it first returns to the editor it came from, or is asked about.
+    const {kind} = Modal;
+    Modal.close();
+    if (Modal.kind !== kind) whenClosed(go);
+    return;
+  }
+  Modal.after = Object.assign(() => go(), {leaving:true});
+  Modal.close();
+}
 
 function onModalKey(e){
   if (!Modal.el) return;
@@ -199,7 +217,7 @@ function titleInput(value){
   return `<input class="ig-title-input" data-bind="name" value="${esc(value)}" aria-label="Name" maxlength="80" spellcheck="false" autocomplete="off">`;
 }
 function enableSwitch(bind, on, label){
-  return `<label class="dest-form-enable"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}><span class="dfe-track"><span></span></span><span data-tick>${label || (on ? 'On' : 'Off (draft)')}</span></label>`;
+  return `<label class="dest-form-enable"><input type="checkbox" data-bind="${bind}" ${on ? 'checked' : ''}><span class="dfe-track"><span></span></span><span data-tick>${label || (on ? 'On' : 'Off')}</span></label>`;
 }
 // "Last ran 3 min ago · failed". With that run still in Recent activity,
 // a button that opens its steps (see lastRunPanelHtml).
@@ -391,9 +409,11 @@ function savedBeat(){
 // `opts.stay`: the editor stays open after saving (the builder).
 async function saveIntegration(d, onSaved, opts){
   const kind = Modal.kind;
+  if (d.name === tr(NEW_NAME)) d.name = tr(triggerLabel(d.handlers[0].trigger)) || d.name;
   const r = await api('/integrations/save', d);
   if (!r.ok){ toast(r.error || 'Could not save', 'err', 6000); return false; }
   if (r.id) d.id = r.id;
+  delete d.deck;
   // Unfinished work is kept as a draft, switched off: the switch says so.
   if (r.drafted) d.enabled = false;
   if (onSaved) onSaved();
@@ -402,6 +422,7 @@ async function saveIntegration(d, onSaved, opts){
   if (missing.length){
     toast(`Saved as a draft${r.drafted ? ', switched off' : ''}. Still to do: ${missing.join('; ')}.${names ? ' ' + names : ''}`, 'info', 8000);
   } else if (names) toast(`Saved. ${names}`, 'info', 7000);
+  else if (!d.enabled) toast('Saved, still off', 'info', 6000, {label:'Switch on', run:() => { const i = find(d.id); if (i && !i.enabled) toggle(i.id); }});
   else toast('Saved', 'ok');
   if (Modal.kind === kind){
     await savedBeat();

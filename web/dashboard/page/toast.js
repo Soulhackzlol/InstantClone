@@ -18,7 +18,8 @@ function toast(msg, kind, ms, action){
     clearTimeout(timer);
     if (el.classList.contains('leaving')) return;
     el.classList.add('leaving');
-    setTimeout(() => el.remove(), 350);
+    // The ones left glide into the room it leaves.
+    setTimeout(() => glideList($('toast-rail'), () => el.remove()), 160);
     if (action && !acted && action.expire) action.expire();
   };
   const run = () => { since = Date.now(); timer = setTimeout(close, left); };
@@ -43,9 +44,19 @@ function toast(msg, kind, ms, action){
   el.addEventListener('focusin', hold);
   el.addEventListener('mouseleave', () => { if (!timer && !el.contains(document.activeElement)) run(); });
   el.addEventListener('focusout', e => { if (!timer && !el.contains(e.relatedTarget)) run(); });
-  $('toast-rail').appendChild(el);
+  liftToasts();
+  glideList($('toast-rail'), () => $('toast-rail').appendChild(el));
   run();
   return el;
+}
+// Toasts sit over an open dialog's own buttons, never on them: they rise
+// above its footer where the two would meet.
+const TOAST_ROOM = {width: 464, height: 140, gap: 12};
+function liftToasts(){
+  const foot = [...document.querySelectorAll('.ic-modal:not([hidden]) .dest-form-foot')].pop();
+  const r = foot && foot.getBoundingClientRect();
+  const meets = !!r && r.height > 0 && r.right > innerWidth - TOAST_ROOM.width && r.bottom > innerHeight - TOAST_ROOM.height;
+  $('toast-rail').style.bottom = meets ? Math.round(innerHeight - r.top + TOAST_ROOM.gap) + 'px' : '';
 }
 // POST and read the answer. A network failure, a non-2xx status or
 // {ok:false} is never reported as success: {ok, answered, data, error}.
@@ -83,11 +94,17 @@ const pendingDeletes = new Map();   // key -> sends that delete now
 function deleteWithUndo(key, label, send, restore){
   let settled = false;
   const settle = () => { settled = true; pendingDeletes.delete(key); };
-  const commit = () => { if (settled) return; settle(); send(); };
-  pendingDeletes.set(key, commit);
-  toast(label, 'info', DELETE_UNDO_MS, {label:'Undo', undo:true, expire:commit, run(){ if (settled) return; settle(); restore(); }});
+  const commit = () => { if (settled) return; settle(); return send(); };
+  const el = toast(label, 'info', DELETE_UNDO_MS, {label:'Undo', undo:true, expire:commit, run(){ if (settled) return; settle(); restore(); }});
+  pendingDeletes.set(key, () => { const sent = commit(); el.querySelector('.ic-toast-x').click(); return sent; });
 }
-const isDeleting = key => pendingDeletes.has(key);
+// For a save under the same name: the delete goes first, or it would take
+// the new one with it once its Undo runs out.
+async function finishDelete(key){
+  const send = pendingDeletes.get(key);
+  if (send) await send();
+}
+function isDeleting(key){ return pendingDeletes.has(key); }
 // Ctrl+Z on the page (not in a text box or an editor, which have their
 // own) presses the newest Undo still showing.
 document.addEventListener('keydown', e => {

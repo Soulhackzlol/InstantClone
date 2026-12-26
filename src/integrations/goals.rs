@@ -166,8 +166,9 @@ impl Timer {
         ])
     }
 
+    /// What it starts from, in ms: never more than it may hold.
     fn start_ms(&self) -> u64 {
-        self.start_s * 1000
+        self.capped(self.start_s * 1000)
     }
 
     /// `left_ms` kept within what the timer may hold.
@@ -353,14 +354,22 @@ impl Tracker {
     }
 
     /// The goals and timers that exist now. One that is gone forgets where
-    /// it stood.
-    pub fn configure(&self, goals: &[Goal], timers: &[Timer]) {
+    /// it stood, one still waiting at its start waits at the new start, and
+    /// none holds more than its limit.
+    pub fn configure(&self, goals: &[Goal], timers: &[Timer], now_ms: u64) {
         let mut inner = self.inner.lock();
         if inner.goals == goals && inner.timers == timers {
             return;
         }
+        for was in std::mem::replace(&mut inner.timers, timers.to_vec()) {
+            let at_start = Clock::Paused {
+                left_ms: was.start_ms(),
+            };
+            if inner.clocks.get(&was.id) == Some(&at_start) {
+                inner.clocks.remove(&was.id);
+            }
+        }
         inner.goals = goals.to_vec();
-        inner.timers = timers.to_vec();
         let Inner {
             goals,
             timers,
@@ -370,6 +379,14 @@ impl Tracker {
         } = &mut *inner;
         values.retain(|id, _| goals.iter().any(|g| g.id == *id));
         clocks.retain(|id, _| timers.iter().any(|t| t.id == *id));
+        for timer in timers.iter() {
+            if let Some(clock) = clocks.get_mut(&timer.id) {
+                let left = clock.left_ms(now_ms);
+                if timer.capped(left) < left {
+                    *clock = clock.holding(timer.capped(left), now_ms);
+                }
+            }
+        }
         self.changed();
     }
 
@@ -710,7 +727,7 @@ mod tests {
 
     fn tracker(goals: &[Goal], timers: &[Timer]) -> Tracker {
         let tracker = Tracker::new(None, Default::default());
-        tracker.configure(goals, timers);
+        tracker.configure(goals, timers, 0);
         tracker
     }
 
@@ -834,6 +851,30 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_timer_takes_its_new_start_and_limit_at_once() {
+        let (first, mut longer) = (subathon(), subathon());
+        longer.start_s = 7200;
+        let t = tracker(&[], &[first]);
+        t.change_timer("subathon", TimerChange::Reset, 0).unwrap();
+        t.configure(&[], &[longer.clone()], 0);
+        assert_eq!(t.timer_text("subathon", 0).unwrap(), "2:00:00");
+
+        // One on its way keeps its time, up to the new limit.
+        t.change_timer("subathon", TimerChange::Start, 0).unwrap();
+        longer.start_s = 10_800;
+        t.configure(&[], &[longer.clone()], 60_000);
+        assert_eq!(t.timer_text("subathon", 60_000).unwrap(), "1:59:00");
+        longer.max_s = 1800;
+        t.configure(&[], &[longer], 60_000);
+        assert_eq!(t.timer_text("subathon", 60_000).unwrap(), "30:00");
+        assert_eq!(t.timer_text("subathon.running", 60_000).unwrap(), "yes");
+        assert_eq!(
+            t.change_timer("subathon", TimerChange::Reset, 60_000),
+            Ok(1_800_000)
+        );
+    }
+
+    #[test]
     fn where_things_stand_survives_a_restart() {
         let dirty: Arc<AtomicBool> = Default::default();
         let setup = (
@@ -844,7 +885,7 @@ mod tests {
             [subathon()],
         );
         let t = Tracker::new(None, dirty.clone());
-        t.configure(&setup.0, &setup.1);
+        t.configure(&setup.0, &setup.1, 0);
         t.observe(&sub("1"), 0);
         t.observe(&Event::new(EventKind::TwitchFollow), 0);
         t.change_timer("subathon", TimerChange::Start, 5_000)
@@ -853,7 +894,7 @@ mod tests {
 
         let saved = json::parse(&t.state_json().to_json()).unwrap();
         let back = Tracker::new(Some(&saved), Default::default());
-        back.configure(&setup.0, &setup.1);
+        back.configure(&setup.0, &setup.1, 0);
         assert_eq!(back.goal_text("subs").unwrap(), "1");
         assert_eq!(back.timer_text("subathon.seconds", 6_000).unwrap(), "3899");
 
@@ -861,11 +902,11 @@ mod tests {
         // forgets where it stood.
         let mut daily = setup.0[1].clone();
         daily.each_stream = true;
-        back.configure(&[daily.clone()], &[]);
+        back.configure(&[daily.clone()], &[], 0);
         back.stream_started(7_000);
         assert_eq!(back.goal_text("daily").unwrap(), "0");
         assert!(back.goal_text("subs").is_none());
-        back.configure(&[daily, setup.0[0].clone()], &setup.1);
+        back.configure(&[daily, setup.0[0].clone()], &setup.1, 0);
         assert_eq!(back.goal_text("subs").unwrap(), "0");
         assert_eq!(back.timer_text("subathon", 0).unwrap(), "1:00:00");
     }
@@ -878,7 +919,7 @@ mod tests {
         let restart = |t: &Tracker| {
             let saved = json::parse(&t.state_json().to_json()).unwrap();
             let back = Tracker::new(Some(&saved), Default::default());
-            back.configure(&[daily.clone()], &[subathon()]);
+            back.configure(&[daily.clone()], &[subathon()], 0);
             back
         };
         let t = restart(&Tracker::new(None, Default::default()));
@@ -911,11 +952,47 @@ mod tests {
         assert_eq!(t.timer_text("subathon", next_day).unwrap(), "0:00");
     }
 
+    /// `{timer.subathon.running}` in the moment between the clock reaching
+    /// zero and the engine noticing.
+    #[test]
+    fn a_clock_at_zero_is_not_running() {
+        let t = tracker(&[], &[subathon()]);
+        let running = |now_ms| t.timer_text("subathon.running", now_ms).unwrap();
+        assert_eq!(running(0), "no", "not started");
+        t.change_timer("subathon", TimerChange::Start, 0).unwrap();
+        assert_eq!(running(3_599_999), "yes");
+        assert_eq!(running(3_600_000), "no");
+    }
+
+    /// Twitch is only asked for what something here counts.
+    #[test]
+    fn only_what_is_counted_is_listened_for() {
+        let nothing = Timer {
+            per_follow_s: 0,
+            per_sub_s: 0,
+            per_100_bits_s: 0,
+            ..subathon()
+        };
+        let wanted = |goals: &[Goal], timer: &Timer| {
+            tracker(goals, std::slice::from_ref(timer)).wanted_events()
+        };
+        assert_eq!(wanted(&[goal("mine", Counts::Own, 5)], &nothing), []);
+        let follows = Timer {
+            per_follow_s: 10,
+            ..nothing.clone()
+        };
+        assert_eq!(wanted(&[], &follows), [EventKind::TwitchFollow]);
+        assert_eq!(
+            wanted(&[goal("bits", Counts::Bits, 5)], &nothing),
+            [EventKind::TwitchCheer]
+        );
+    }
+
     #[test]
     fn an_event_nothing_counts_leaves_the_data_file_alone() {
         let dirty: Arc<AtomicBool> = Default::default();
         let t = Tracker::new(None, dirty.clone());
-        t.configure(&[goal("subs", Counts::Subs, 50)], &[subathon()]);
+        t.configure(&[goal("subs", Counts::Subs, 50)], &[subathon()], 0);
         dirty.store(false, Ordering::Relaxed);
         t.observe(&Event::new(EventKind::TwitchFollow), 0);
         assert!(!dirty.load(Ordering::Relaxed));

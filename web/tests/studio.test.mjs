@@ -133,3 +133,17 @@ test('every control the Studio draws names an action it has', () => {
   for (const name of [...named, ...passed]) assert.ok(actions.has(name), `no action "${name}"`);
   assert.ok(!/on(click|input|change)="/.test(studio), 'no handler written as an attribute');
 });
+
+test('a chat layer offers every look, motion and platform the overlay knows, the current one pressed', () => {
+  // The page's own stand-in window has no runtime until its script ran.
+  page.run(source('web/overlay-runtime.js'));
+  const IC = page.run('window.ICOverlay');
+  const choices = page.run('ChatChoices');
+  const call = (key, value) => ` onclick="pick('${key}','${value}')"`;
+  const pressed = html => [...html.matchAll(/data-key="([^"]*)" data-value="([^"]*)" aria-pressed="true"/g)].map(m => m[2] || m[1]);
+  const looks = choices.looks('cards', call);
+  for (const look of IC.CHAT_LOOKS) assert.ok(looks.includes(`data-value="${look.key}"`), look.key);
+  assert.deepEqual(pressed(looks), ['cards']);
+  assert.deepEqual(pressed(choices.motions('in', IC.CHAT_IN, IC.CHAT_IN[1].key, call)), [IC.CHAT_IN[1].key]);
+  assert.deepEqual(pressed(choices.platforms({ no_kick: true }, call)), ['no_twitch', 'no_youtube', 'no_tiktok']);
+});

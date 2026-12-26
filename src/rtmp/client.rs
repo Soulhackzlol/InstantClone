@@ -447,6 +447,28 @@ pub struct EgressSink {
 /// How long a goodbye waits for the platform to read it and close.
 const GOODBYE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// A platform that takes no more bytes for this long is gone, even when its
+/// connection still looks alive: the send fails, so the pump reconnects
+/// instead of waiting on it for good.
+const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long writing the goodbye itself may take: this destination can't
+/// reconnect until it is over.
+const GOODBYE_STALL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `send`, unless it stalls for `limit`.
+async fn unstalled(
+    limit: std::time::Duration,
+    send: impl std::future::Future<Output = io::Result<()>>,
+) -> io::Result<()> {
+    tokio::time::timeout(limit, send).await.unwrap_or_else(|_| {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the platform stopped taking the stream",
+        ))
+    })
+}
+
 impl Drop for EgressSink {
     fn drop(&mut self) {
         self.drain.abort();
@@ -472,20 +494,22 @@ impl EgressSink {
 
     pub async fn send_audio(&mut self, timestamp: u32, payload: &[u8]) -> io::Result<()> {
         // CSID 6 conventionally for audio.
-        self.writer
-            .write_message(6, timestamp, 8, self.stream_id, payload)
-            .await
+        let send = self
+            .writer
+            .write_message(6, timestamp, 8, self.stream_id, payload);
+        unstalled(SEND_STALL, send).await
     }
 
     pub async fn send_video(&mut self, timestamp: u32, payload: &[u8]) -> io::Result<()> {
         // CSID 7 conventionally for video.
-        self.writer
-            .write_message(7, timestamp, 9, self.stream_id, payload)
-            .await
+        let send = self
+            .writer
+            .write_message(7, timestamp, 9, self.stream_id, payload);
+        unstalled(SEND_STALL, send).await
     }
 
     pub async fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush().await
+        unstalled(SEND_STALL, self.writer.flush()).await
     }
 
     /// Drain any pending Ping Requests and Acknowledgements that the
@@ -495,6 +519,10 @@ impl EgressSink {
     /// one short RTMP message per pending event when work is needed.
     /// Errors abort the loop so the supervisor can reconnect.
     pub async fn drain_pings(&mut self) -> io::Result<()> {
+        unstalled(SEND_STALL, self.answer_pings()).await
+    }
+
+    async fn answer_pings(&mut self) -> io::Result<()> {
         use bytes::BufMut;
         let mut wrote = false;
         while let Ok(ts) = self.ping_rx.try_recv() {
@@ -529,6 +557,16 @@ impl EgressSink {
     /// disconnect that counts against your account / triggers re-auth.
     /// Best-effort: errors swallowed because we're tearing down anyway.
     pub async fn send_delete_stream(&mut self) -> io::Result<()> {
+        unstalled(GOODBYE_STALL, self.write_goodbye()).await?;
+        // A finished task can't be awaited again (it would panic, and
+        // panics abort the process), so only wait while it's running.
+        if !self.drain.is_finished() {
+            let _ = tokio::time::timeout(GOODBYE_WAIT, &mut self.drain).await;
+        }
+        Ok(())
+    }
+
+    async fn write_goodbye(&mut self) -> io::Result<()> {
         // FCUnpublish carries the stream key, but we never see it at
         // this layer - the `EgressSink` only knows the stream_id. The
         // stream key is in the URL the EgressClient was built from, but
@@ -560,11 +598,6 @@ impl EgressSink {
         // a finished one. So send FIN, keep draining its replies, and let
         // it close first (bounded, in case it never does).
         let _ = self.writer.shutdown().await;
-        // A finished task can't be awaited again (it would panic, and
-        // panics abort the process), so only wait while it's running.
-        if !self.drain.is_finished() {
-            let _ = tokio::time::timeout(GOODBYE_WAIT, &mut self.drain).await;
-        }
         Ok(())
     }
 }
@@ -679,6 +712,14 @@ async fn await_command_status<R: tokio::io::AsyncReadExt + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_send_that_never_ends_fails() {
+        let limit = std::time::Duration::from_millis(20);
+        let stuck = unstalled(limit, std::future::pending()).await;
+        assert_eq!(stuck.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(unstalled(limit, async { Ok(()) }).await.is_ok());
+    }
 
     /// rtmp on 1935, rtmps on 443 with TLS, an explicit port honoured, IPv6 hosts in brackets.
     #[test]

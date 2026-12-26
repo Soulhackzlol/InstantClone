@@ -6,7 +6,8 @@
 //! file is a few KB. Each is named by its own hash (so the same picture is
 //! kept once and can be cached forever), and only PNG, JPEG and WebP are
 //! taken, checked by their first bytes. Pictures no key shows any more are
-//! removed when the deck is saved.
+//! removed once the folder is full, not before: Undo, or a phone that hasn't
+//! saved yet, may still want one.
 
 use super::deck;
 use crate::json::Value;
@@ -56,8 +57,9 @@ pub fn content_type(name: &str) -> &'static str {
     }
 }
 
-/// Keep a picture; says the name a tile refers to it by.
-pub fn save(folder: &Path, data: &[u8]) -> Result<String, String> {
+/// Keep a picture; says the name a tile refers to it by. `deck` is the
+/// saved deck: a full folder makes room by dropping what it doesn't show.
+pub fn save(folder: &Path, data: &[u8], deck: &Value) -> Result<String, String> {
     if data.is_empty() || data.len() > MAX_BYTES {
         return Err("That picture is too big. Pick a smaller one.".to_string());
     }
@@ -69,8 +71,11 @@ pub fn save(folder: &Path, data: &[u8]) -> Result<String, String> {
         return Ok(name);
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("couldn't keep the picture: {e}"))?;
-    let kept = std::fs::read_dir(folder).map_or(0, Iterator::count);
-    if kept >= MAX_FILES {
+    let is_full = || std::fs::read_dir(folder).map_or(0, Iterator::count) >= MAX_FILES;
+    if is_full() {
+        prune(folder, deck);
+    }
+    if is_full() {
         return Err("Too many key pictures. Remove some keys' pictures first.".to_string());
     }
     std::fs::write(&path, data).map_err(|e| format!("couldn't keep the picture: {e}"))?;
@@ -78,7 +83,7 @@ pub fn save(folder: &Path, data: &[u8]) -> Result<String, String> {
 }
 
 /// Remove every picture no tile of `deck` shows.
-pub fn prune(folder: &Path, deck: &Value) {
+fn prune(folder: &Path, deck: &Value) {
     let used: Vec<&str> = deck::tiles(deck).map(|t| t.str_or("img", "")).collect();
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
@@ -101,12 +106,16 @@ mod tests {
     fn only_pictures_are_kept_once_each_under_a_safe_name() {
         let dir = crate::test_support::TestDir::new("phone-icons");
         let dir = dir.path();
-        let name = save(dir, PNG).unwrap();
+        let name = save(dir, PNG, &Value::Null).unwrap();
         assert!(valid_name(&name), "{name}");
         assert!(name.ends_with(".png"));
-        assert_eq!(save(dir, PNG).unwrap(), name, "the same picture, one file");
-        assert!(save(dir, b"<svg onload=x>").is_err());
-        assert!(save(dir, &vec![0xff; MAX_BYTES + 1]).is_err());
+        assert_eq!(
+            save(dir, PNG, &Value::Null).unwrap(),
+            name,
+            "the same picture, one file"
+        );
+        assert!(save(dir, b"<svg onload=x>", &Value::Null).is_err());
+        assert!(save(dir, &vec![0xff; MAX_BYTES + 1], &Value::Null).is_err());
         for bad in [
             "../config.txt",
             "0123456789abcdef.svg",
@@ -118,16 +127,21 @@ mod tests {
     }
 
     #[test]
-    fn pictures_no_key_shows_are_removed() {
+    fn a_full_folder_drops_only_pictures_no_key_shows() {
         let dir = crate::test_support::TestDir::new("phone-icons-prune");
-        let kept = save(dir.path(), PNG).unwrap();
-        let gone = save(dir.path(), b"\xff\xd8\xffjpeg").unwrap();
+        let picture = |n: usize| [PNG, n.to_string().as_bytes()].concat();
+        let kept = save(dir.path(), &picture(0), &Value::Null).unwrap();
+        let spare = save(dir.path(), &picture(1), &Value::Null).unwrap();
         let deck = crate::json::parse(&format!(
             r#"{{"tabs":[{{"id":"t","tiles":[{{"id":"a","type":"key","img":"{kept}"}}]}}]}}"#
         ))
         .unwrap();
-        prune(dir.path(), &deck);
-        assert!(dir.join(&kept).exists());
-        assert!(!dir.join(&gone).exists());
+        for n in 2..MAX_FILES {
+            save(dir.path(), &picture(n), &deck).unwrap();
+        }
+        assert!(dir.join(&spare).exists(), "room left: Undo may want it");
+        let newest = save(dir.path(), &picture(MAX_FILES), &deck).unwrap();
+        assert!(!dir.join(&spare).exists());
+        assert!(dir.join(&kept).exists() && dir.join(&newest).exists());
     }
 }

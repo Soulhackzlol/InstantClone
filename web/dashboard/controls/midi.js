@@ -31,6 +31,7 @@ function midiSetWarn(msg){ const w = $('midi-warn'); if (w) w.textContent = msg 
 function midiRenderCapture(el, action){
   const sig = midiBindings[action] || '';
   el.classList.remove('recording','invalid','empty');
+  el.title = '';
   if (midiLearnAction === action){
     el.classList.add('recording');
     el.innerHTML = '<span class="hk-cue">Press a pad or knob&hellip;</span>';
@@ -39,7 +40,7 @@ function midiRenderCapture(el, action){
   }
   if (!sig){
     el.classList.add('empty');
-    el.innerHTML = '<span class="hk-cue">Click to learn</span>';
+    el.innerHTML = '<span class="hk-cue">Click to set</span>';
     el.setAttribute('aria-label', hkTitleOf(action) + ': no MIDI control mapped, click to learn');
     return;
   }
@@ -48,40 +49,29 @@ function midiRenderCapture(el, action){
   el.setAttribute('aria-label', hkTitleOf(action) + ': ' + midiLabel(sig, true) + ', click to remap');
 }
 
+// Runs on every poll, so a field is only painted when what it shows changed.
 function midiRenderList(){
-  const list = $('midi-list'); if (!list) return;
-  list.innerHTML = '';
-  for (const [action, title, sub] of HOTKEY_ACTIONS){
-    if (!isOffered(action, midiBindings)) continue;
-    const row = document.createElement('div');
-    row.className = 'hk-row';
-    const main = document.createElement('div');
-    main.className = 'hk-row-main';
-    main.innerHTML = `<div class="hk-row-title">${escAttr(title)}</div>`
-      + `<div class="tab-sub hk-row-sub">${escAttr(sub)}</div>`;
-    const cap = document.createElement('div');
-    cap.className = 'hk-capture';
-    cap.dataset.action = action;
-    cap.setAttribute('role','button');
-    cap.setAttribute('tabindex','0');
-    cap.addEventListener('click', () => midiToggleLearn(action));
-    cap.addEventListener('keydown', ev => {
-      if (ev.key === 'Enter' || ev.key === ' '){ ev.preventDefault(); midiToggleLearn(action); }
-      if (ev.key === 'Escape' && midiLearnAction === action) midiCancelLearn();
-    });
-    const clear = document.createElement('button');
-    clear.className = 'hk-clear';
-    clear.type = 'button';
-    clear.innerHTML = '&times;';
-    clear.title = 'Clear ' + title + ' mapping';
-    clear.setAttribute('aria-label', 'Clear ' + title + ' MIDI mapping');
-    clear.classList.toggle('idle', !midiBindings[action]);
-    clear.addEventListener('click', e => { e.stopPropagation(); midiClear(action); });
-    row.append(main, cap, clear);
-    list.appendChild(row);
+  ctlRenderRows();
+  $('ctl-table').classList.toggle('has-midi', midiDevices.length > 0 || anyMidiBound());
+  ctlFields('midi').forEach(cap => {
+    const action = cap.dataset.action, shown = `${midiLearnAction === action}|${midiBindings[action] || ''}`;
+    if (cap.dataset.shown === shown) return;
+    cap.dataset.shown = shown;
     midiRenderCapture(cap, action);
-  }
+    showClear(cap, midiBindings[action]);
+  });
   midiRenderDevices();
+}
+// While System > Controls shows with no controller, look for one, so it
+// appears the moment it is plugged in.
+const MIDI_WATCH_MS = 3000;
+let midiWatchTimer = null;
+function midiWatch(){
+  clearTimeout(midiWatchTimer);
+  const table = $('ctl-table');
+  if (document.hidden || !table.getClientRects().length || $('s-midi-section').hidden) return;
+  if (!midiLearnAction) midiPollOnce();
+  midiWatchTimer = setTimeout(midiWatch, MIDI_WATCH_MS);
 }
 
 // The device picker plus the one line that says what is actually being
@@ -94,7 +84,7 @@ function midiRenderDevices(){
   const sig = JSON.stringify([midiDevices, midiSelected]);
   // Rebuilt only when the choices change: the learn poll runs three times a
   // second, and replacing the options under an open dropdown would close it.
-  if (sel && sig !== midiDeviceSig && document.activeElement !== sel){
+  if (sig !== midiDeviceSig && document.activeElement !== sel){
     midiDeviceSig = sig;
     const opts = ['<option value="">Every connected device</option>'];
     const known = midiDevices.slice();
@@ -107,21 +97,21 @@ function midiRenderDevices(){
     sel.innerHTML = opts.join('');
     sel.value = midiSelected || '';
   }
+  // Nothing to pick with no controller: just the note.
+  sel.hidden = !midiDevices.length && !midiSelected;
   const note = $('midi-note');
-  if (!note) return;
-  note.hidden = false;
   if (!midiDevices.length){
-    note.textContent = 'No MIDI controller detected. Connect one and it shows up here.';
+    note.textContent = 'None found. Connect one to use its pads and knobs too.';
   } else if (midiListening.length){
-    note.textContent = 'Listening to: ' + midiListening.join(', ');
+    note.textContent = `Listening to ${midiListening.join(', ')}`;
   } else if (midiSelected && !midiDevices.includes(midiSelected)){
     note.textContent = `"${midiSelected}" isn't connected, so nothing is listening.`;
   } else if (!anyMidiBound()){
     // Nothing is held open until something is bound - that is deliberate, so
     // a controller stays usable by your DAW until you actually map a pad.
-    note.textContent = 'Detected ' + midiDevices.join(', ') + '. Press Learn on an action to map it.';
+    note.textContent = `Detected ${midiDevices.join(', ')}. Click a field in the MIDI column to map it.`;
   } else {
-    note.textContent = 'Detected ' + midiDevices.join(', ') + ', but another app has it open (your other InstantClone, if you run two). Windows gives a MIDI device to one app at a time.';
+    note.textContent = `Detected ${midiDevices.join(', ')}, but another app has it open (your other InstantClone, if you run two). Windows gives a MIDI device to one app at a time.`;
   }
 }
 
@@ -179,12 +169,15 @@ function midiStopPoll(){ if (midiPollTimer){ clearInterval(midiPollTimer); midiP
 // One poll: refresh availability/devices/bindings and, while learning,
 // detect when the server has captured (learning back to null).
 async function midiPollOnce(){
+  const asked = midiLearnAction;
   let j;
   try { j = await (await fetch('/midi/poll', {method:'POST'})).json(); }
   catch(e){ return; }
   // An answer that isn't the MIDI status (logged out, an error) says nothing
   // about a learn: read as one, it ended it with "Learn timed out".
   if (!j || !('connected' in j)) return;
+  // Asked before a learn began (or another took over): it can't know of it.
+  if (midiLearnAction !== asked) return;
   midiAvailable = !!j.connected;
   midiDevices = j.devices || [];
   midiListening = j.listening || [];
@@ -241,7 +234,7 @@ document.addEventListener('change', e => {
 // The listener also expires a learn on its own after 30 s, for the browser
 // that is killed outright and never runs either handler.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'hidden') return;
+  if (document.visibilityState !== 'hidden'){ midiWatch(); return; }
   if (hkRec) hkCancelRecording();
   if (midiLearnAction) midiCancelLearn();
 });

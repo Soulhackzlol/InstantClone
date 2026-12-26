@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------- chats
 
-// Connections > Chats: the chats InstantClone reads besides your Twitch.
-// Your stream's chats join when you go live there; extra chats (a friend,
-// a co-stream) join while you're live or always, and run only the chat
+// Connections > Chats: the chats InstantClone reads, one row each. Your
+// stream's chats, every Twitch channel you stream to among them, join when
+// you go live there; extra chats (a friend, a co-stream) join while you're live or always, and run only the chat
 // commands you let them. Every change saves at once.
 
 const CHAT_PLATFORMS = {
@@ -13,7 +13,7 @@ const CHAT_PLATFORMS = {
 };
 // [pill class, words] for each reader state the app reports.
 const CHAT_STATES = {
-  ready:['', 'Ready'], joining:['', 'Joining…'], reading:['ok', 'Live, reading'], offline:['', 'Not live yet'],
+  ready:['', 'Joins when you\'re live'], joining:['', 'Joining…'], reading:['ok', 'Connected'], offline:['', 'Not live yet'],
   retrying:['warn', 'Retrying'], paused:['warn', 'Paused'],
 };
 const CHAT_WHO = [['off', 'Off'], ['mods', 'Mods'], ['everyone', 'Everyone'], ['people', 'Pick people']];
@@ -48,10 +48,30 @@ const Chats = {
   lookupTimer:0,
 
   config(){ return JSON.parse(JSON.stringify((S.data.chats || {}).config || {kick:'', youtube:'', tiktok:'', tiktok_on:false, via:[], extra:[]})); },
+  // The platforms with a chat to read: your own, and the added ones.
+  setUp(){
+    const cfg = this.config(), main = (S.data.twitch || {}).main;
+    return Object.keys(CHAT_PLATFORMS).filter(p => (p === 'twitch' ? main && main.login : cfg[p] && (p !== 'tiktok' || cfg.tiktok_on))
+      || [...cfg.via, ...cfg.extra].some(c => c.platform === p));
+  },
+  // Your own channels, as {key, platform, channel}: what a chat trigger or an
+  // overlay can be limited to. The logged-in Twitch has the key `twitch:`,
+  // so it stays the same after logging in with another account.
+  ownChannels(){
+    const main = (S.data.twitch || {}).main;
+    const own = ((S.data.chats || {}).status || []).filter(s => s.kind !== 'extra');
+    return [...(main && main.login ? [{key:'twitch:', platform:'twitch', channel:main.login}] : []),
+      ...own.map(({key, platform, channel}) => ({key, platform, channel}))];
+  },
   status(key){ return ((S.data.chats || {}).status || []).find(s => s.key === key); },
+  // A chat's color and word. One read all the time doesn't wait for you to go live.
+  stateOf(st){
+    const always = this.config().extra.some(c => c.when === 'always' && `${c.platform}:${c.channel}` === st.key);
+    return CHAT_STATES[always && st.state === 'ready' ? 'joining' : st.state] || ['', st.state];
+  },
   pill(key){
-    const st = this.status(key) || {state:'ready', note:''};
-    const [cls, words] = CHAT_STATES[st.state] || ['', st.state];
+    const st = this.status(key) || {key, state:'ready', note:''};
+    const [cls, words] = this.stateOf(st);
     return `<span class="ic-pill ${cls}" data-chat-pill="${esc(key)}" title="${esc(st.note || '')}"><span class="dot"></span><span class="ic-pill-v">${esc(words)}</span></span>`;
   },
   noteOf(key){
@@ -60,32 +80,50 @@ const Chats = {
   },
   // How the strip and the card head sum it up.
   summary(){
-    const status = (S.data.chats || {}).status || [];
+    const main = (S.data.twitch || {}).main;
+    const twitch = main && main.login && !this.liveElsewhere() ? [{state: main.chat === 'connected' ? 'reading' : 'joining'}] : [];
+    const status = [...twitch, ...((S.data.chats || {}).status || [])];
     if (!status.length) return ['todo', 'Set up'];
     if (status.some(s => s.state === 'retrying' || s.state === 'paused')) return ['warn', 'retrying'];
     const reading = status.filter(s => s.state === 'reading').length;
-    return ['ok', reading ? `${reading} reading` : plural(status.length, 'chat')];
+    return reading ? ['ok', `${reading} reading`] : ['', plural(status.length, 'chat')];
   },
+
+  // Your Twitch destinations' other channels.
+  streamed(){ return ((S.data.chats || {}).status || []).filter(s => s.kind === 'streamed'); },
+  // Live on Twitch, and none of it on the logged-in channel.
+  liveElsewhere(){ return !!S.data.twitch_other_channel && this.streamed().some(s => s.state !== 'ready'); },
+  // What the Twitch rows are drawn from.
+  drawnFrom(){ return JSON.stringify([this.streamed().map(s => [s.key, s.destination]), this.liveElsewhere()]); },
 
   html(){
     const cfg = this.config();
+    this.drawn = this.drawnFrom();
     return `<div class="sys-section ig-form ch-pane">
       <div class="ch-sec"><span class="ic-label">Your stream's chats</span><span>Each joins when you go live there</span></div>
-      <div class="ig-accts" data-flip>${this.twitchRow()}${this.ownRow(cfg, 'kick')}${this.ownRow(cfg, 'youtube')}${this.viaRows(cfg)}${this.tiktokRow(cfg)}</div>
-      <div class="ch-sec"><span class="ic-label">Extra chats</span><span>A friend, a co-stream, your second channel</span></div>
+      <div class="ig-accts" data-flip>${this.twitchRow()}${this.streamedRows()}${this.ownRow(cfg, 'kick')}${this.ownRow(cfg, 'youtube')}${this.viaRows(cfg)}${this.tiktokRow(cfg)}</div>
+      <div class="ch-sec"><span class="ic-label">Extra chats</span><span>A friend or a co-stream</span></div>
       <div class="ig-accts" data-flip>${cfg.extra.map((x, i) => this.extraRow(x, i)).join('')}
         ${this.form && this.form.target === 'extra' ? this.formHtml() : `<button class="dest-add ig-add-row" data-act="ch-add" data-target="extra" data-key="ch-add"><span class="dest-add-icon">${svg('plus')}</span>Add a chat</button>`}</div>
-      <div class="ch-foot"><i></i><span>Reading chat needs no login. Each chat runs on its own: if one stops, the rest keep going.</span></div>
+      <div class="ch-foot"><i></i><span>Kick, YouTube and TikTok need no login. Each chat runs on its own: if one stops, the rest keep going.</span></div>
       <div class="ig-form-actions ch-open"><button class="ic-btn ic-btn-ghost ig-small" data-act="ch-obs">Chat in OBS</button><button class="ic-btn ic-btn-primary ig-small" data-act="ch-popout">Open chat</button></div>
     </div>`;
   },
   twitchRow(){
     const t = S.data.twitch, login = t.main && t.main.login;
-    const right = login
-      ? `<span class="ic-pill ${t.main.chat === 'connected' ? 'ok' : 'warn'}"><span class="dot"></span><span class="ic-pill-v">${t.main.chat === 'connected' ? 'Live, reading' : esc('chat ' + t.main.chat)}</span></span>`
+    const right = login && this.liveElsewhere() && t.main.chat === 'connected'
+      ? '<span class="ic-pill"><span class="dot"></span><span class="ic-pill-v">Not streaming here</span></span>'
+      : login ? `<span class="ic-pill ${t.main.chat === 'connected' ? 'ok' : 'warn'}"><span class="dot"></span><span class="ic-pill-v">${t.main.chat === 'connected' ? 'Connected' : esc('chat ' + t.main.chat)}</span></span>`
       : '<button class="ic-btn ic-btn-ghost ig-small" data-act="conn-tab" data-tab="twitch">Connect</button>';
     return `<div class="ig-acct" data-key="ch-tw">${chatIcon('twitch')}<div class="dcard-id"><div class="dcard-name">Twitch</div>
       <div class="dcard-host">${login ? `<span translate="no">${esc(login)}</span> · from your Twitch login` : 'Connect Twitch to read its chat'}</div></div>${right}</div>`;
+  },
+  // A Twitch destination with another account's key brings that channel's
+  // chat by itself: a row like any other.
+  streamedRows(){
+    return this.streamed().map(s => `<div class="ig-acct" data-key="ch-to-${esc(s.key)}">${chatIcon('twitch')}<div class="dcard-id"><div class="dcard-name">Twitch</div>
+      <div class="dcard-host"><span translate="no">${esc(s.channel)}</span> · from your destination <span translate="no">${esc(s.destination)}</span></div>${this.noteOf(s.key)}</div>
+      <div class="ch-r">${this.pill(s.key)}</div></div>`).join('');
   },
   ownRow(cfg, p){
     const channel = cfg[p], name = CHAT_PLATFORMS[p].name, key = `${p}:${channel}`;
@@ -124,7 +162,8 @@ const Chats = {
     return `<div class="ig-acct${on ? '' : ' ch-dim'}" data-key="ch-tiktok">${chatIcon('tiktok')}<div class="dcard-id"><div class="dcard-name">TikTok</div>
         <div class="dcard-host">${host}</div>${on && cfg.tiktok ? this.noteOf(key) : ''}</div>
         ${asking ? `<div class="ch-fix"><input class="ic-input mono" data-bind="ch-own-tiktok" value="${esc(cfg.tiktok)}" placeholder="@yourname" aria-label="Your TikTok name" spellcheck="false">
-          <button class="ic-btn ic-btn-primary ig-small" data-act="ch-own-save" data-p="tiktok">Use</button></div>` : ''}
+          <button class="ic-btn ic-btn-primary ig-small" data-act="ch-own-save" data-p="tiktok">Use</button>
+          ${cfg.tiktok ? '<button class="ic-btn ic-btn-ghost ig-small" data-act="ch-own-cancel">Cancel</button>' : ''}</div>` : ''}
         <div class="ch-r">${on && cfg.tiktok && !asking ? this.pill(key) : ''}
           <span class="dcard-status ig-flag warn" title="TikTok has no public chat API"><span class="d-dot"></span><span class="dcard-status-l">Unofficial</span></span>
           ${on && cfg.tiktok && !asking ? '<button class="ic-btn ic-btn-ghost ig-small" data-act="ch-own-edit" data-p="tiktok">Change</button>' : ''}
@@ -209,12 +248,14 @@ const Chats = {
     const live = q('[data-ch-live]');
     if (live) live.innerHTML = this.liveHtml();
   },
-  // States change while the card is open: only the pills follow.
+  // States change while the card is open: only the pills follow. The Twitch
+  // rows are drawn again when they change, once nothing is being typed.
   paint(){
+    if (this.drawnFrom() !== this.drawn && !this.form && !this.editing && !q('.ch-pane input:focus')) return Conn.render();
     for (const s of (S.data.chats || {}).status || []){
       const pill = q(`[data-chat-pill="${CSS.escape(s.key)}"]`);
       if (!pill) continue;
-      const [cls, words] = CHAT_STATES[s.state] || ['', s.state];
+      const [cls, words] = this.stateOf(s);
       pill.className = `ic-pill ${cls}`;
       pill.title = s.note || '';
       pill.querySelector('.ic-pill-v').textContent = words;
@@ -298,8 +339,10 @@ const Chats = {
         return true;
       case 'ch-obs':
         Modal.close();
-        if (typeof showTab === 'function') showTab('obs');
-        setTimeout(() => { const s = document.getElementById('chat-dock-url'); if (s) s.scrollIntoView({block:'center', behavior:'smooth'}); }, 80);
+        showTab('obs');
+        showSubTab('obs', 'obs');
+        openFolds($('chat-dock-url'));
+        setTimeout(() => $('chat-dock-url').scrollIntoView({block:'center', behavior:reduced() ? 'auto' : 'smooth'}), 80);
         return true;
     }
     return false;

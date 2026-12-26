@@ -1,6 +1,7 @@
-//! Chats InstantClone reads besides the streamer's own Twitch chat: Kick,
-//! YouTube and TikTok where the stream goes, channels reached through
-//! Restream, and extra chats (a friend's, a co-stream's).
+//! Chats InstantClone reads besides the logged-in Twitch account's: Kick,
+//! YouTube and TikTok where the stream goes, another Twitch channel it goes
+//! to, channels reached through Restream, and extra chats (a friend's, a
+//! co-stream's).
 //!
 //! Every line lands in the chat log the phone deck, the OBS dock and the
 //! popout show, and goes to the engine, which runs chat commands from it
@@ -10,17 +11,19 @@
 //! the settings. Each chat runs on its own task, so one that stops never
 //! holds up the others.
 
-mod config;
+pub(super) mod config;
 mod kick;
 pub(crate) mod net;
 mod tiktok;
 mod twitch;
 mod youtube;
 
-pub use config::{sanitize, Chat, Config, Policy, PLATFORMS};
+pub use config::{clean_channel, sanitize, Chat, Config, Policy, PLATFORMS};
 
-use super::twitch::irc::ChatMessage;
-use crate::config::Settings;
+use super::chat_log::Removed;
+use super::twitch::irc::{self, ChatMessage, ChatNews};
+use super::twitch::{key_channel, Twitch};
+use crate::config::{Destination, Settings};
 use crate::controller::Controller;
 use crate::json::{self, Value};
 use crate::sync::Mutex;
@@ -46,20 +49,32 @@ const STABLE: Duration = Duration::from_secs(60);
 /// How often a chat whose channel isn't live looks again.
 const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
 
-/// A message read from one of these chats, for the engine.
+/// A message read from one of these chats (or its removal), for the engine.
 pub struct Heard {
     pub platform: &'static str,
     /// The channel it was typed in.
     pub channel: String,
     /// What an extra chat allows; `None` for the streamer's own chats.
     pub policy: Option<Arc<Policy>>,
-    pub msg: ChatMessage,
+    pub news: ChatNews,
 }
 
 /// How each chat is doing, for the Chats dialog. Keyed by `key()`.
 #[derive(Default)]
 pub struct Hub {
     states: Mutex<HashMap<String, (&'static str, String)>>,
+    /// The Twitch destinations' channels besides the logged-in one.
+    streamed: Mutex<Vec<Streamed>>,
+}
+
+/// A Twitch channel a destination streams to, other than the logged-in one.
+#[derive(Clone, Debug, PartialEq)]
+struct Streamed {
+    chat: Chat,
+    /// Its id, as the stream key names it.
+    id: String,
+    /// The destination's name.
+    destination: String,
 }
 
 impl Hub {
@@ -91,12 +106,25 @@ impl Hub {
                 ("note", json::str(note)),
             ])
         };
-        let rows = config
-            .own()
+        let streamed = self.streamed.lock();
+        let rows = streamed
             .iter()
-            .map(|c| row(c, "own"))
+            .map(|s| {
+                let mut shown = row(&s.chat, "streamed");
+                if let Value::Obj(fields) = &mut shown {
+                    fields.push(("destination".to_string(), json::str(&s.destination)));
+                }
+                shown
+            })
+            .chain(config.own().iter().map(|c| row(c, "own")))
             .chain(config.via.iter().map(|c| row(c, "via")))
-            .chain(config.extra.iter().map(|x| row(&x.chat, "extra")))
+            .chain(
+                config
+                    .extra
+                    .iter()
+                    .filter(|x| !streamed.iter().any(|s| s.chat == x.chat))
+                    .map(|x| row(&x.chat, "extra")),
+            )
             .collect();
         Value::Arr(rows)
     }
@@ -148,15 +176,28 @@ impl Sink {
         self.hub.set(&self.key, "reading", "");
     }
 
-    fn heard(&self, msg: ChatMessage) {
+    async fn tell(&self, news: ChatNews) {
+        let is_removal = matches!(news, ChatNews::Removed(_));
         let heard = Heard {
             platform: self.platform,
             channel: self.channel.clone(),
             policy: self.policy.clone(),
-            msg,
+            news,
         };
-        // A full queue drops the line: a stalled engine must not stall chat.
-        let _ = self.out.try_send(heard);
+        irc::tell(&self.out, heard, is_removal).await;
+    }
+
+    async fn heard(&self, msg: ChatMessage) {
+        self.tell(ChatNews::Said(msg)).await;
+    }
+
+    /// Something that isn't a message: see `ChatNews::Happened`.
+    async fn happened(&self, msg: ChatMessage) {
+        self.tell(ChatNews::Happened(msg)).await;
+    }
+
+    async fn removed(&self, what: Removed) {
+        self.tell(ChatNews::Removed(what)).await;
     }
 }
 
@@ -177,37 +218,121 @@ struct Source {
     policy: Option<Policy>,
 }
 
+/// The Twitch destinations that stream to a channel other than `main`, the
+/// logged-in account's id: each channel once, with its first destination.
+/// Logged out: none, as the channel's name can't be asked for.
+fn other_twitch<'a>(
+    destinations: &'a [Destination],
+    main: &str,
+) -> Vec<(&'a str, &'a Destination)> {
+    let mut others: Vec<(&str, &Destination)> = Vec::new();
+    for d in destinations.iter().filter(|d| d.platform == "twitch") {
+        let Some(id) = key_channel(&d.stream_key).filter(|id| !main.is_empty() && *id != main)
+        else {
+            continue;
+        };
+        match others.iter_mut().find(|(other, _)| *other == id) {
+            // The one switched on is the one that streams there.
+            Some((_, first)) if d.enabled && !first.enabled => *first = d,
+            Some(_) => {}
+            None => others.push((id, d)),
+        }
+    }
+    others
+}
+
+/// The names of the Twitch destinations' channels, asked of Twitch once each.
+struct Names {
+    twitch: Arc<Twitch>,
+    known: HashMap<String, String>,
+    /// No asking again before this, after Twitch didn't say.
+    retry_at: Option<Instant>,
+}
+
+impl Names {
+    /// The channels whose name is known, and whether any still isn't.
+    async fn of(&mut self, others: Vec<(String, String)>) -> (Vec<Streamed>, bool) {
+        for (id, _) in &others {
+            if !self.known.contains_key(id) && self.retry_at.is_none_or(|at| at <= Instant::now()) {
+                let (twitch, asked) = (self.twitch.clone(), id.clone());
+                match tokio::task::spawn_blocking(move || twitch.login_of(&asked)).await {
+                    Ok(Ok(login)) => {
+                        self.known.insert(id.clone(), login);
+                    }
+                    _ => self.retry_at = Some(Instant::now() + OFFLINE_RECHECK),
+                }
+            }
+        }
+        let asked = others.len();
+        let named: Vec<Streamed> = others
+            .into_iter()
+            .filter_map(|(id, destination)| {
+                let chat = Chat {
+                    platform: "twitch",
+                    channel: self.known.get(&id)?.to_lowercase(),
+                };
+                Some(Streamed {
+                    chat,
+                    id,
+                    destination,
+                })
+            })
+            .collect();
+        let is_missing = named.len() < asked;
+        (named, is_missing)
+    }
+}
+
 /// Run the chats for as long as the app runs.
 pub async fn run(
     mut settings: watch::Receiver<Settings>,
     ctrl: Arc<Controller>,
-    hub: Arc<Hub>,
+    (hub, twitch): (Arc<Hub>, Arc<Twitch>),
     out: mpsc::Sender<Heard>,
 ) {
+    let mut logins = twitch.main_logins();
+    let mut names = Names {
+        twitch: twitch.clone(),
+        known: HashMap::new(),
+        retry_at: None,
+    };
     let mut running: HashMap<String, (Source, JoinHandle<()>)> = HashMap::new();
     let mut live = Live::default();
     let mut last_text = String::new();
     let mut config = Config::default();
     loop {
-        let wanted = {
+        logins.borrow_and_update();
+        let main = twitch.main_user_id();
+        let (others, elsewhere) = {
             let s = settings.borrow_and_update();
             if s.chats != last_text {
                 last_text = s.chats.clone();
                 config = Config::parse(&last_text);
             }
             live.note(&s, &ctrl);
-            config.wanted(&live)
+            let others = other_twitch(&s.destinations, &main);
+            let elsewhere = others.iter().any(|(_, d)| d.enabled);
+            let named = others
+                .iter()
+                .map(|(id, d)| (id.to_string(), d.name.clone()));
+            (named.collect(), elsewhere)
         };
-        reconcile(&mut running, wanted, &hub, &out);
-        if config.is_empty() {
-            // Nothing set up: no timer, just wait for that to change.
-            if settings.changed().await.is_err() {
-                return;
-            }
-            continue;
-        }
+        let (streamed, is_missing) = names.of(others).await;
+        let on_now = streamed.iter().filter(|s| live.is_on(&s.id));
+        let on_now = on_now.map(|s| s.chat.clone()).collect();
+        *hub.streamed.lock() = streamed;
+        reconcile(&mut running, config.wanted(&live, on_now), &hub, &out);
+        // Nothing to read: no timer, just wait for that to change. A name
+        // Twitch didn't say is asked for again later.
+        let is_reading = !config.is_empty() || elsewhere || !running.is_empty();
+        let next = if is_reading {
+            CHECK_EVERY
+        } else {
+            OFFLINE_RECHECK
+        };
         tokio::select! {
-            _ = tokio::time::sleep(CHECK_EVERY) => {}
+            _ = tokio::time::sleep(next), if is_reading || is_missing => {}
+            changed = logins.changed() => if changed.is_err() { return },
             changed = settings.changed() => if changed.is_err() { return },
         }
     }
@@ -293,6 +418,8 @@ async fn keep_reading(sink: Sink) {
 #[derive(Default)]
 struct Live {
     seen: HashMap<&'static str, Instant>,
+    /// The same for each Twitch channel, by its id.
+    channels: HashMap<String, Instant>,
 }
 
 impl Live {
@@ -303,11 +430,8 @@ impl Live {
             if !alive {
                 continue;
             }
-            let platform = settings
-                .destinations
-                .iter()
-                .find(|d| d.id == *id)
-                .map_or("", |d| d.platform.as_str());
+            let dest = settings.destinations.iter().find(|d| d.id == *id);
+            let platform = dest.map_or("", |d| d.platform.as_str());
             // The Test destination never leaves this PC: a rehearsal
             // brings no chat in.
             if platform == "sink" {
@@ -317,7 +441,17 @@ impl Live {
                 self.seen.insert(group, now);
             }
             self.seen.insert("any", now);
+            let twitch = dest.filter(|_| platform == "twitch");
+            if let Some(channel) = twitch.and_then(|d| key_channel(&d.stream_key)) {
+                self.channels.insert(channel.to_string(), now);
+            }
         }
+    }
+
+    /// Whether the Twitch channel `id` is streamed to now (or was a moment ago).
+    fn is_on(&self, id: &str) -> bool {
+        let at = self.channels.get(id);
+        at.is_some_and(|at| at.elapsed() < LIVE_GRACE)
     }
 
     /// Whether a `group_of` destination streams now (or did a moment ago).
@@ -348,11 +482,93 @@ mod tests {
     fn live(groups: &[&'static str]) -> Live {
         Live {
             seen: groups.iter().map(|g| (*g, Instant::now())).collect(),
+            channels: HashMap::new(),
         }
     }
 
     fn keys(config: &Config, live: &Live) -> Vec<String> {
-        config.wanted(live).iter().map(|s| s.chat.key()).collect()
+        keys_with(config, live, &[])
+    }
+
+    fn keys_with(config: &Config, live: &Live, streamed: &[Chat]) -> Vec<String> {
+        let wanted = config.wanted(live, streamed.to_vec());
+        wanted.iter().map(|s| s.chat.key()).collect()
+    }
+
+    /// Streaming to a second Twitch account reads that channel's chat as the
+    /// streamer's own, even when it was added by hand as an extra one.
+    #[test]
+    fn another_twitch_channel_streamed_to_brings_its_chat() {
+        let second = Chat {
+            platform: "twitch",
+            channel: "second_me".into(),
+        };
+        let by_hand = Config::parse(
+            r#"{"v":1,"extra":[{"platform":"twitch","channel":"second_me","when":"always","who":"off"}]}"#,
+        );
+        let mut live = live(&["twitch", "any"]);
+        for config in [Config::default(), by_hand] {
+            let wanted = config.wanted(&live, vec![second.clone()]);
+            assert_eq!(wanted.len(), 1);
+            assert_eq!(wanted[0].chat, second);
+            assert_eq!(wanted[0].policy, None, "its own viewers run every command");
+            let hub = Hub::default();
+            hub.streamed.lock().push(Streamed {
+                chat: second.clone(),
+                id: "222".into(),
+                destination: "Second".into(),
+            });
+            let shown = hub.to_json(&config);
+            assert_eq!(shown.as_array().map(<[_]>::len), Some(1), "listed once");
+            assert_eq!(
+                shown.path("0.kind").and_then(Value::as_str),
+                Some("streamed")
+            );
+            let destination = shown.path("0.destination").and_then(Value::as_str);
+            assert_eq!(destination, Some("Second"));
+        }
+
+        assert!(!live.is_on("222"));
+        live.channels.insert("222".into(), Instant::now());
+        assert!(live.is_on("222"));
+        live.channels
+            .insert("222".into(), Instant::now() - LIVE_GRACE);
+        assert!(!live.is_on("222"));
+    }
+
+    /// Every Twitch destination's own channel is known, switched on or not,
+    /// except the logged-in one's.
+    #[test]
+    fn each_other_twitch_channel_is_listed_once() {
+        let to = |name: &str, platform: &str, key: &str, enabled| Destination {
+            id: name.into(),
+            name: name.into(),
+            enabled,
+            platform: platform.into(),
+            stream_key: key.into(),
+            custom_egress_url: String::new(),
+            twitch_ingest: String::new(),
+            youtube_ingest: String::new(),
+            vod_audio: false,
+            vod_audio_inject_eb: false,
+            stream_format: "horizontal".into(),
+            audio_track: "auto".into(),
+            key_platform: String::new(),
+        };
+        let destinations = [
+            to("Main", "twitch", "live_111_abc", true),
+            to("Second", "twitch", "live_222_abc", false),
+            to("Second, live", "twitch", "live_222_abc", true),
+            to("Third", "twitch", "live_333_abc", false),
+            to("Kick", "kick", "live_444_abc", true),
+            to("Odd key", "twitch", "something", true),
+        ];
+        let names = |main| -> Vec<&str> {
+            let others = other_twitch(&destinations, main);
+            others.iter().map(|(_, d)| d.name.as_str()).collect()
+        };
+        assert_eq!(names("111"), ["Second, live", "Third"]);
+        assert!(names("").is_empty(), "logged out");
     }
 
     /// Your own chats join when you stream there; extra chats when you

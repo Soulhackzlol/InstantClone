@@ -32,7 +32,7 @@ use super::runner::{self, RunContext, RunEnv, RunStatus, StepLog};
 use super::session::Session;
 use super::store::Store;
 use super::timeline::{Kind as LineKind, Timeline};
-use super::twitch::irc::ChatMessage;
+use super::twitch::irc::{ChatEvent, ChatMessage, ChatNews};
 use super::twitch::{unix_ms, Twitch, Which};
 use crate::config::Settings;
 use crate::controller::Controller;
@@ -62,6 +62,16 @@ enum HeldBack {
     Quiet,
     /// Too soon after this trigger's last run.
     Cooldown,
+}
+
+/// Whether `said` in chat is `name`. Kick writes Jolly_Potty for the channel
+/// whose address, which the settings hold, is jolly-potty.
+fn is_same_name(name: &str, said: &str) -> bool {
+    let plain = |c: u8| match c.to_ascii_lowercase() {
+        b'-' => b'_',
+        c => c,
+    };
+    name.len() == said.len() && name.bytes().map(plain).eq(said.bytes().map(plain))
 }
 
 /// Quiet hours first, then the trigger's cooldown. `last_run` is when this
@@ -121,7 +131,7 @@ fn viewer_login(platform: &str, login: &str) -> String {
 #[derive(Clone, Copy)]
 struct Origin<'a> {
     platform: &'static str,
-    /// The channel, for the other chats; empty for the streamer's Twitch.
+    /// The channel, for the other chats; empty for the logged-in Twitch.
     channel: &'a str,
     /// What an extra chat allows; `None` for the streamer's own chats.
     policy: Option<&'a super::chats::Policy>,
@@ -135,8 +145,14 @@ impl Origin<'_> {
     };
 
     /// Whether a trigger limited to `platforms` (empty: all) hears this chat.
+    /// Each is a platform, or one channel of it as `platform:channel`, with
+    /// no channel for the logged-in Twitch.
     fn on(&self, platforms: &[String]) -> bool {
-        platforms.is_empty() || platforms.iter().any(|p| p == self.platform)
+        platforms.is_empty()
+            || platforms.iter().any(|p| match p.split_once(':') {
+                Some((platform, channel)) => platform == self.platform && channel == self.channel,
+                None => p == self.platform,
+            })
     }
 
     /// Whether `msg` may run the chat command `command` from here: an
@@ -149,22 +165,40 @@ impl Origin<'_> {
         }
     }
 
+    /// The channel of an extra chat, someone else's; empty for the streamer's own.
+    fn via(&self) -> &str {
+        self.policy.map_or("", |_| self.channel)
+    }
+
     fn viewer(&self, msg: &ChatMessage) -> String {
         viewer_login(self.platform, &msg.user_login)
     }
 
-    /// `{platform}` for every chat run, `{chat_channel}` for an extra
-    /// chat's (the reply step reads it: that chat isn't ours to post in).
+    /// A Twitch chat other than the logged-in account's: an extra one, or
+    /// the channel streamed to when that is another account.
+    fn is_other_twitch(&self) -> bool {
+        self.platform == "twitch" && !self.channel.is_empty()
+    }
+
+    /// `{platform}` for every chat run, and what the reply step goes by:
+    /// `{chat_channel}` for an extra chat, someone else's; `{own_channel}`
+    /// for the streamer's other Twitch channel, where the answer goes.
     fn add_vars(&self, vars: &mut BTreeMap<String, String>) {
         vars.insert("platform".to_string(), self.platform.to_string());
-        if self.policy.is_some() {
-            vars.insert("chat_channel".to_string(), self.channel.to_string());
-        }
+        let other = match (self.policy.is_some(), self.is_other_twitch()) {
+            (true, _) => "chat_channel",
+            (false, true) => "own_channel",
+            (false, false) => return,
+        };
+        vars.insert(other.to_string(), self.channel.to_string());
     }
 
     /// " (Kick)" or " (luna_plays)" after a run's trigger; nothing for Twitch.
     fn where_said(&self) -> String {
-        match (self.policy.is_some(), self.platform) {
+        match (
+            self.policy.is_some() || self.is_other_twitch(),
+            self.platform,
+        ) {
             (true, _) => format!(" ({})", self.channel),
             (false, "twitch") => String::new(),
             (false, platform) => format!(" ({})", super::chat_log::platform_name(platform)),
@@ -307,10 +341,15 @@ pub struct Handle {
     pub feed: Arc<super::feed::Feed>,
     /// Goals and timers: where each stands, and what moves them.
     pub goals: Arc<super::goals::Tracker>,
+    pub pins: Arc<super::pins::Pins>,
+    /// The vote chat is having, if one is on.
+    pub votes: Arc<super::votes::Votes>,
     /// How phone deck keys look, as Deck key steps and presses set it.
     pub deck_keys: Arc<super::deck::KeyStates>,
     /// The last lines of every chat read, for the phone deck's Chat panel.
     pub chat_log: Arc<super::chat_log::ChatLog>,
+    /// What integrations change on chat overlays while they are on.
+    pub chat_looks: Arc<super::chat_look::ChatLooks>,
     /// How each chat besides the streamer's Twitch is doing.
     pub chats: Arc<super::chats::Hub>,
     /// 7TV, BetterTTV and FrankerFaceZ emotes, for the chat log's pictures.
@@ -331,7 +370,7 @@ pub struct Handle {
     /// Whether an enabled integration uses OBS.
     obs_in_use: AtomicBool,
     /// Asks OBS for things the dashboard does itself (not a step's).
-    obs_commands: mpsc::Sender<obsws::Command>,
+    pub(super) obs_commands: mpsc::Sender<obsws::Command>,
     /// Why chat activity triggers can't fire right now, or empty: see
     /// `Engine::activity_gate`. For the dashboard's live meter.
     activity_held: Mutex<&'static str>,
@@ -341,6 +380,39 @@ pub struct Handle {
 const VIEWERS_LISTED: usize = 100;
 
 impl Handle {
+    fn new(
+        tx: mpsc::Sender<Input>,
+        twitch: Arc<Twitch>,
+        store: Arc<Store>,
+        obs_commands: mpsc::Sender<obsws::Command>,
+    ) -> Handle {
+        Handle {
+            tx,
+            activity: Default::default(),
+            stats: Default::default(),
+            twitch,
+            alerts: Arc::new(Board::new()),
+            feed: Arc::new(super::feed::Feed::new()),
+            goals: store.goals.clone(),
+            pins: store.pins.clone(),
+            votes: Default::default(),
+            deck_keys: Default::default(),
+            chat_log: Default::default(),
+            chat_looks: store.chat_looks.clone(),
+            chats: Default::default(),
+            emote_sets: Default::default(),
+            store,
+            refused_keys: Default::default(),
+            dropped: AtomicU64::new(0),
+            chat: Default::default(),
+            obs: Default::default(),
+            obs_wanted_until: AtomicU64::new(0),
+            obs_in_use: AtomicBool::new(false),
+            obs_commands,
+            activity_held: Mutex::new("offline"),
+        }
+    }
+
     /// Every viewer value with how many viewers hold some, and who holds
     /// the most.
     pub fn viewers_json(&self) -> Value {
@@ -590,7 +662,9 @@ impl Handle {
         // The key pressed on the phone says how it went.
         if super::deck::DeckSource::from_trigger(&record.trigger).is_some() && !record.test {
             self.deck_keys
-                .note_outcome(&record.integration_id, record.status, record.at_ms);
+                // Now, not when the run started: a long run's answer would
+                // be over before the key showed it.
+                .note_outcome(&record.integration_id, record.status, unix_ms());
         }
         // "busy" and "cooldown" aren't runs: they must not clear a failing
         // streak or fill the history dots, and a flood of them is one line
@@ -744,6 +818,9 @@ impl Handle {
     pub async fn obs_now(&self, action: obsws::Action) -> Result<(), String> {
         self.keep_obs_for_dashboard();
         let give_up = Instant::now() + OBS_CONNECT_WAIT;
+        // An error from before this ask may be old news (OBS just opened):
+        // only one that follows a new try is the answer.
+        let mut tried = false;
         loop {
             let (state, problem) = {
                 let s = self.obs.lock();
@@ -752,7 +829,8 @@ impl Handle {
             if state == "connected" {
                 break;
             }
-            if Instant::now() >= give_up {
+            tried |= state == "connecting";
+            if (tried && state == "error") || Instant::now() >= give_up {
                 return Err(if problem.is_empty() {
                     "OBS isn't connected. Is OBS open?".to_string()
                 } else {
@@ -781,6 +859,11 @@ impl Handle {
     }
 }
 
+/// Chat messages waiting for the engine, of each kind. A vote in a big chat
+/// brings hundreds a second, and one dropped is a vote lost: this holds
+/// them through any pause. Room is only taken for the ones waiting.
+const CHAT_QUEUE: usize = 16_384;
+
 /// Start the engine thread. `data_dir` holds the integrations data file.
 pub fn start(
     ctrl: Arc<Controller>,
@@ -788,8 +871,8 @@ pub fn start(
     data_dir: PathBuf,
 ) -> std::io::Result<Arc<Handle>> {
     let (tx, rx) = mpsc::channel(QUEUE);
-    let (chat_tx, chat_rx) = mpsc::channel(256);
-    let (heard_tx, heard_rx) = mpsc::channel(256);
+    let (chat_tx, chat_rx) = mpsc::channel(CHAT_QUEUE);
+    let (heard_tx, heard_rx) = mpsc::channel(CHAT_QUEUE);
     let (twitch_events_tx, mut twitch_events) = mpsc::channel(64);
     let store = Arc::new(Store::open(&data_dir));
     let log_ctrl = ctrl.clone();
@@ -799,32 +882,8 @@ pub fn start(
         Box::new(move |line| log_ctrl.log(line)),
         &settings.borrow().twitch_client_id,
     ));
-    let alerts = Arc::new(Board::new());
-    let feed = Arc::new(super::feed::Feed::new());
-    let obs = Arc::new(Mutex::new(obsws::Status::default()));
     let (obs_tx, obs_commands) = mpsc::channel(16);
-    let handle = Arc::new(Handle {
-        tx,
-        activity: Mutex::new(VecDeque::new()),
-        stats: Mutex::new(HashMap::new()),
-        twitch: twitch.clone(),
-        alerts: alerts.clone(),
-        feed: feed.clone(),
-        goals: store.goals.clone(),
-        deck_keys: Default::default(),
-        chat_log: Default::default(),
-        chats: Default::default(),
-        emote_sets: Default::default(),
-        store: store.clone(),
-        refused_keys: Mutex::new(Vec::new()),
-        dropped: AtomicU64::new(0),
-        chat: Arc::new(Mutex::new(ChatWindow::default())),
-        obs: obs.clone(),
-        obs_wanted_until: AtomicU64::new(0),
-        obs_in_use: AtomicBool::new(false),
-        obs_commands: obs_tx.clone(),
-        activity_held: Mutex::new("offline"),
-    });
+    let handle = Arc::new(Handle::new(tx, twitch.clone(), store.clone(), obs_tx));
     let engine_handle = handle.clone();
     std::thread::Builder::new()
         .name("instantclone-integrations".into())
@@ -841,20 +900,11 @@ pub fn start(
             };
             runtime.block_on(async move {
                 twitch.start();
-                let host = Arc::new(RealHost {
-                    ctrl: ctrl.clone(),
-                    twitch: twitch.clone(),
-                    default_delay_ms: Default::default(),
-                    programs: Default::default(),
-                    alerts,
-                    feed,
-                    stream_started_ms: AtomicU64::new(0),
-                    onair: Mutex::new("off"),
-                    obs: obs_tx,
-                });
+                let host = Arc::new(RealHost::new(ctrl.clone(), &engine_handle));
                 // News from OBS reaches the engine like any other input.
                 let (want_obs, wanted) = watch::channel(false);
                 let (news_tx, mut news_rx) = mpsc::channel(64);
+                let obs = engine_handle.obs.clone();
                 tokio::spawn(obsws::run(wanted, obs, news_tx, obs_commands));
                 // So do Twitch's events (follows, subs, raids...).
                 let twitch_events_to = engine_handle.tx.clone();
@@ -877,7 +927,7 @@ pub fn start(
                 tokio::spawn(super::chats::run(
                     settings.clone(),
                     ctrl.clone(),
-                    engine_handle.chats.clone(),
+                    (engine_handle.chats.clone(), engine_handle.twitch.clone()),
                     heard_tx,
                 ));
                 let mut engine = Engine::new(engine_handle, host, store, ctrl, want_obs);
@@ -896,6 +946,12 @@ struct Engine {
     env: Arc<RunEnv>,
     /// Messages from Shared Chat partners count too (`twitch_shared_chat`).
     shared_chat: bool,
+    /// The streamer's channels besides Twitch: a message with one of these
+    /// in it talks to them.
+    own_names: Vec<String>,
+    /// An overlay has shown follows or rewards since the app started.
+    overlay_follows: bool,
+    overlay_points: bool,
     last_run: HashMap<String, Instant>,
     /// When each viewer last used each chat command (`viewer_key`), in
     /// Unix milliseconds. The long ones are in the store too.
@@ -986,6 +1042,9 @@ impl Engine {
             integrations: Vec::new(),
             env,
             shared_chat: false,
+            own_names: Vec::new(),
+            overlay_follows: false,
+            overlay_points: false,
             last_run: HashMap::new(),
             viewer_last,
             cooldown_told: HashMap::new(),
@@ -1025,7 +1084,7 @@ impl Engine {
         &mut self,
         mut rx: mpsc::Receiver<Input>,
         (mut chat_rx, mut heard_rx): (
-            mpsc::Receiver<ChatMessage>,
+            mpsc::Receiver<ChatNews>,
             mpsc::Receiver<super::chats::Heard>,
         ),
         mut settings: watch::Receiver<Settings>,
@@ -1040,7 +1099,11 @@ impl Engine {
                     Some(input) => self.input(input),
                     None => return,
                 },
-                Some(msg) = chat_rx.recv() => self.chat(msg),
+                Some(news) = chat_rx.recv() => match news {
+                    ChatNews::Said(msg) => self.chat(msg),
+                    ChatNews::Happened(msg) => self.happened(Origin::TWITCH, &msg),
+                    ChatNews::Removed(what) => self.handle.chat_log.remove("twitch", "", &what),
+                },
                 Some(heard) = heard_rx.recv() => self.heard(heard),
                 changed = settings.changed() => {
                     if changed.is_err() {
@@ -1093,9 +1156,24 @@ impl Engine {
         self.host
             .default_delay_ms
             .store(s.auto_arm_delay_ms.max(1000), Ordering::Relaxed);
+        *self.host.quiet_unless.lock() = if s.twitch_quiet_elsewhere {
+            super::twitch::streamed_channels(&s.destinations)
+        } else {
+            Vec::new()
+        };
         self.host.twitch.use_client_id(&s.twitch_client_id);
         self.shared_chat = s.twitch_shared_chat;
-        self.handle.goals.configure(&s.goals, &s.timers);
+        self.handle
+            .goals
+            .configure(&s.goals, &s.timers, super::twitch::unix_ms());
+        self.handle.chat_looks.allow(&self.integrations);
+        let on = self.integrations.iter().filter(|i| i.enabled);
+        self.handle.votes.allow(on.map(|i| i.id.clone()).collect());
+        self.own_names = super::chats::Config::parse(&s.chats)
+            .own()
+            .into_iter()
+            .map(|chat| chat.channel)
+            .collect();
         // Forget per-trigger state for integrations that are gone.
         let alive: Vec<&str> = self.integrations.iter().map(|i| i.id.as_str()).collect();
         let keep = |key: &String| alive.iter().any(|id| key.starts_with(&format!("{id}#")));
@@ -1200,6 +1278,7 @@ impl Engine {
             return;
         }
         self.handle.goals.observe(&event, unix_ms());
+        self.show_event(&event);
         // The session sees every event, flapping or not: smart destination
         // alerts are built on the drops the flap guard holds back.
         let made = self.observe(&event);
@@ -1306,14 +1385,16 @@ impl Engine {
         }
     }
 
-    /// Each tick: a goal reached or a timer run out is an event, whatever
+    /// Each tick: a goal reached, a timer or a pin run out is an event, whatever
     /// moved it (Twitch, a step or the dashboard).
     fn watch_goals(&mut self) {
         let now = unix_ms();
         if self.session.is_on() {
             self.handle.goals.still_live(now);
         }
-        for event in self.handle.goals.take_news(now) {
+        let mut news = self.handle.goals.take_news(now);
+        news.append(&mut self.handle.pins.take_news(now));
+        for event in news {
             self.event(event);
         }
     }
@@ -1528,7 +1609,7 @@ impl Engine {
     fn chat(&mut self, msg: ChatMessage) {
         // The panel shows chat as viewers see it: a partner's or the bot's
         // lines too.
-        self.log_chat("twitch", "", &msg);
+        let line = self.log_chat(Origin::TWITCH, &msg);
         // A Shared Chat partner's viewers only count when the streamer said
         // so: otherwise anyone there could use this channel's commands.
         if msg.from_shared_chat && !self.shared_chat {
@@ -1550,38 +1631,173 @@ impl Engine {
         if is_own_bot {
             return;
         }
-        self.listen(&msg);
-        self.chat_triggers(&msg, Origin::TWITCH);
+        self.listen("twitch", &msg);
+        self.chat_triggers((&msg, line), Origin::TWITCH);
     }
 
     /// A line from one of the other chats (`chats`): shown, and run as
     /// that chat allows.
     fn heard(&mut self, heard: super::chats::Heard) {
-        let extra = heard.policy.is_some();
-        let via = if extra { heard.channel.as_str() } else { "" };
-        self.log_chat(heard.platform, via, &heard.msg);
-        // An extra chat is someone else's: its talk isn't this stream's.
-        if !extra {
-            self.listen(&heard.msg);
-        }
-        let mut msg = heard.msg;
-        if extra {
-            demote_other_owner(&mut msg);
-        }
         let origin = Origin {
             platform: heard.platform,
             channel: &heard.channel,
             policy: heard.policy.as_deref(),
         };
-        self.chat_triggers(&msg, origin);
+        let extra = origin.policy.is_some();
+        let mut msg = match heard.news {
+            ChatNews::Said(msg) => msg,
+            ChatNews::Happened(msg) => {
+                if !extra {
+                    self.happened(origin, &msg);
+                    self.chat_event(heard.platform, &msg);
+                }
+                return;
+            }
+            ChatNews::Removed(what) => {
+                let log = &self.handle.chat_log;
+                log.remove(heard.platform, origin.channel, &what);
+                return;
+            }
+        };
+        let line = self.log_chat(origin, &msg);
+        // The same rule as in `chat`: a Shared Chat partner's viewers.
+        if msg.from_shared_chat && !self.shared_chat {
+            return;
+        }
+        // What InstantClone posted there comes back like any other line, and
+        // must never trigger it.
+        if !extra && origin.is_other_twitch() && self.handle.twitch.is_own_post(&msg) {
+            return;
+        }
+        // An extra chat is someone else's: its talk isn't this stream's.
+        if !extra {
+            self.listen(heard.platform, &msg);
+            self.chat_event(heard.platform, &msg);
+        }
+        if extra {
+            demote_other_owner(&mut msg);
+        }
+        self.chat_triggers((&msg, line), origin);
     }
 
-    fn log_chat(&self, platform: &'static str, via: &str, msg: &ChatMessage) {
+    /// What Kick, YouTube or TikTok say happened, for the integrations that
+    /// wait for it. Twitch's comes from its own events instead.
+    fn chat_event(&mut self, platform: &str, msg: &ChatMessage) {
+        let Some(happened) = msg.event.as_ref().filter(|_| platform != "twitch") else {
+            return;
+        };
+        let count = happened.count.to_string();
+        let (kind, values) = match happened.kind {
+            "subev" => (EventKind::ChatsSub, vec![("months", count)]),
+            "gift" => {
+                let name = happened.what.clone();
+                (
+                    EventKind::ChatsGift,
+                    vec![("count", count), ("gift_name", name)],
+                )
+            }
+            "paid" => {
+                let amount = happened.amount.clone();
+                let message = msg.text.clone();
+                (
+                    EventKind::ChatsPaid,
+                    vec![("amount", amount), ("message", message)],
+                )
+            }
+            "raid" => (EventKind::ChatsHost, vec![("viewers", count)]),
+            "points" => {
+                let reward = happened.what.clone();
+                (
+                    EventKind::ChatsReward,
+                    vec![("reward", reward), ("input", msg.text.clone())],
+                )
+            }
+            "follow" => (EventKind::ChatsFollow, Vec::new()),
+            _ => return,
+        };
+        let event = Event::new(kind)
+            .with("user", &msg.display_name)
+            .with("user_login", &msg.user_login)
+            .with("platform", platform);
+        let event = values
+            .into_iter()
+            .fold(event, |e, (name, v)| e.with(name, v));
+        self.event(event);
+    }
+
+    /// A sub, a gift, a raid...: kept only while an overlay shows them.
+    fn happened(&self, origin: Origin, msg: &ChatMessage) {
+        if self.handle.chat_log.events_watched().0 {
+            self.add_line(origin, msg, true);
+        }
+    }
+
+    /// The same for what only Twitch's events tell: a follow, and a reward
+    /// without a message (one with a message is in chat already).
+    fn show_event(&self, event: &Event) {
+        let (_, follows, points) = self.handle.chat_log.events_watched();
+        let said = |name: &str| event.var(name).unwrap_or("").to_string();
+        let (kind, what) = match event.kind {
+            EventKind::TwitchFollow if follows => ("follow", String::new()),
+            EventKind::TwitchRedeem if points && said("input").is_empty() => {
+                ("points", said("reward"))
+            }
+            _ => return,
+        };
+        let msg = ChatMessage {
+            user_login: said("user_login"),
+            display_name: said("user"),
+            event: Some(ChatEvent {
+                kind,
+                what,
+                ..ChatEvent::default()
+            }),
+            ..ChatMessage::default()
+        };
+        self.happened(Origin::TWITCH, &msg);
+    }
+
+    fn log_chat(&self, origin: Origin, msg: &ChatMessage) -> u64 {
+        self.add_line(origin, msg, false)
+    }
+
+    /// What a chat overlay may draw a line by. Nothing the dock needs.
+    fn tags_of(&self, msg: &ChatMessage) -> Vec<&'static str> {
+        let accounts = self.store.accounts.lock();
+        let main = accounts.main.as_ref().map(|a| a.login.as_str());
+        let names = || {
+            main.into_iter()
+                .chain(self.own_names.iter().map(String::as_str))
+        };
+        let is_me = |said: &str| {
+            let word = said.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            names().any(|name| is_same_name(name, word))
+        };
+        let mentions = is_me(&msg.reply_to) || msg.text.split_whitespace().any(is_me);
+        [
+            ("sub", msg.is_sub),
+            ("first", msg.is_first),
+            ("mention", mentions && !msg.is_broadcaster),
+            ("bot", msg.is_bot),
+        ]
+        .into_iter()
+        .filter_map(|(tag, on)| on.then_some(tag))
+        .collect()
+    }
+
+    fn add_line(&self, origin: Origin, msg: &ChatMessage, is_event_only: bool) -> u64 {
+        let platform = origin.platform;
+        let via = origin.via();
         let line = super::chat_log::Line {
+            msg_id: msg.id.clone(),
+            user_id: msg.user_id.clone(),
             platform,
             via: via.to_string(),
+            channel: if via.is_empty() { origin.channel } else { "" }.to_string(),
             user: msg.display_name.clone(),
             role: super::chat_log::twitch_role(msg),
+            color: msg.color.clone(),
+            reply_to: msg.reply_to.clone(),
             text: msg.text.clone(),
             emotes: {
                 let mut emotes = msg.emotes.clone();
@@ -1590,13 +1806,25 @@ impl Engine {
                     .add_to(&msg.room, &msg.text, &mut emotes);
                 emotes
             },
+            viewer: super::chat_look::viewer_id(platform, &msg.user_login),
+            tags: self.tags_of(msg),
+            event: msg.event.clone(),
+            is_event_only,
         };
-        self.handle.chat_log.add(line, unix_ms());
+        self.handle.chat_log.add(line, unix_ms())
     }
 
-    /// Chat that is this stream's: what chat activity triggers and "Wait
-    /// for chat" steps hear.
-    fn listen(&mut self, msg: &ChatMessage) {
+    /// Chat that is this stream's: what chat activity triggers, votes and
+    /// "Wait for chat" steps hear.
+    fn listen(&mut self, platform: &str, msg: &ChatMessage) {
+        // Two YouTube viewers can share a name, never an id.
+        let viewer = match msg.user_id.as_str() {
+            "" => &msg.user_login,
+            id => id,
+        };
+        self.handle
+            .votes
+            .heard(platform, viewer, &msg.text, unix_ms());
         self.handle.chat.lock().push(msg, Instant::now());
         self.chat_room.heard(
             &Heard {
@@ -1610,7 +1838,8 @@ impl Engine {
     }
 
     /// Run the chat commands and chat message triggers `msg` sets off.
-    fn chat_triggers(&mut self, msg: &ChatMessage, origin: Origin) {
+    /// `line` is its id in the chat log.
+    fn chat_triggers(&mut self, (msg, line): (&ChatMessage, u64), origin: Origin) {
         let text = msg.text.trim();
         let mut words = text.split_whitespace();
         let first = words.next().unwrap_or("").to_lowercase();
@@ -1657,6 +1886,8 @@ impl Engine {
             let key = viewer_key(&integration.id, idx, &origin.viewer(msg));
             let mut vars = chat_vars(msg, &args);
             origin.add_vars(&mut vars);
+            // Where a "Chat overlay" step's emoji flies from.
+            vars.insert(runner::CHAT_LINE.to_string(), line.to_string());
             if let Some(left) = left {
                 self.tell_cooldown(&integration, idx, (msg, vars), left);
                 continue;
@@ -1928,6 +2159,20 @@ impl Engine {
     /// the ones goals and timers count.
     fn update_twitch_events(&mut self) {
         let mut wanted: Vec<EventKind> = self.handle.goals.wanted_events();
+        // Kept once an overlay asked: a change here reconnects to Twitch,
+        // and a source OBS closes with its scene would do so at every
+        // switch, missing what happens meanwhile.
+        let (_, follows, points) = self.handle.chat_log.events_watched();
+        self.overlay_follows |= follows;
+        self.overlay_points |= points;
+        for (kind, on) in [
+            (EventKind::TwitchFollow, self.overlay_follows),
+            (EventKind::TwitchRedeem, self.overlay_points),
+        ] {
+            if on && !wanted.contains(&kind) {
+                wanted.push(kind);
+            }
+        }
         for (_, _, h) in self.enabled_handlers() {
             if let Trigger::Event { kind, .. } = &h.trigger {
                 if super::twitch::eventsub::subscription(*kind).is_some() && !wanted.contains(kind)
@@ -2156,7 +2401,15 @@ impl Engine {
         let minute_of_day = (clock.hour * 60 + clock.minute) as u16;
         let last = self.last_run.get(&key).copied();
         match held_back(&integration, last, minute_of_day, Instant::now()) {
-            Some(HeldBack::Quiet) => return false,
+            Some(HeldBack::Quiet) => {
+                // A toggle key lights as it is pressed: it goes back.
+                if matches!(integration.handlers[idx].trigger, Trigger::Shortcut { .. }) {
+                    self.handle
+                        .deck_keys
+                        .note_outcome(&integration.id, "off", unix_ms());
+                }
+                return false;
+            }
             Some(HeldBack::Cooldown) => {
                 // A button pressed too soon says so: the press wasn't lost.
                 // Chat, much busier, doesn't fill the log with them.
@@ -2485,6 +2738,9 @@ fn make_env(
         viewers: store.viewers.clone(),
         saved: store.saved.clone(),
         goals: store.goals.clone(),
+        pins: store.pins.clone(),
+        votes: handle.votes.clone(),
+        chat_looks: store.chat_looks.clone(),
         // Written with the run counts a moment later (`save_uses_if_due`):
         // a chat command counting every message must not rewrite the file
         // each time, on the engine's own thread.
@@ -2760,6 +3016,9 @@ fn wildcard(text: &str, pattern: &str) -> bool {
     }
     pi == p.len()
 }
+
+#[cfg(test)]
+mod flow_tests;
 
 #[cfg(test)]
 mod tests {

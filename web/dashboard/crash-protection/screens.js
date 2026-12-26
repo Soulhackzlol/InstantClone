@@ -1,4 +1,4 @@
-// ── Screens (System > Extras) ────────────────────────────────────────────
+// - Screens (System > Extras) --------------------------------------------
 // Both screen editors share one sub-tab, one at a time: the strip on top
 // (the same as the OBS tab's app strip) picks Crash protection or the
 // Delay transition. The other one is hidden by a class, not `hidden`, so
@@ -25,17 +25,17 @@ function screensShow(which){
   // The one shown draws its pictures; the other rests until it is.
   if (which === 'crash') cpScheduleRefresh(); else dtSchedulePreview();
 }
+// Whether this editor is the one on screen: a preview plays only then.
 function screensShown(which){
-  return !$(which === 'crash' ? 's-cp-section' : 's-dt-section').classList.contains('screen-off');
+  const page = $('s-screens');
+  return screensCurrent() === which && !page.hidden && !page.closest('.tab-pane').hidden;
 }
 // The indicator slides under the chosen tab. Measured only while shown:
 // a hidden strip has no size.
-function screensMoveInd(){
+function screensMoveInd(glide = true){
   const cur = document.querySelector('.screens-switch .sub-tab.on');
   if (!cur || !cur.offsetWidth) return;
-  const ind = cur.parentElement.querySelector('.sub-tab-ind');
-  ind.style.left = cur.offsetLeft + 'px';
-  ind.style.width = cur.offsetWidth + 'px';
+  moveIndicator(cur.parentElement.querySelector('.sub-tab-ind'), cur, glide);
 }
 // A tab list: Tab reaches the chosen one, the arrow keys (and Home, End)
 // move between them.
@@ -51,7 +51,7 @@ document.querySelectorAll('.screens-switch .sub-tab').forEach(tab => {
     document.querySelector('.screens-switch [data-screen-tab="' + which + '"]').focus();
   };
 });
-window.addEventListener('resize', screensMoveInd);
+window.addEventListener('resize', () => screensMoveInd(false));
 (() => {
   let saved = null;
   try { saved = localStorage.getItem('ic-screen'); } catch(e){}

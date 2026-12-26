@@ -122,6 +122,8 @@ function fadeOutHidden(el){
     {duration: 180, easing: 'ease-in'}).onfinish = () => { el.hidden = true; };
 }
 const setText = (el, text) => { if (el && el.textContent !== tr(text, el)) el.textContent = text; };
+// A title is kept as written: the translator changes what the page reads back.
+const setTitle = (el, text) => { if (el && el._title !== text){ el._title = text; el.title = text; } };
 const setClass = (el, cls, on) => { if (el && el.classList.contains(cls) !== on) el.classList.toggle(cls, on); };
 const setClassName = (el, name) => { if (el && el.className !== name) el.className = name; };
 const setHtml = (el, html) => { if (el && el._html !== html){ el._html = html; el.innerHTML = html; } };

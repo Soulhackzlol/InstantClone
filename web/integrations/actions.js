@@ -156,6 +156,13 @@ function reveal(id){
   });
 }
 
+// Every way to delete an integration asks first. `btn` spins while it goes.
+async function askRemove(id, btn){
+  const i = find(id);
+  if (i && !(await askFirst({title:`Delete ${i.name}?`, text:'Its steps and settings go with it.', yes:'Delete'}))) return;
+  await (btn ? busy(btn, () => remove(id)) : remove(id));
+}
+
 async function remove(id){
   const kind = Modal.kind;
   const i = find(id);

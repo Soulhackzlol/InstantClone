@@ -231,10 +231,7 @@ function placeIndicator(seg){
   const on = seg.querySelector(':scope > .sub-tab.on');
   if (!ind) return;
   if (!on || !on.offsetWidth){ ind.style.opacity = '0'; return; }
-  ind.style.left = on.offsetLeft + 'px';
-  ind.style.width = on.offsetWidth + 'px';
-  ind.style.top = on.offsetTop + 'px';
-  ind.style.height = on.offsetHeight + 'px';
+  moveIndicator(ind, on);
   ind.style.opacity = '1';
 }
 // A tab changes size after the redraw that placed the pill: the translator

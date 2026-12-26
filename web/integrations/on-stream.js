@@ -48,6 +48,8 @@ function trackerValues(){
     .concat(t.timers.map(x => ({name:`timer.${x.id}`, sample:clockText(timerLeft(x))})));
 }
 
+// The Overlay tab's pages with something of the integrations' on them.
+const STAGE_ROOTS = {alerts:'ov-alerts', chat:'ov-chats', goals:'ov-goals'};
 const Stage = {
   // The saved overlays' slugs, to know which goals have their own.
   slugs:null,
@@ -61,9 +63,10 @@ const Stage = {
     this.slugs = new Set(list.map(o => o.slug));
   },
   render(){
-    const root = $(S.stage === 'alerts' ? 'ov-alerts' : 'ov-goals');
+    const root = $(STAGE_ROOTS[S.stage]);
     if (!root || !S.data) return;
     if (S.stage === 'alerts') morph(root, this.sourceHtml());
+    else if (S.stage === 'chat') morph(root, this.chatlessHtml());
     else {
       morph(root, this.goalsHtml());
       const frame = root.querySelector('.og-tframe');
@@ -74,11 +77,12 @@ const Stage = {
   },
 
   // ---- the pages' shared parts
-  // The details panel's head: an icon in its colour, a name, what it is,
-  // and anything after (a button).
-  detailHeadHtml(icon, color, title, kind, after = ''){
+  // The details panel's head: an icon in its colour, a name typed where it
+  // reads (`at`: whose), what it is, and anything after (a button).
+  detailHeadHtml(icon, color, name, at, kind, after = ''){
     return `<div class="ovg-detail-head"><span class="ovg-ic" style="--tc:${color}">${svg(icon)}</span>
-      <div class="ovg-detail-id"><div class="ovg-title">${esc(title)}</div><div class="ovg-kind">${esc(kind)}</div></div>${after}</div>`;
+      <div class="ovg-detail-id"><input class="ovg-title" ${at} data-name value="${esc(name)}" maxlength="40" aria-label="Name" title="Rename" autocomplete="off" spellcheck="false">
+        <div class="ovg-kind">${esc(kind)}</div></div>${after}</div>`;
   },
   // Where OBS finds it: the path (it fits), and Copy URL for the address.
   urlBoxHtml(url, hint = ''){
@@ -194,6 +198,15 @@ const Stage = {
   // The design an alert plays: its own, or the default when it has none or
   // its own is gone (as the alerts page does).
   designOf(x){ return this.designNamed(x.step.params.design || '') || this.designNamed(lookOf().design || ''); },
+  // What a design's own alerts say, as the alerts page hands it over: their
+  // words with sample values, their picture and their colour.
+  alertsOf(slug){
+    if (!S.data) return [];
+    return this.alerts().filter(x => (this.designOf(x) || {}).slug === slug).map(x => {
+      const {title, text, message, image, color} = alertCardOf(x.step, x.h);
+      return {title, text, message, image:mediaSrc(image), color};
+    });
+  },
   // The alerts that play a design (`names`, what starts each), of how many;
   // whether it is the default (the one alerts added later get), every
   // alert's too; and the default's name.
@@ -220,6 +233,14 @@ const Stage = {
       <code class="mono" title="${esc(url)}">${esc(url.replace(/^https?:\/\/[^/]+/, ''))}</code>
       <button class="ic-btn ic-btn-ghost ig-small" data-act="copy" data-text="${esc(url)}"
         title="One browser source plays every alert. Added by hand: the size of your canvas, with Control audio via OBS ticked so their sounds reach the stream">Copy URL</button></span>`);
+  },
+  // An overlay with no chat to read stays empty on stream: said where the
+  // overlays are. Nothing once one is connected.
+  chatlessHtml(){
+    if (Chats.setUp().length) return '';
+    return `<div class="ig-alerts-status" data-key="chatless"><span class="ig-meter-dot off"></span>
+      <span class="ig-alerts-line">No chat is connected yet: your overlay stays empty on stream.</span>
+      <button class="ic-btn ic-btn-primary ig-small" data-act="chats-setup">Connect your chats</button></div>`;
   },
   // One design for every alert: the default (what alerts added later play)
   // becomes it, and the alerts' own designs are let go.
@@ -282,8 +303,8 @@ const Stage = {
     const slug = trackerSlug(what, x.id), live = this.onStream(what, x);
     const stage = live
       ? `<div class="ovg-stage" data-key="tv-${esc(slug)}"><iframe class="ig-stage-frame og-tframe" src="/overlay/${encodeURIComponent(slug)}.html" title="${esc(x.name)} on stream" tabindex="-1" aria-hidden="true"></iframe></div>`
-      : `<div class="ovg-stage og-tnone" data-key="tv-none"><b>Not on stream yet</b>
-          <span>Put it on stream to make its overlay: ${what === 'goal' ? 'its bar, name and numbers' : 'its name and clock'}, as layers you can restyle. It shows here as viewers will see it.</span></div>`;
+      : `<div class="ovg-stage og-tnone" data-key="tv-none"><b>No overlay yet</b>
+          <span>Make its overlay, ${what === 'goal' ? 'with its bar, name and numbers' : 'with its name and clock'} as layers you can restyle. It shows here as viewers will see it.</span></div>`;
     return `<section class="overlay-section ovg-view" data-key="tr-view">
       <div class="ovg-viewbar"><span class="ic-label">Preview</span>${live ? '<span class="ph-cap"><span class="ph-dot" style="background:var(--ok)"></span>Live: real numbers</span>' : ''}</div>
       <div class="ovg-fit" data-key="fit">${stage}</div></section>`;
@@ -327,22 +348,24 @@ const Stage = {
           <button class="ic-btn ic-btn-primary" data-act="tr-obs" data-slug="${esc(slug)}" data-name="${esc(x.name)}">${svg('plus', ' class="ig-btn-ic"')}Add to OBS</button>
           <button class="ic-btn ic-btn-ghost" data-act="tr-look" data-slug="${esc(slug)}">${svg('pencil', ' class="ig-btn-ic"')}Edit its look</button></div>
         ${this.urlBoxHtml(url)}`
-      : `<div class="ovg-primary"><button class="ic-btn ic-btn-primary" data-act="tr-show" ${at}>${svg('screen', ' class="ig-btn-ic"')}Put it on stream</button></div>`;
+      : `<div class="ovg-primary"><button class="ic-btn ic-btn-primary" data-act="tr-show" ${at}>${svg('screen', ' class="ig-btn-ic"')}Make its overlay</button></div>`;
     const hears = what === 'goal' ? x.counts !== 'own' : !!(x.per_sub_s || x.per_100_bits_s || x.per_follow_s);
     const deaf = hears && !S.data.twitch.main.login
       ? `<div class="ig-alerts-status" data-key="tr-twitch"><span class="ig-meter-dot off"></span>
           <span class="ig-alerts-line">Follows, subs and bits come from Twitch, and no Twitch account is connected: it won't move by itself yet.</span>
           <button class="ic-btn ic-btn-ghost ig-small" data-act="conn" data-tab="twitch">Connect Twitch</button></div>` : '';
     return `<aside class="overlay-section ovg-detail og-detail" data-key="tr-detail-${what}-${esc(x.id)}" style="--dc:${look.color}">
-      ${this.detailHeadHtml(look.icon, look.color, x.name, look.line,
+      ${this.detailHeadHtml(look.icon, look.color, x.name, at, look.line,
         `<button class="ic-btn-tiny og-push" data-act="tr-edit" ${at} aria-label="Edit ${esc(x.name)}" title="Edit">${svg('pencil')}</button>
          <button class="ic-btn-tiny og-del-tiny" data-act="tr-remove" ${at} aria-label="Delete ${esc(x.name)}" title="Delete">${svg('trash')}</button>`)}
       ${deaf}
       ${what === 'goal' ? this.goalMeterHtml(x, at) : this.timerMeterHtml(x, at)}
       ${stream}</aside>`;
   },
-  startersHtml(){
+  // `kind`: only the goals or only the timers.
+  startersHtml(kind){
     return TRACKER_STARTERS.map(([what, name, note, fields], n) => {
+      if (kind && what !== kind) return '';
       const look = this.trackerLook(what, fields);
       return `<button class="dest-starter" data-act="tr-new" data-n="${n}" style="--dc:${look.color}">
         <span class="dest-starter-icon">${svg(look.icon)}</span><span class="dest-starter-name">${name}</span><span class="dest-starter-note">${note}</span></button>`;
@@ -361,7 +384,9 @@ const Stage = {
     this.sel = `${what}:${cur.id}`;
     const group = (kind, label) => {
       const list = all.filter(([w]) => w === kind);
-      return list.length ? `<div class="ovg-group" data-key="g-${kind}">${label}</div>` + list.map(([w, x]) => this.tileHtml(w, x, x === cur)).join('') : '';
+      // None of a kind yet: its ready-made ones, as on the empty page.
+      return `<div class="ovg-group" data-key="g-${kind}">${label}</div>` + (list.map(([w, x]) => this.tileHtml(w, x, x === cur)).join('')
+        || `<div class="ig-pick og-starters" data-key="s-${kind}">${this.startersHtml(kind)}</div>`);
     };
     return `<div class="ovg-page" data-flip>
       <div class="ovg-top" data-key="tr-top">
@@ -371,7 +396,7 @@ const Stage = {
         ${this.viewHtml(what, cur)}
         ${this.detailHtml(what, cur)}
       </div>
-      <div class="muted og-note" data-key="note">Each one gets an overlay of its own when you put it on stream, made of layers you can restyle in the Studio. Any overlay can show them too (a <b>Goal bar</b>, a <b>Timer</b>, or <span class="mono">{{goal.name}}</span>), and integrations move them with a <b>Goal or timer</b> step.</div></div>`;
+      <div class="muted og-note" data-key="note">Each one can have an overlay of its own, made of layers you can restyle in the Studio. Any overlay can show them too (a <b>Goal bar</b>, <b>Timer</b>, or <span class="mono">{{goal.name}}</span>), and integrations move them with a <b>Goal or timer</b> step.</div></div>`;
   },
   // Running clocks count down by themselves: one wake-up a second, just
   // after the second shown ends, and none while no clock runs.
@@ -399,6 +424,12 @@ const Stage = {
   },
   edit(what, id, starter){
     const found = trackersOf(what).find(x => x.id === id);
+    // Said before the form, not after it was filled in.
+    if (!found && trackersOf(what).length >= TRACKER_MAX[what]){
+      toast(what === 'timer' ? `That's the most timers there can be (${TRACKER_MAX[what]}): delete one first`
+        : `That's the most goals there can be (${TRACKER_MAX[what]}): delete one first`, 'info', 5000);
+      return;
+    }
     const fresh = what === 'goal' ? {id:'', name:'', counts:'subs', target:50, each_stream:false}
       : {id:'', name:'', start_s:3600, per_sub_s:0, per_100_bits_s:0, per_follow_s:0, tiers:true, max_s:0};
     const d = found ? clone(found) : Object.assign(fresh, starter || {});
@@ -505,7 +536,18 @@ const Stage = {
     this.form = null;
     Modal.close(true);
     this.render();
-    toast(f.isNew ? `${d.name} is ready: put it on stream when you like` : 'Saved', 'ok', 4500);
+    toast(f.isNew ? `${d.name} is ready: make its overlay when you like` : 'Saved', 'ok', 4500);
+  },
+  // A goal's or a timer's name, typed in its panel. Its id stays, so what
+  // reads it goes on reading it.
+  async rename(what, id, name){
+    const key = what === 'goal' ? 'goals' : 'timers';
+    const next = clone(tracking()), it = next[key].find(x => x.id === id);
+    if (!it || !name || it.name === name) return;
+    it.name = name;
+    const r = await api('/integrations/goals', {goals:next.goals, timers:next.timers});
+    if (!r || r.ok === false) toast((r && r.error) || 'That didn\'t save', 'err', 6000);
+    else S.data.tracking = r.tracking;
   },
   // Delete a goal or timer, from its card or its form. Its own overlay goes
   // with it: there is nothing left for it to show. False when it failed.
@@ -558,13 +600,8 @@ const Stage = {
     switch (a){
       case 'tr-new': {
         const [kind, name, , fields] = TRACKER_STARTERS[+el.dataset.n];
-        // Said before the form, not after it was filled in.
-        if (trackersOf(kind).length >= TRACKER_MAX[kind]){
-          toast(kind === 'timer' ? `That's the most timers there can be (${TRACKER_MAX[kind]}): delete one first`
-            : `That's the most goals there can be (${TRACKER_MAX[kind]}): delete one first`, 'info', 5000);
-          return true;
-        }
-        this.edit(kind, '', Object.assign({name}, fields));
+        // The name goes on stream as saved: in the page's language from the start.
+        this.edit(kind, '', Object.assign({name:tr(name)}, fields));
         return true;
       }
       case 'tr-edit': this.edit(what, id); return true;
@@ -599,13 +636,27 @@ const Stage = {
 };
 
 function wireStage(){
-  ['ov-alerts', 'ov-goals'].forEach(id => {
+  Object.values(STAGE_ROOTS).forEach(id => {
     const root = $(id);
     if (!root || root.dataset.wired) return;
     root.dataset.wired = '1';
     root.addEventListener('click', onClick);
     root.addEventListener('keydown', onActivateKey);
     root.addEventListener('input', e => { if (e.target.type === 'range') fillRange(e.target); });
+    // A name is kept once its field is left, or with Enter; Escape and an
+    // empty one put back what it was.
+    root.addEventListener('change', async e => {
+      const field = e.target.closest('[data-name]');
+      if (!field) return;
+      await Stage.rename(field.dataset.what, field.dataset.id, field.value.replace(/\s+/g, ' ').trim());
+      field.value = field.defaultValue;
+      Stage.render();
+    });
+    root.addEventListener('keydown', e => {
+      if (!e.target.matches('[data-name]') || !['Enter', 'Escape'].includes(e.key)) return;
+      if (e.key === 'Escape') e.target.value = e.target.defaultValue;
+      e.target.blur();
+    });
   });
 }
 
@@ -636,7 +687,7 @@ async function onClick(e){
     case 'menu': Menu.toggle(el, el.dataset.id); break;
     case 'menu-delete':
       Menu.close();
-      remove(el.dataset.id);
+      askRemove(el.dataset.id);
       break;
     case 'share-one': Recipes.openShare(el.dataset.id); break;
     case 'menu-folder': Menu.folders(el.dataset.id); break;
@@ -707,6 +758,8 @@ async function onClick(e){
     case 'values': Values.open(); break;
     case 'share': Recipes.openShare(); break;
     case 'conn': Conn.open(el.dataset.tab); break;
+    // From Overlay > Chat, and back there when it closes.
+    case 'chats-setup': window.Integrations.fromChatPage(window.Integrations.chats()); break;
     case 'deck': if (typeof openDecks === 'function') openDecks(el.dataset.tab); break;
     case 'rail': toggleRail(); break;
     case 'rail-fold': {
@@ -786,11 +839,14 @@ async function onClick(e){
       break;
     case 'alerts-add': addAlertsToObs(el); break;
     case 'alerts-open': openAlertsPage(); break;
+    case 'cl-open': openChatOverlay(); break;
     case 'media-del': deleteMedia(el); break;
     case 'alert-test':
       busy(el, async () => {
-        const r = await api('/integrations/alerts/test', {});
-        toast(r.ok ? 'A test card is on the alerts source now' : r.error || 'Could not show it', r.ok ? 'ok' : 'err');
+        // On the Alerts page, the design picked there plays.
+        const design = S.stage === 'alerts' && Studio.picked() || '';
+        if (design && !(await Stage.ensureDesign(design))) return;
+        await playTestAlert(design ? {title:'InstantClone', text:tr('This is where your alerts show up on stream.'), design} : {});
       });
       break;
     // Shortcut and quiet hours: the same in both editors.
@@ -798,6 +854,7 @@ async function onClick(e){
     case 'key-clear': Keys.trigger().hotkey = ''; OWNERS[Modal.kind].changed(); break;
     case 'pad-learn': if (!Keys.padTimer) Keys.learnPad(el); break;
     case 'pad-clear': Keys.trigger().midi = ''; OWNERS[Modal.kind].changed(); break;
+    case 'deck-put': case 'deck-off': setDeckKey(OWNERS[Modal.kind].d, a === 'deck-put'); OWNERS[Modal.kind].changed(); break;
     case 'btn-token-new': Keys.trigger().token = randomToken(); OWNERS[Modal.kind].changed(); break;
     case 'btn-token-clear': Keys.trigger().token = ''; OWNERS[Modal.kind].changed(); break;
     case 'set-quiet': {

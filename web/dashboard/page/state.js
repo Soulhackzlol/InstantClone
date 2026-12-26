@@ -18,24 +18,68 @@ const PHASE_TO_STATE = { idle:'off', preparing:'arming', ready:'armed', active:'
 // State pill composes OBS-state + delay-state. "phase=idle" alone doesn't
 // mean "off air" - it just means "no delay armed" (passthrough). Only flag
 // OFFLINE when ingest is actually down.
+// LIVE and ACTIVE are only said when somebody can see the stream.
 function computeStatePill(s){
-  if (!s || !s.ingest_alive){
-    // Armed with nothing publishing is pre-arm, which is a real workflow -
-    // but the buffer cannot fill until OBS starts, so saying "filling"
-    // would be a progress bar that never moves.
-    // Armed with nothing publishing can only mean OBS dropped after arming:
-    // it cannot be entered from offline any more.
-    const pre = s && (PHASE_TO_STATE[s.phase] === 'arming' || PHASE_TO_STATE[s.phase] === 'armed');
-    if (pre) return { label:'OFFLINE', desc:'· still armed, waiting for OBS', c:'var(--warn)', pulse:false };
-    // The line under the number says what it waits for: said once.
-    return { label:'OFFLINE', desc:'', c:'var(--idle)', pulse:false };
-  }
+  const amber = label => ({ label, desc:'', c:'var(--warn)', pulse:false });
+  // The banner says why, and how long is left.
+  if (!appLost && s && s.hold) return amber('HOLDING');
+  if (!appLost && s && s.tail_ms > 0) return amber('ENDING');
+  // The line under the number says what it waits for: said once.
+  if (appLost || !s || !s.ingest_alive) return { label:'OFFLINE', desc:'', c:'var(--idle)', pulse:false };
+  const wait = delayWait(s);
+  if (noneLive(s) || (wait && wait.kind === 'join')) return amber('NOT LIVE');
+  if (wait && wait.kind !== 'raise') return amber('HOLDING');
   const ds = PHASE_TO_STATE[s.phase] || 'off';
   if (ds === 'off')    return { label:'LIVE',      desc:'· no delay',        c:'var(--live)',   pulse:true };
   if (ds === 'arming') return { label:'ARMING',    desc:'· getting ready',   c:'var(--warn)',   pulse:false };
   if (ds === 'armed')  return { label:'ARMED',     desc:'· press Activate',  c:'var(--accent)', pulse:false };
   if (ds === 'active') return { label:'ACTIVE',    desc:'· Delay live',     c:'var(--live)',   pulse:true };
   return { label:'IDLE', desc:'', c:'var(--idle)', pulse:false };
+}
+// The app stopped answering (see noAnswer in live.js): nothing on screen is
+// known to be true any more.
+let appLost = false;
+// What no single state says: whether the reconnect screen was up and its
+// delay is still being saved again, and what a raised delay moves from.
+// Activating is allowed a moment before the last of its video is in: that
+// is the delay coming on (`landing`), not a wait.
+const delayWatch = {held:false, from:0, armed:0, on:false, ready:false, landing:false};
+function watchDelay(s){
+  const on = s.phase === 'active' && s.ingest_alive && !s.hold, armed = s.armed_delay_ms || 0;
+  const missing = joinsInMs() > 0;
+  if (!on || !missing) delayWatch.landing = false;
+  else if (delayWatch.ready) delayWatch.landing = true;
+  delayWatch.ready = !!s.ingest_alive && (s.phase === 'ready' || s.phase === 'preparing');
+  if (s.hold) delayWatch.held = true;
+  else if (!on || !missing) delayWatch.held = false;
+  if (!on || !missing || delayWatch.held) delayWatch.from = 0;
+  else if (delayWatch.on && armed > delayWatch.armed && !delayWatch.from) delayWatch.from = delayWatch.armed;
+  delayWatch.on = on;
+  delayWatch.armed = armed;
+}
+// A delay that is on with too little video saved for it, or null. `kind`:
+// 'join' nobody is connected until it is saved, 'held' viewers are on the
+// reconnect screen until then, 'raise' they stay on the shorter delay
+// (`from`) until then, 'save' it can't be told which (a page just opened).
+const SAME_MS = 250;
+function delayWait(s){
+  const ms = s.phase === 'active' && s.ingest_alive && !s.hold ? joinsInMs() : 0;
+  if (!ms) return null;
+  const current = s.current_delay_ms || 0;
+  if (!s.destinations_alive) return {kind:'join', ms};
+  if (delayWatch.landing && !delayWatch.from) return null;
+  if (delayWatch.held) return {kind:'held', ms};
+  // Saving it again, what is saved is all there is behind viewers. Raising
+  // it, the video saved for the longer delay is ahead of the running one.
+  if (!delayWatch.from && (current < SAME_MS || (s.buffer_fill_ms || 0) - current < SAME_MS)) return {kind:'save', ms};
+  return {kind:'raise', ms, from: delayWatch.from || Math.round(current / 1000) * 1000};
+}
+const anyEnabled = s => (s.destinations || []).some(d => d.enabled);
+// OBS sends and nobody can see it: every destination is off or can't
+// connect. One still connecting is not that.
+function noneLive(s){
+  if (!s.ingest_alive || s.hold) return false;
+  return !(s.destinations || []).some(d => d.enabled && (d.alive || !d.failure));
 }
 const PLATFORM_INITIAL = { twitch:'T', youtube:'Y', kick:'K', trovo:'V', restream:'R', custom:'·', sink:'⌂' };
 // Platform marks, drawn in currentColor so each surface tints them with the
@@ -49,11 +93,13 @@ const PLATFORM_MARK = {
   custom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></svg>',
   sink: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
 };
-// The streaming apps' own marks (Simple Icons paths), shown where the
-// dashboard names the app: the wizard's app pick and the OBS tab's cards.
+// The streaming apps' own marks (Simple Icons paths; StreamElements' drawn
+// from its logo), shown where the dashboard names the app: the wizard's app
+// pick and the OBS tab's cards.
 const APP_MARK = {
   obs: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12,24C5.383,24,0,18.617,0,12S5.383,0,12,0s12,5.383,12,12S18.617,24,12,24z M12,1.109 C5.995,1.109,1.11,5.995,1.11,12C1.11,18.005,5.995,22.89,12,22.89S22.89,18.005,22.89,12C22.89,5.995,18.005,1.109,12,1.109z M6.182,5.99c0.352-1.698,1.503-3.229,3.05-3.996c-0.269,0.273-0.595,0.483-0.844,0.78c-1.02,1.1-1.48,2.692-1.199,4.156 c0.355,2.235,2.455,4.06,4.732,4.028c1.765,0.079,3.485-0.937,4.348-2.468c1.848,0.063,3.645,1.017,4.7,2.548 c0.54,0.799,0.962,1.736,0.991,2.711c-0.342-1.295-1.202-2.446-2.375-3.095c-1.135-0.639-2.529-0.802-3.772-0.425 c-1.56,0.448-2.849,1.723-3.293,3.293c-0.377,1.25-0.216,2.628,0.377,3.772c-0.825,1.429-2.315,2.449-3.932,2.756 c-1.244,0.261-2.551,0.059-3.709-0.464c1.036,0.302,2.161,0.355,3.191-0.011c1.381-0.457,2.522-1.567,3.024-2.935 c0.556-1.49,0.345-3.261-0.591-4.54c-0.7-1.007-1.803-1.717-3.002-1.969c-0.38-0.068-0.764-0.098-1.148-0.134 c-0.611-1.231-0.834-2.66-0.528-3.996L6.182,5.99z"/></svg>',
   streamlabs: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.6878 1.3459a1.365 1.365 0 0 0-.2734.0058c-.528.066-1.0133.1616-1.4843.3086A10.0568 10.0568 0 0 0 .3208 8.2697c-.147.471-.2445.9583-.3105 1.4863-.091.734.431 1.4041 1.166 1.4961.734.091 1.404-.43 1.496-1.164.05-.406.119-.7316.209-1.0196A7.3736 7.3736 0 0 1 7.727 4.221c.288-.09.6145-.157 1.0195-.207.735-.092 1.255-.7631 1.164-1.4981a1.3394 1.3394 0 0 0-1.2226-1.17Zm4.0488 5.2226c-2.629 0-3.9432.0007-4.9472.5117A4.684 4.684 0 0 0 5.7406 9.131c-.512 1.004-.5117 2.3183-.5117 4.9473v4.289c0 1.502-.001 2.2542.291 2.8282.257.505.6679.9149 1.1719 1.1719.574.292 1.326.291 2.828.291h6.9706c2.628 0 3.9442.0012 4.9472-.5098a4.6883 4.6883 0 0 0 2.0507-2.0508c.512-1.004.5117-2.3182.5117-4.9472v-1.0723c0-2.629.0003-3.9433-.5117-4.9473a4.6883 4.6883 0 0 0-2.0507-2.0508c-1.003-.511-2.3193-.5117-4.9472-.5117zm.537 6.7051c.741 0 1.3399.5998 1.3399 1.3398v2.6836c0 .74-.5988 1.3399-1.3398 1.3399-.74 0-1.3418-.5999-1.3418-1.3399v-2.6836c0-.74.6018-1.3398 1.3418-1.3398zm5.3632 0c.74 0 1.3399.5998 1.3399 1.3398v2.6836c0 .74-.5999 1.3399-1.3399 1.3399-.741 0-1.3398-.5999-1.3398-1.3399v-2.6836c0-.74.5989-1.3398 1.3398-1.3398z"/></svg>',
+  streamelements: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.02" d="M14.88 2.90A10.35 10.35 0 1 1 9.12 2.90"/><path d="M11.95 0.47 10.22 3.76 10.07 4.17 10.07 4.45 10.67 8.45 10.65 8.86 10.97 9.46 11.17 10.58 11.28 10.52 11.73 9.76 12.03 9.66 12.33 9.83 12.68 10.46 12.83 10.58 13.03 9.46 13.35 8.86 13.33 8.45 13.93 4.17 12.16 0.60 12.05 0.47zM11.95 10.17 11.36 11.58 11.34 11.88 11.45 12.42 11.36 12.79 11.64 13.61 11.69 14.09 11.79 14.21 12.05 14.28 12.31 14.09 12.33 13.70 12.64 12.79 12.55 12.42 12.66 11.73 12.14 10.28 12.05 10.17zM13.54 9.20 13.29 10.56 13.33 11.47 13.70 11.82 13.98 13.31 14.15 13.52 14.32 13.22 14.60 11.36 13.63 9.25zM10.46 9.20 10.37 9.25 9.40 11.36 9.68 13.22 9.85 13.52 10.02 13.31 10.30 11.82 10.67 11.47 10.71 10.56zM3.22 15.12 3.24 15.38 3.69 16.74 4.17 17.67 4.79 18.58 5.83 19.70 6.87 20.50 8.32 21.30 9.96 21.84 11.36 22.04 12.64 22.04 14.54 21.71 15.84 21.24 17.35 20.35 18.17 19.70 19.47 18.23 20.31 16.74 20.78 15.27 20.76 15.08 20.59 15.06 19.55 16.09 19.01 16.33 18.58 16.25 18.00 15.68 17.91 15.68 17.61 15.92 16.63 17.09 15.62 17.71 14.84 17.89 14.11 17.65 13.24 16.94 12.46 15.40 12.31 14.54 12.25 14.47 12.05 14.54 11.75 14.47 11.67 14.60 11.49 15.51 10.76 16.94 9.89 17.65 9.40 17.84 9.03 17.89 8.38 17.71 7.37 17.09 6.39 15.92 6.09 15.68 6.00 15.68 5.42 16.25 4.99 16.33 4.45 16.09 3.41 15.06 3.28 15.04z"/></svg>',
 };
 function fillAppMarks(){
   document.querySelectorAll('[data-app-mark]').forEach(el => { el.innerHTML = APP_MARK[el.dataset.appMark] || ''; });
@@ -84,7 +130,6 @@ const fmtDelay = ms => {
   if (m >= 60) return m % 60 ? `${Math.floor(m/60)}h ${m % 60}m` : `${m/60}h`;
   return r ? `${m}m ${String(r).padStart(2, '0')}s` : `${m}m`;
 };
-const fmtKbps = k => k >= 1000 ? (k/1000).toFixed(2)+' Mbps' : k+' kbps';
 function fmtBytesPair(b){ const u=['B','KB','MB','GB','TB']; let i=0; while(b>=1024 && i<u.length-1){b/=1024;i++} return [b.toFixed(b<10&&i?1:0), u[i]]; }
 
 // - Buffer capacity ----------------------------

@@ -3,56 +3,59 @@ function renderHeader(s){
   // OBS pill - plain-language state + a tooltip that tells the user what
   // to do when it's not connected yet.
   const obs = $('hdr-obs');
-  obs.className = 'ic-pill ' + (s.ingest_alive ? 'live ok' : '');
+  setClassName(obs, 'ic-pill ' + (s.ingest_alive ? 'live ok' : ''));
   // Named after the app sending, when that's certain (see encoderApp).
   const pillName = obs.querySelector('.ic-pill-k'), app = encoderApp() || 'Stream';
-  if (pillName.textContent !== app) pillName.textContent = app;
-  $('hdr-obs-v').textContent = s.ingest_alive ? 'Live' : 'Offline';
-  obs.title = s.ingest_alive
+  setText(pillName, app);
+  setText($('hdr-obs-v'), s.ingest_alive ? 'Live' : 'Offline');
+  setTitle(obs, s.ingest_alive
     ? `${app === 'Stream' ? 'Your stream' : app} is streaming to InstantClone.`
-    : `Waiting for your stream. Start streaming in OBS with InstantClone as its service, or Custom with rtmp://localhost:${(lastConfig && lastConfig.ingest_port) || 1935}/live.`;
+    : `Waiting for your stream. Start streaming in OBS with InstantClone as its service, or Custom with rtmp://localhost:${(lastConfig && lastConfig.ingest_port) || 1935}/live.`);
   // Egress pill - how many destinations are actually connected.
   const eg = $('hdr-egress');
   const total = s.destinations_total || 0;
   const live = s.destinations_alive || 0;
-  eg.className = 'ic-pill ' + (live > 0 ? 'ok' : '');
-  if (total === 0){
-    $('hdr-egress-v').textContent = 'Nothing yet';
-    eg.title = 'No destinations yet. Add Twitch / YouTube / Kick in the Destinations tab.';
+  // One that can't connect shows on every tab, not only on its card.
+  const failing = s.ingest_alive ? (s.destinations || []).filter(d => d.enabled && !d.alive && d.failure) : [];
+  setClassName(eg, 'ic-pill ' + (failing.length ? 'warn' : live > 0 ? 'ok' : ''));
+  if (total === 0 && (s.destinations || []).length){
+    setText($('hdr-egress-v'), 'All off');
+    setTitle(eg, 'Every destination is switched off.');
+  } else if (total === 0){
+    setText($('hdr-egress-v'), 'Nothing yet');
+    setTitle(eg, 'No destinations yet. Add Twitch / YouTube / Kick in the Destinations tab.');
   } else {
-    $('hdr-egress-v').textContent = `${live}/${total} live`;
-    eg.title = live > 0
+    setText($('hdr-egress-v'), `${live}/${total} live`);
+    setTitle(eg, failing.length ? `${failing.map(d => d.name).join(', ')} can't connect. Its card in Destinations says why.` : live > 0
       ? (total === 1 ? 'Your destination is connected and receiving.' : `${live} of ${total} destinations connected and receiving.`)
-      : (total === 1 ? '1 destination set up, not connected yet.' : `${total} destinations set up, none connected yet.`);
+      : (total === 1 ? '1 destination set up, not connected yet.' : `${total} destinations set up, none connected yet.`));
   }
   // Bitrate pill: "Idle" when nothing flows, auto kbps -> Mbps otherwise.
   const kbps = s.stats.bitrate_kbps || 0;
   const ratePill = $('hdr-rate-pill');
   const rateU = $('hdr-rate-u');
-  ratePill.classList.toggle('idle', kbps <= 0);
+  setClass(ratePill, 'idle', kbps <= 0);
+  setClass(ratePill, 'ok', kbps > 0);
   if (kbps <= 0){
-    $('hdr-rate').textContent = 'Idle';
-    rateU.textContent = '';
-    ratePill.classList.remove('ok');
+    setText($('hdr-rate'), 'Idle');
+    setText(rateU, '');
   } else if (kbps >= 1000){
-    $('hdr-rate').textContent = (kbps / 1000).toFixed(2);
-    rateU.textContent = 'Mbps';
-    ratePill.classList.add('ok');
+    setText($('hdr-rate'), (kbps / 1000).toFixed(2));
+    setText(rateU, 'Mbps');
   } else {
-    $('hdr-rate').textContent = Math.round(kbps);
-    rateU.textContent = 'kbps';
-    ratePill.classList.add('ok');
+    setText($('hdr-rate'), String(Math.round(kbps)));
+    setText(rateU, 'kbps');
   }
   // Codec chip
   const haveV = s.video_codec && s.video_codec !== '?' && s.video_codec !== '';
   const haveA = s.audio_codec && s.audio_codec !== '?' && s.audio_codec !== '';
   if (haveV || haveA){
-    $('hdr-codec').hidden = false;
-    $('hdr-codec-v').textContent = (haveV ? s.video_codec : '?') + ' / ' + (haveA ? s.audio_codec : '?');
-  } else $('hdr-codec').hidden = true;
-  $('hdr-ebroadcast').hidden = !s.multitrack_video;
-  $('hdr-dualformat').hidden = !s.vertical_present;
-  $('hdr-backpressure').hidden = !s.backpressure;
+    setHidden($('hdr-codec'), false);
+    setText($('hdr-codec-v'), (haveV ? s.video_codec : '?') + ' / ' + (haveA ? s.audio_codec : '?'));
+  } else setHidden($('hdr-codec'), true);
+  setHidden($('hdr-ebroadcast'), !s.multitrack_video);
+  setHidden($('hdr-dualformat'), !s.vertical_present);
+  setHidden($('hdr-backpressure'), !s.backpressure);
   renderTwitchCapPill(s);
   renderCompatWarning(s);
 }
@@ -155,13 +158,12 @@ function renderTwitchCapPill(s){
   // warning to avoid two chips telling the user different things.
   const ebActive = !!s.multitrack_video;
   if (hasTwitchDest && twitchCapOn && !ebActive){
-    v.textContent = `Twitch · mobile risk at ${(kbps/1000).toFixed(1)} Mbps`;
-    pill.hidden = false;
+    setText(v, `Twitch · mobile risk at ${(kbps/1000).toFixed(1)} Mbps`);
+    setHidden(pill, false);
     pill.style.cursor = 'pointer';
-    pill.title = '';
     pill.onclick = openTwitchCapInfo;
   } else {
-    pill.hidden = true;
+    setHidden(pill, true);
     pill.onclick = null;
   }
 }

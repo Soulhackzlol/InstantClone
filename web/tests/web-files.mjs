@@ -7,10 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const WEB = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+export const WEB = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 /** Files served whole but kept as pieces: served name -> skeleton under web/ (build.rs `PIECED`). */
-const PIECED = { 'index.html': 'dashboard/index.html', 'integrations.js': 'integrations/integrations.js', 'phone.html': 'phone/phone.html' };
+const PIECED = { 'index.html': 'dashboard/index.html', 'integrations.js': 'integrations/integrations.js', 'phone.html': 'phone/phone.html',
+  'chat-overlay.js': 'chat-overlay/chat-overlay.js', 'chat-editor.html': 'chat-editor/chat-editor.html' };
 
 const PIECE_EXTENSIONS = ['.html', '.css', '.js'];
 const INCLUDE_OPEN = '<!-- include ';

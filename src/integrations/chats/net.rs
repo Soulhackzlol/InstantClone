@@ -160,6 +160,17 @@ pub async fn open_wss(url: &str, headers: &str, peer: &str) -> Result<(Reader, W
     Ok(tokio::io::split(tls))
 }
 
+/// The few entities a page's title is written with: a channel's name, an
+/// overlay's.
+pub fn html_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        // Last, so a written-out "&amp;lt;" stays the "&lt;" it says.
+        .replace("&amp;", "&")
+}
+
 /// `s` made safe for a URL's query.
 pub fn query_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -189,5 +200,7 @@ mod tests {
         assert_eq!(query_escape("a b/c"), "a%20b%2Fc");
         assert_eq!(between("x \"k\":\"v\" y", "\"k\":\"", "\""), Some("v"));
         assert_eq!(between("nothing", "a", "b"), None);
+        assert_eq!(html_unescape("Tom &amp; &#39;J&#39;"), "Tom & 'J'");
+        assert_eq!(html_unescape("&amp;lt;"), "&lt;");
     }
 }

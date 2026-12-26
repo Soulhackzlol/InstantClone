@@ -13,6 +13,7 @@ const OBS_INSTALL_PILL = {
   missing: ['bad', 'Open it once'],
   current: ['ok', 'Registered'],
   stale: ['warn', 'Out of date'],
+  dropped: ['warn', 'Dropped by OBS'],
   other: ['warn', 'Other InstantClone'],
   none: ['', 'Not registered'],
 };
@@ -22,9 +23,11 @@ async function loadObsInstalls(){
   return obsInstalls;
 }
 const obsInstallList = () => (obsInstalls && obsInstalls.installs) || [];
-const obsTicked = () => obsInstallList().filter(i => obsPicked.get(i.id) && i.state !== 'missing');
+// One that is registered already, or gone, has nothing to pick.
+const obsCanPick = i => i.state !== 'missing' && i.state !== 'current';
+const obsTicked = () => obsInstallList().filter(i => obsPicked.get(i.id) && obsCanPick(i));
 function obsInstallPill(i){
-  if (i.running && i.state !== 'current') return ['warn', 'Close it first'];
+  if (i.running && i.state !== 'current' && i.state !== 'dropped') return ['warn', 'Close it first'];
   if (i.state === 'other' && i.other_port) return ['warn', 'Other InstantClone :' + i.other_port];
   return OBS_INSTALL_PILL[i.state] || ['', i.state];
 }
@@ -60,6 +63,7 @@ function obsInstallRow(inst){
       <span class="obs-inst-text"><span class="obs-inst-name"></span><span class="obs-inst-path mono"></span></span>
     </label>
     <span class="ic-pill obs-reg-pill"><span class="dot"></span><span class="obs-inst-pill-l"></span></span>
+    <button type="button" class="obs-inst-off" hidden>Unregister</button>
     <span class="obs-inst-acts">
       <button type="button" class="obs-inst-act" data-act="change" aria-label="Change where this OBS is">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>
@@ -68,6 +72,7 @@ function obsInstallRow(inst){
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>
       </button>
     </span>`;
+  row.querySelector('.obs-inst-off').onclick = e => obsChange(false, [inst.id], e.currentTarget);
   row.querySelector('.obs-inst-cb').onchange = e => {
     obsPicked.set(inst.id, e.target.checked);
     renderObsInstalls();
@@ -101,16 +106,20 @@ function renderObsInstallsInto(host){
       row.style.animationDelay = (idx * 45) + 'ms';
       list.appendChild(row);
     }
-    const ticked = !!obsPicked.get(inst.id) && inst.state !== 'missing';
+    // One that is registered needs nothing picked: it says so, and can be undone.
+    const done = inst.state === 'current';
+    const ticked = !!obsPicked.get(inst.id) && obsCanPick(inst);
     const cb = row.querySelector('.obs-inst-cb');
     cb.checked = ticked;
-    cb.disabled = inst.state === 'missing';
+    cb.disabled = !obsCanPick(inst);
     row.classList.toggle('picked', ticked);
+    row.classList.toggle('done', done);
+    row.querySelector('.obs-inst-off').hidden = !done;
     const name = inst.portable ? 'OBS Studio (portable)' : 'OBS Studio';
     const [tone, label] = obsInstallPill(inst);
     const nameEl = row.querySelector('.obs-inst-name'), pathEl = row.querySelector('.obs-inst-path');
     if (nameEl.textContent !== tr(name, nameEl)) nameEl.textContent = name;
-    if (pathEl.textContent !== inst.path){ pathEl.textContent = inst.path; pathEl.title = inst.path; }
+    setText(pathEl, shortPath(inst.path, 2));
     setClassName(row.querySelector('.obs-reg-pill'), 'ic-pill obs-reg-pill' + (tone ? ' ' + tone : ''));
     setText(row.querySelector('.obs-inst-pill-l'), label);
     // Only a portable OBS was added by hand; the installed one is found on its own.
@@ -124,37 +133,61 @@ function renderObsInstallsInto(host){
   });
   // Nothing to register: say what to do about it instead of offering a button.
   const noObs = !!obsInstalls && !installs.length;
-  host.querySelector('.obs-none').hidden = !noObs;
+  host.querySelector('.obs-none').hidden = !noObs || streamArrives();
   host.querySelector('.obs-inst-foot').classList.toggle('none', noObs);
   host.querySelector('.obs-add-toggle').hidden = !(obsInstalls && obsInstalls.portable_pick);
   const ticked = obsTicked();
   const reg = host.querySelector('.obs-inst-reg'), unreg = host.querySelector('.obs-inst-unreg');
   reg.disabled = !ticked.length;
-  reg.hidden = noObs;
+  reg.hidden = !installs.some(obsCanPick);
   setText(reg, ticked.length > 1 ? `Register in ${ticked.length} OBS` : 'Register with OBS');
   unreg.hidden = !ticked.some(i => i.state !== 'none');
-  // One bright button at a time in the wizard: Register until an OBS is
-  // registered, then the step's confirm. With no OBS the bright one is
-  // Download, and "I've set this up" only joins for a Custom RTMP setup.
   if (host.closest('#wizard')){
-    const registerFirst = ticked.length > 0 && !installs.some(i => i.state === 'current');
-    const confirmFirst = !registerFirst && !noObs;
-    reg.classList.toggle('ic-btn-primary', registerFirst);
-    reg.classList.toggle('ic-btn-ghost', !registerFirst);
-    $('wiz-obs-confirm').classList.toggle('ic-btn-primary', confirmFirst);
-    $('wiz-obs-confirm').classList.toggle('ic-btn-ghost', !confirmFirst);
     $('wiz-obs-service').classList.toggle('no-obs', noObs);
-    $('obs-flow').classList.toggle('no-obs', noObs);
-    document.querySelector('[data-node="connect"] .obs-node-hint').hidden = noObs;
-    syncWizObsConfirm();
-    syncWizNext();
+    syncWizObs();
   }
 }
-// With no OBS, confirming only means something for a Custom RTMP setup.
-function syncWizObsConfirm(){
-  const noObs = $('obs-flow').classList.contains('no-obs');
-  const manual = ['wiz-obs-custom', 'wiz-obs-remote'].some(id => $(id).classList.contains('is-open'));
-  $('wiz-obs-confirm').hidden = noObs && !manual;
+// A stream is arriving, so whatever sends it is set up: OBS on another PC,
+// or an app this page doesn't look for.
+const streamArrives = () => !!(lastState && lastState.ingest_alive);
+// Set up already: the card is one line saying so, and Manage opens the rest.
+let obsManageOpen = false;
+function obsRegManage(){
+  obsManageOpen = !obsManageOpen;
+  renderObsRegSummary();
+  if (obsManageOpen) revealOpened($('obs-reg-more'));
+}
+function paintObsRegDone(card, done){
+  // Folds only for the button: a view that changes by itself just draws.
+  const was = card.dataset.view, more = $('obs-reg-more'), hide = done && !obsManageOpen;
+  card.dataset.view = done ? 'done' : 'setup';
+  if (was === card.dataset.view) animateHidden(more, hide); else if (!more._anim) more.hidden = hide;
+  $('obs-facts').hidden = !done || !streamArrives();
+  setText($('obs-done-title'), !streamArrives() ? 'OBS is ready' : encoderApp() === 'OBS' ? 'OBS is connected' : 'Your stream is connected');
+  $('obs-reg-manage').setAttribute('aria-expanded', String(obsManageOpen));
+}
+// The details' facts, from what OBS is sending: they follow every state
+// update while they show. Nothing arriving yet reads as a dash.
+const KEYFRAMES_GOOD_MS = 2500;
+function renderObsFacts(s){
+  const box = $('obs-facts');
+  if (!s || !box || box.hidden || !box.getClientRects().length) return;
+  const on = !!s.ingest_alive, stats = s.stats || {}, eb = on && s.multitrack_video;
+  const known = v => (on && v && v !== '?' && v !== 'unknown' ? v : '');
+  const video = [known(s.video_res).replace('x', ' × '), known(s.video_codec)].filter(Boolean).join(' · ');
+  const every = on ? s.keyframe_interval_ms : 0;
+  const fact = (id, value, note, tone = '') => {
+    setText($(id), value || '-');
+    setText($(id + '-n'), note);
+    setClassName($(id + '-n'), tone);
+  };
+  fact('obs-f-video', video, on ? (s.vertical_present ? 'With a vertical 9:16 picture too.' : 'Sent on as it is, never re-encoded.') : 'Shows once you start streaming.');
+  fact('obs-f-rate', on && stats.bitrate_kbps ? stats.bitrate_kbps.toLocaleString() + ' kbps' : '', 'Keep it under 80% of your upload.');
+  fact('obs-f-key', every ? 'Every ' + (every / 1000).toFixed(1) + ' s' : '', !every ? 'Set 2 s in OBS, so cuts land fast.'
+    : every <= KEYFRAMES_GOOD_MS ? 'Good: cuts land fast.' : 'Set 2 s in OBS, so cuts land faster.', !every ? '' : every <= KEYFRAMES_GOOD_MS ? 'good' : 'warn');
+  fact('obs-f-audio', known(s.audio_codec), on && s.multitrack_audio ? 'Two tracks: one for the VOD.' : 'One track.');
+  fact('obs-f-eb', !on ? '' : eb ? 'On' : 'Off', eb ? 'Twitch gets several qualities.' : 'Optional, only for Twitch.');
+  setText($('obs-f-srv'), s.obs_url || '-');
 }
 // The OBS tab card's own pill and line sum the rows up.
 function renderObsRegSummary(){
@@ -165,12 +198,19 @@ function renderObsRegSummary(){
   // Registering also points OBS at InstantClone, key included (when OBS
   // was closed): then the steps to pick it in OBS are done already.
   const ready = installs.some(i => i.state === 'current' && i.selected);
+  const arrives = streamArrives();
   const view = !obsInstalls ? ['bad', 'Unknown', 'Could not ask InstantClone about OBS. Is it still running?']
+    : !installs.length && arrives ? ['ok', 'Connected', 'Your stream reaches InstantClone. Nothing to set up here.']
     : !installs.length ? ['bad', 'OBS not found', '']
     : any('stale') ? ['warn', 'Out of date', obsInstalls.update_pending
         ? 'An entry points at old ports. It updates by itself when that OBS closes.'
         : "An entry points at old ports, so that OBS can't reach InstantClone. Tick it and register again."]
+    : any('dropped') ? [arrives ? 'ok' : 'warn', arrives ? 'Connected' : 'Dropped by OBS', obsInstalls.update_pending
+        ? 'You can stream as usual. OBS updated its Service list without InstantClone; it goes back by itself when you close OBS.'
+        : 'You can stream as usual. OBS updated its Service list without InstantClone: with OBS closed, register again to put it back.']
+    : ready && arrives ? ['ok', 'Ready', 'Your stream reaches InstantClone. Nothing to set up here.']
     : ready ? ['ok', 'Ready', 'OBS streams to InstantClone, key included. Open OBS and press Start Streaming.']
+    : arrives && !any('other') ? ['ok', 'Connected', 'Your stream reaches InstantClone, so OBS works as it is.']
     : any('current') ? ['ok', 'Registered', 'OBS lists InstantClone as a service. To stream through it:']
     : ['', 'Not registered', 'Tick the OBS you stream with and register: InstantClone joins its Service list.'];
   card.dataset.state = any('current') && !any('stale') ? 'current' : 'none';
@@ -178,12 +218,23 @@ function renderObsRegSummary(){
   setText($('obs-reg-pill-l'), view[1]);
   setText($('obs-reg-status'), view[2]);
   $('obs-reg-steps').hidden = !any('current') || ready;
-  if ($('wiz-obs-ready')){ $('wiz-obs-ready').hidden = !ready; $('wiz-obs-after').hidden = ready; }
+  paintObsRegDone(card, !any('stale') && (ready || (arrives && !any('other'))));
+  renderObsFacts(lastState);
+  renderStreamElements(ready || arrives);
+  $('wiz-obs-ready').hidden = !ready;
+  $('wiz-obs-after').hidden = ready || !any('current');
+}
+// StreamElements lives inside OBS, so it is ready when OBS is.
+function renderStreamElements(ready){
+  setText($('se-title'), ready ? 'StreamElements is ready' : 'StreamElements works through OBS');
+  setText($('se-status'), ready ? 'SE.Live is a plugin inside OBS, and your OBS already streams through InstantClone.'
+    : 'SE.Live is a plugin inside OBS. Set up the OBS you use it in, and what you use from StreamElements comes along.');
+  $('se-setup').hidden = ready;
 }
 function renderObsInstalls(){
   // A new OBS starts ticked when it needs a click; one registered already doesn't.
   obsInstallList().forEach(i => {
-    if (!obsPicked.has(i.id)) obsPicked.set(i.id, i.state === 'none' || i.state === 'stale');
+    if (!obsPicked.has(i.id)) obsPicked.set(i.id, ['none', 'stale', 'dropped'].includes(i.state));
   });
   renderObsInstallsInto($('obs-installs'));
   renderObsInstallsInto($('wiz-obs-installs'));
@@ -193,8 +244,10 @@ async function refreshObsRegisterStatus(){
   await loadObsInstalls();
   renderObsInstalls();
 }
-async function obsChangeTicked(register, btn){
-  const ids = obsTicked().filter(i => register || i.state !== 'none').map(i => i.id);
+function obsChangeTicked(register, btn){
+  return obsChange(register, obsTicked().filter(i => register || i.state !== 'none').map(i => i.id), btn);
+}
+async function obsChange(register, ids, btn){
   if (!ids.length) return;
   btn.disabled = true;
   const r = await postAction(register ? '/obs/register' : '/obs/unregister', new URLSearchParams({ids: ids.join('\n')}));

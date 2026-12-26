@@ -110,12 +110,13 @@ pub struct Settings {
     /// a one-step "go live with delay" (you give up the deliberate
     /// click-when-i'm-ready moment, you get zero-touch delayed streaming).
     pub auto_activate_when_ready: bool,
-    /// Behaviour: target delay for `auto_arm_on_connect`. Also serves
-    /// as the pre-filled default in the manual delay input. Tracks the
-    /// last value the user manually armed at (saved every time the
-    /// streamer hits Arm with a non-zero value) so "last used" sticks
-    /// across sessions without a separate UI knob to maintain it.
+    /// The Default delay: what `auto_arm_on_connect`, a hotkey, a MIDI pad,
+    /// the tray and the phone arm. Only the streamer changes it, so a key
+    /// always does the same thing whatever was armed by hand since.
     pub auto_arm_delay_ms: u32,
+    /// The last delay armed, or 0. Only says how much of the stream to keep
+    /// ready (see `usual_delay_ms`).
+    pub last_delay_ms: u32,
     /// Whether InstantClone checks GitHub for a newer release: shortly after
     /// start and daily (see `update_check::watch_for_updates`), and when the
     /// dashboard loads. Default true - the check is a passive nicety (cached
@@ -207,6 +208,9 @@ pub struct Settings {
     /// During Twitch Shared Chat, messages from the partner channels'
     /// viewers trigger chat integrations too. Off: only this channel's.
     pub twitch_shared_chat: bool,
+    /// While the stream goes to another Twitch channel, steps leave the
+    /// logged-in one alone: its chat, clips, markers, title and rewards.
+    pub twitch_quiet_elsewhere: bool,
     /// Phone deck: the port its page is served on, at this PC's network
     /// address, while it is on (see `crate::phone`).
     pub phone_port: u16,
@@ -651,7 +655,7 @@ pub struct Destination {
     pub custom_egress_url: String, // used when platform == "custom"
     /// Only meaningful when platform == "twitch". Empty = auto-route via
     /// live.twitch.tv (which load-balances regionally). Otherwise: a
-    /// Twitch ingest slug from `twitch_ingests()` (e.g. "fra", "jfk").
+    /// Twitch ingest slug from `twitch_ingests()` (e.g. "euw30").
     /// Pinning a region helps when auto-routing keeps picking a flaky
     /// edge - common for streamers near a region boundary.
     pub twitch_ingest: String,
@@ -716,9 +720,38 @@ pub struct Destination {
     ///                      audio to YouTube / Kick while Twitch keeps both.
     /// Unknown / empty values fall back to "auto".
     pub audio_track: String,
+    /// On a test destination ("sink"): the platform its kept key is for.
+    /// Empty everywhere else.
+    pub key_platform: String,
 }
 
 impl Destination {
+    /// Move to `platform` and its `server` (the typed URL, custom and Kick
+    /// only), with a new `key` unless it is blank. A key is never sent to
+    /// another platform or server than its own, so a move drops it. A test
+    /// destination keeps both, for going back after the test.
+    pub fn move_to(&mut self, platform: String, server: String, key: String) {
+        let was_test = self.platform == "sink";
+        let key_platform = if was_test {
+            std::mem::take(&mut self.key_platform)
+        } else {
+            self.platform.clone()
+        };
+        if platform == "sink" {
+            self.key_platform = key_platform;
+        } else {
+            let old_host = server_host(&self.custom_egress_url);
+            let other_server = matches!(platform.as_str(), "custom" | "kick")
+                && !old_host.is_empty()
+                && old_host != server_host(&server);
+            if !key.is_empty() || platform != key_platform || other_server {
+                self.stream_key = key;
+            }
+            self.custom_egress_url = server;
+        }
+        self.platform = platform;
+    }
+
     /// Build the resolved egress URL for this destination. Same forgiving
     /// rules as the top-level single-dest path: if a custom URL already has
     /// app+key, the key field is ignored; otherwise the key is appended.
@@ -759,9 +792,10 @@ impl Destination {
             return Some(format!("{}/{}", base, self.stream_key));
         }
         let base = if self.platform == "twitch" && !self.twitch_ingest.is_empty() {
-            // Region-pinned Twitch ingest. Format: live-<slug>.twitch.tv
-            // (matches the JSON Twitch publishes at ingest.twitch.tv/ingests).
-            format!("rtmp://live-{}.twitch.tv/app", self.twitch_ingest)
+            format!(
+                "rtmp://{}.contribute.live-video.net/app",
+                self.twitch_ingest
+            )
         } else if self.platform == "youtube" && self.youtube_ingest == "backup" {
             "rtmp://b.rtmp.youtube.com/live2".to_string()
         } else {
@@ -823,7 +857,21 @@ impl Destination {
     }
 }
 
+/// Any delay up to this long is ready to go on at a press, used before or
+/// not. It costs nothing: the buffer's index has the room set aside.
+const ALWAYS_READY_MS: u32 = 120_000;
+/// The longest the default delay, or the one used last, is kept ready.
+const LONGEST_READY_MS: u32 = 300_000;
+
 impl Settings {
+    /// The longest delay the streamer is likely to switch on next: the
+    /// buffer keeps that much of the stream (`Controller::keep_history`).
+    pub fn usual_delay_ms(&self) -> u32 {
+        self.auto_arm_delay_ms
+            .max(self.last_delay_ms)
+            .clamp(ALWAYS_READY_MS, LONGEST_READY_MS)
+    }
+
     /// `integration.<id>=<json>`, `connection.discord.<id>=<json>` and
     /// `connection.phone=<json>` lines. Compact JSON has no newline, so each
     /// stays one line of the key=value format.
@@ -1106,6 +1154,7 @@ impl Settings {
             // auto_arm_on_connect without otherwise customising lands
             // on a familiar number.
             auto_arm_delay_ms: 15_000,
+            last_delay_ms: 0,
             // Both default on: the update check is a convenience most users
             // want, and opening the dashboard is the expected first-run
             // behaviour. Each has an explicit opt-out in the System tab.
@@ -1142,6 +1191,7 @@ impl Settings {
             integrations_migrated: false,
             twitch_client_id: String::new(),
             twitch_shared_chat: false,
+            twitch_quiet_elsewhere: true,
             phone_port: DEFAULT_PHONE_PORT,
             phone_stay_on: false,
             phone_deck: String::new(),
@@ -1197,6 +1247,7 @@ impl Settings {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             });
         }
         s.migrate_discord_webhook();
@@ -1246,6 +1297,7 @@ impl Settings {
         // to the same ceiling; a 0 from a fresh install or a
         // hand-edited config falls back to the 15 s default so we never
         // auto-arm at "0 s of delay" (which would be a no-op + confusing).
+        self.last_delay_ms = self.last_delay_ms.min(MAX_DELAY_MS);
         self.auto_arm_delay_ms = self.auto_arm_delay_ms.min(MAX_DELAY_MS);
         if self.auto_arm_delay_ms == 0 {
             self.auto_arm_delay_ms = 15_000;
@@ -1443,6 +1495,9 @@ impl Settings {
         if self.auto_arm_delay_ms != 15_000 {
             writeln!(f, "auto_arm_delay_ms={}", self.auto_arm_delay_ms)?;
         }
+        if self.last_delay_ms > 0 {
+            writeln!(f, "last_delay_ms={}", self.last_delay_ms)?;
+        }
         // Both default true, so only the opt-out is worth writing.
         if !self.update_check_enabled {
             writeln!(f, "update_check_enabled=false")?;
@@ -1493,6 +1548,9 @@ impl Settings {
         }
         if self.twitch_shared_chat {
             writeln!(f, "twitch_shared_chat=true")?;
+        }
+        if !self.twitch_quiet_elsewhere {
+            writeln!(f, "twitch_quiet_elsewhere=false")?;
         }
         self.write_phone_lines(&mut f)?;
         // MIDI bindings, same only-when-bound rule.
@@ -1568,6 +1626,14 @@ impl Settings {
                     one_line(&d.audio_track)
                 )?;
             }
+            if !d.key_platform.is_empty() {
+                writeln!(
+                    f,
+                    "destination.{}.key_platform={}",
+                    i,
+                    one_line(&d.key_platform)
+                )?;
+            }
         }
         f.sync_all()?;
         Ok(())
@@ -1638,6 +1704,7 @@ impl Settings {
                     self.auto_arm_delay_ms = v;
                 }
             }
+            "last_delay_ms" => self.last_delay_ms = value.parse().unwrap_or(0),
             k if k.starts_with("dock.") => {
                 let id = &k["dock.".len()..];
                 if !id.is_empty() && id.len() <= 40 && self.docks.len() < MAX_DOCKS {
@@ -1653,6 +1720,7 @@ impl Settings {
             "midi_device" => self.midi_device = sanitize_device_name(value),
             "twitch_client_id" => self.twitch_client_id = value.trim().to_string(),
             "twitch_shared_chat" => self.twitch_shared_chat = value == "true",
+            "twitch_quiet_elsewhere" => self.twitch_quiet_elsewhere = value != "false",
             "phone_port" => {
                 if let Ok(port) = value.parse::<u16>() {
                     self.phone_port = port.max(1);
@@ -1754,6 +1822,7 @@ impl Settings {
                                 vod_audio_inject_eb: false,
                                 stream_format: "horizontal".into(),
                                 audio_track: "auto".into(),
+                                key_platform: String::new(),
                             });
                         }
                         let d = &mut self.destinations[idx];
@@ -1762,9 +1831,12 @@ impl Settings {
                             "name" => d.name = value.into(),
                             "enabled" => d.enabled = value == "true",
                             "platform" => d.platform = value.into(),
+                            "key_platform" => d.key_platform = value.into(),
                             "stream_key" => d.stream_key = value.into(),
                             "custom_egress_url" => d.custom_egress_url = value.into(),
-                            "twitch_ingest" => d.twitch_ingest = value.into(),
+                            "twitch_ingest" => {
+                                d.twitch_ingest = current_twitch_ingest(value).into()
+                            }
                             "youtube_ingest" => d.youtube_ingest = value.into(),
                             "vod_audio" => d.vod_audio = value == "true",
                             "vod_audio_inject_eb" => d.vod_audio_inject_eb = value == "true",
@@ -2115,7 +2187,7 @@ impl Settings {
             }
             if !d.is_well_formed() {
                 errs.push(format!(
-                    "{}: resolved URL needs app path + stream key (e.g. rtmp://host/app/key)",
+                    "{}: add the stream key, or paste the full URL with the key at the end (rtmp://host/app/key)",
                     d.name
                 ));
             }
@@ -2197,6 +2269,18 @@ fn strip_rtmp_scheme(url: &str) -> &str {
         .unwrap_or(url)
 }
 
+/// The host a typed server URL names, without its port. The page compares
+/// them the same way (`serverHost` in destinations.js).
+fn server_host(url: &str) -> String {
+    let url = url.trim().to_ascii_lowercase();
+    let host = strip_rtmp_scheme(&url).split('/').next().unwrap_or("");
+    let port_at = host.rfind(':').filter(|at| {
+        let port = &host[at + 1..];
+        port.bytes().all(|b| b.is_ascii_digit())
+    });
+    host[..port_at.unwrap_or(host.len())].to_string()
+}
+
 /// Mapping of platform slug → RTMP ingest base. New platforms go here.
 pub fn platform_base(slug: &str) -> Option<&'static str> {
     Some(match slug {
@@ -2234,35 +2318,51 @@ pub fn platform_label(slug: &str) -> &'static str {
     }
 }
 
-/// Curated list of regional Twitch ingests. Slug → human label. The slug
-/// is the airport-code prefix Twitch uses in `live-<slug>.twitch.tv`.
+/// Twitch's own servers, as its public list (ingest.twitch.tv/ingests) names
+/// them: slug, label. The slug is the host in `<slug>.contribute.live-video.net`.
 /// Empty slug = auto (default - Twitch picks for you).
 pub fn twitch_ingests() -> &'static [(&'static str, &'static str)] {
     &[
         ("", "Auto (recommended)"),
-        ("jfk", "North America: New York"),
-        ("ord", "North America: Chicago"),
-        ("dfw", "North America: Dallas"),
-        ("den", "North America: Denver"),
-        ("sea", "North America: Seattle"),
-        ("sfo", "North America: San Francisco"),
-        ("lax", "North America: Los Angeles"),
-        ("yto", "North America: Toronto"),
-        ("fra", "Europe: Frankfurt"),
-        ("ams", "Europe: Amsterdam"),
-        ("lhr", "Europe: London"),
-        ("cdg", "Europe: Paris"),
-        ("arn", "Europe: Stockholm"),
-        ("mad", "Europe: Madrid"),
-        ("mxp", "Europe: Milan"),
-        ("waw", "Europe: Warsaw"),
-        ("hnd", "Asia: Tokyo"),
-        ("icn", "Asia: Seoul"),
-        ("sin", "Asia: Singapore"),
-        ("hkg", "Asia: Hong Kong"),
-        ("syd", "Oceania: Sydney"),
-        ("gru", "South America: São Paulo"),
+        ("use10", "US East: N. Virginia"),
+        ("use20", "US East: Ohio"),
+        ("usw20", "US West: Oregon"),
+        ("sae10", "South America: São Paulo"),
+        ("euw30", "Europe: Paris"),
+        ("euc10", "Europe: Frankfurt"),
+        ("euw10", "Europe: Ireland"),
+        ("eun10", "Europe: Stockholm"),
+        ("apn10", "Asia: Tokyo"),
+        ("apn20", "Asia: Seoul"),
+        ("aps10", "Asia: Singapore"),
+        ("aps30", "Asia: Mumbai"),
+        ("aps20", "Oceania: Sydney"),
     ]
+}
+
+/// A saved server as one Twitch runs today. Earlier versions saved city
+/// codes (`live-<city>.twitch.tv`). Most of those names now lead to Ohio and
+/// some to nothing, so each becomes the real server nearest that city.
+/// Anything unknown is Auto.
+pub fn current_twitch_ingest(saved: &str) -> &'static str {
+    match saved {
+        "jfk" => "use10",
+        "ord" | "dfw" | "yto" => "use20",
+        "den" | "sea" | "sfo" | "lax" => "usw20",
+        "gru" => "sae10",
+        "cdg" | "mad" => "euw30",
+        "fra" | "ams" | "mxp" | "waw" => "euc10",
+        "lhr" => "euw10",
+        "arn" => "eun10",
+        "hnd" => "apn10",
+        "icn" => "apn20",
+        "sin" | "hkg" => "aps10",
+        "syd" => "aps20",
+        _ => twitch_ingests()
+            .iter()
+            .find(|(slug, _)| *slug == saved)
+            .map_or("", |(slug, _)| slug),
+    }
 }
 
 fn redact_webhook(url: &str) -> String {
@@ -2749,6 +2849,18 @@ fn hex_nibble(b: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    /// A delay nobody used before goes on at a press up to 2 minutes; the
+    /// default and the last one used, up to 5.
+    #[test]
+    fn two_minutes_are_always_ready_and_a_longer_usual_delay_too() {
+        let mut s = Settings::defaults();
+        s.auto_arm_delay_ms = 5_000;
+        assert_eq!(s.usual_delay_ms(), 120_000);
+        s.last_delay_ms = 180_000;
+        assert_eq!(s.usual_delay_ms(), 180_000);
+        s.auto_arm_delay_ms = 900_000;
+        assert_eq!(s.usual_delay_ms(), 300_000);
+    }
 
     /// Two copies started from one folder with CONFIG_PATH pointing at two
     /// settings files each get the buffer beside their own settings, never
@@ -2980,6 +3092,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         });
         assert!(s.to_json(false, true).contains("SECRETKEY")); // admin sees it
         assert!(!s.to_json(false, false).contains("SECRETKEY")); // dock does not
@@ -3114,6 +3227,7 @@ mod tests {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             };
             assert_eq!(
                 d.egress_url().as_deref(),
@@ -3143,12 +3257,13 @@ mod tests {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             };
             let url = d.egress_url().unwrap();
             assert!(url.starts_with("rtmp://live.twitch.tv/app/"));
             assert!(url.ends_with("/live_123_abc"));
         }
-        // destination egress url region pin uses live dash slug
+        // a pinned Twitch server is dialed by its own host
         {
             let d = Destination {
                 id: "x".into(),
@@ -3157,16 +3272,17 @@ mod tests {
                 platform: "twitch".into(),
                 stream_key: "k".into(),
                 custom_egress_url: String::new(),
-                twitch_ingest: "fra".into(),
+                twitch_ingest: "euc10".into(),
                 youtube_ingest: String::new(),
                 vod_audio: false,
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             };
             assert_eq!(
                 d.egress_url().as_deref(),
-                Some("rtmp://live-fra.twitch.tv/app/k")
+                Some("rtmp://euc10.contribute.live-video.net/app/k")
             );
         }
         // destination custom url with embedded key is not double appended
@@ -3186,6 +3302,7 @@ mod tests {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             };
             assert_eq!(
                 d.egress_url().as_deref(),
@@ -3208,6 +3325,7 @@ mod tests {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             };
             assert_eq!(
                 d.egress_url().as_deref(),
@@ -3236,6 +3354,7 @@ mod tests {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             };
             let url = d.egress_url().unwrap();
             assert!(url.starts_with("rtmps://"), "kick must use rtmps: {url}");
@@ -3264,6 +3383,7 @@ mod tests {
                     vod_audio_inject_eb: false,
                     stream_format: "horizontal".into(),
                     audio_track: "auto".into(),
+                    key_platform: String::new(),
                 };
                 assert_eq!(
                     d.egress_url().as_deref(),
@@ -3291,6 +3411,7 @@ mod tests {
                 vod_audio_inject_eb: false,
                 stream_format: "horizontal".into(),
                 audio_track: "auto".into(),
+                key_platform: String::new(),
             };
             assert_eq!(
                 d.egress_url().as_deref(),
@@ -3319,6 +3440,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         });
         assert!(
             s.validate().iter().any(|e| e.contains("Kick Server URL")),
@@ -3346,6 +3468,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         });
         assert!(s.validate().is_empty(), "{:?}", s.validate());
         s.destinations[0].enabled = true;
@@ -3368,6 +3491,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         };
         assert!(!bad.is_well_formed());
         let no_key = Destination {
@@ -3404,6 +3528,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         });
         s.save(&path).expect("save");
 
@@ -3804,6 +3929,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: String::new(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         };
         s.destinations = vec![d];
 
@@ -4027,6 +4153,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         });
         s.save(&path).expect("save");
 
@@ -4141,7 +4268,58 @@ Name@x"
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         }
+    }
+
+    /// A key goes to its own platform or nowhere, whichever way there.
+    #[test]
+    fn a_key_never_follows_a_destination_to_another_platform() {
+        let key_after = |moves: &[(&str, &str)]| {
+            let mut d = test_destination("d", "twitch", "twitch-key");
+            for (platform, key) in moves {
+                d.move_to(platform.to_string(), String::new(), key.to_string());
+            }
+            d.stream_key
+        };
+        assert_eq!(key_after(&[("twitch", "")]), "twitch-key");
+        assert_eq!(key_after(&[("twitch", "new")]), "new");
+        assert_eq!(key_after(&[("kick", "")]), "");
+        assert_eq!(key_after(&[("custom", "")]), "");
+        assert_eq!(key_after(&[("kick", "kick-key")]), "kick-key");
+        // Through a test: back to its own platform only.
+        assert_eq!(key_after(&[("sink", ""), ("twitch", "")]), "twitch-key");
+        let saved_twice = [("sink", ""), ("sink", ""), ("twitch", "")];
+        assert_eq!(key_after(&saved_twice), "twitch-key");
+        assert_eq!(key_after(&[("sink", ""), ("kick", "")]), "");
+        let there_and_on = [("sink", ""), ("twitch", ""), ("kick", "")];
+        assert_eq!(key_after(&there_and_on), "");
+    }
+
+    /// Each server typed in by hand is its own: a key given for one never
+    /// goes to another, and correcting the rest of the address keeps it.
+    #[test]
+    fn a_key_never_follows_a_destination_to_another_server() {
+        let key_after = |moves: &[(&str, &str)]| {
+            let mut d = test_destination("d", "custom", "key");
+            d.custom_egress_url = "rtmp://a.example/app".into();
+            for (platform, server) in moves {
+                d.move_to(platform.to_string(), server.to_string(), String::new());
+            }
+            d.stream_key
+        };
+        assert_eq!(key_after(&[("custom", "rtmp://b.example/app")]), "");
+        assert_eq!(key_after(&[("custom", "")]), "");
+        assert_eq!(key_after(&[("custom", "rtmp://a.example/live")]), "key");
+        assert_eq!(key_after(&[("custom", "RTMPS://A.example:443/app")]), "key");
+        // Through a test, whatever address the form sends along with it.
+        let back = |server| [("sink", "rtmp://b.example/app"), ("custom", server)];
+        assert_eq!(key_after(&back("rtmp://a.example/app")), "key");
+        assert_eq!(key_after(&back("rtmp://b.example/app")), "");
+        // A key saved before its server was known has no other server.
+        let mut kick = test_destination("k", "kick", "key");
+        kick.move_to("kick".into(), "rtmps://x.example".into(), String::new());
+        assert_eq!(kick.stream_key, "key");
     }
 
     /// A `Settings` with EVERY field away from its default, built as a
@@ -4161,12 +4339,13 @@ Name@x"
             platform: "custom".into(),
             stream_key: "key-one".into(),
             custom_egress_url: "rtmps://ingest.example.com/app".into(),
-            twitch_ingest: "fra".into(),
+            twitch_ingest: "euc10".into(),
             youtube_ingest: "backup".into(),
             vod_audio: true,
             vod_audio_inject_eb: true,
             stream_format: "vertical".into(),
             audio_track: "2".into(),
+            key_platform: "twitch".into(),
         };
         let second = Destination {
             id: "d-yt".into(),
@@ -4181,6 +4360,7 @@ Name@x"
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "both".into(),
+            key_platform: String::new(),
         };
         Settings {
             ingest_port: 1940,
@@ -4217,6 +4397,7 @@ Name@x"
             auto_arm_on_connect: true,
             auto_activate_when_ready: true,
             auto_arm_delay_ms: 25_000,
+            last_delay_ms: 40_000,
             update_check_enabled: false,
             open_dashboard_on_launch: false,
             ui_language: "es".into(),
@@ -4335,6 +4516,7 @@ Name@x"
             integrations_migrated: true,
             twitch_client_id: "abcdefghij0123456789klmnopqrst".into(),
             twitch_shared_chat: true,
+            twitch_quiet_elsewhere: false,
             phone_port: 7820,
             phone_stay_on: true,
             phone_deck: r#"{"v":1,"tabs":[{"id":"live","name":"Live","tiles":[]}]}"#.into(),
@@ -4688,10 +4870,27 @@ integrations_migrated=true
             vod_audio_inject_eb: false,
             stream_format: String::new(),
             audio_track: String::new(),
+            key_platform: String::new(),
         });
         for secrets in [false, true] {
             let json = s.to_json(false, secrets);
             assert!(is_valid_json(&json), "invalid JSON: {json}");
         }
+    }
+
+    #[test]
+    fn a_saved_twitch_server_is_always_one_twitch_runs_today() {
+        let listed = |slug: &str| twitch_ingests().iter().any(|(s, _)| *s == slug);
+        for old in [
+            "jfk", "ord", "dfw", "den", "sea", "sfo", "lax", "yto", "fra", "ams", "lhr", "cdg",
+            "arn", "mad", "mxp", "waw", "hnd", "icn", "sin", "hkg", "syd", "gru",
+        ] {
+            let now = current_twitch_ingest(old);
+            assert!(!now.is_empty() && listed(now), "{old} became {now:?}");
+        }
+        for (slug, _) in twitch_ingests() {
+            assert_eq!(current_twitch_ingest(slug), *slug);
+        }
+        assert_eq!(current_twitch_ingest("nowhere"), "");
     }
 }

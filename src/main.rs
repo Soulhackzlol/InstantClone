@@ -418,8 +418,9 @@ fn main() -> std::io::Result<()> {
                         Refresh::NotNeeded => return,
                         Refresh::Repaired => {
                             ctrl.log(
-                                "[obs] the registered InstantClone service was out of date and \
-                                 has been refreshed - it takes effect next time OBS starts",
+                                "[obs] the InstantClone service was missing or out of date in \
+                                 OBS and has been refreshed - it takes effect next time OBS \
+                                 starts",
                             );
                             return;
                         }
@@ -447,8 +448,8 @@ fn main() -> std::io::Result<()> {
                             if !said_waiting {
                                 said_waiting = true;
                                 ctrl.log(
-                                    "[obs] the registered InstantClone service is out of date; \
-                                     waiting for OBS to close to refresh it",
+                                    "[obs] the InstantClone service is missing or out of date \
+                                     in OBS; waiting for OBS to close to refresh it",
                                 );
                             }
                         }
@@ -564,7 +565,10 @@ fn main() -> std::io::Result<()> {
                 )
             };
             let (mut bound_hotkeys, mut bound_midi) = bindings(&hk_rx.borrow());
-            let mut shown_ports = (hk_rx.borrow().ingest_port, hk_rx.borrow().web_port);
+            // Reads the settings once: a second read while the first is held
+            // waits for good on a save in between.
+            let ports_of = |s: &Settings| (s.ingest_port, s.web_port);
+            let mut shown_ports = ports_of(&hk_rx.borrow());
             let mut chosen_color = hk_rx.borrow().tray_color;
             tokio::spawn(async move {
                 while hk_rx.changed().await.is_ok() {
@@ -584,7 +588,7 @@ fn main() -> std::io::Result<()> {
                         bound_hotkeys = hotkeys;
                     }
                     // The tooltip names the ports, which can move live.
-                    let ports = (hk_rx.borrow().ingest_port, hk_rx.borrow().web_port);
+                    let ports = ports_of(&hk_rx.borrow());
                     if ports != shown_ports {
                         tray::request_tooltip_refresh();
                         shown_ports = ports;
@@ -653,6 +657,7 @@ fn main() -> std::io::Result<()> {
 
         let ingest_sup = tokio::spawn(supervise_ingest(rx.clone(), ctrl.clone()));
         let egress_sup = tokio::spawn(supervise_egress(rx.clone(), ctrl.clone()));
+        let stop_egress_sup = egress_sup.abort_handle();
         let web_sup = tokio::spawn(supervise_web(
             rx.clone(),
             ctrl.clone(),
@@ -686,6 +691,10 @@ fn main() -> std::io::Result<()> {
         if let Some(integrations) = ctrl.integrations() {
             integrations.flush();
         }
+        // Stop the supervisor first (its pumps keep running): it would take
+        // a pump that just closed for one that died, and reconnect the
+        // platform moments before the process goes.
+        stop_egress_sup.abort();
         // Flip shutdown on every active destination so each pump sends
         // `deleteStream` to its upstream before the runtime drops them.
         // Tiny window - if a pump is mid-await it'll just exit on next
@@ -877,34 +886,6 @@ fn idle_reason(has_destinations: bool, obs_live: bool) -> &'static str {
     }
 }
 
-/// The delay transition's screens worth having encoded ahead, the
-/// likeliest first: the delay going on at the armed delay and the catch-up
-/// screen to no delay, then each profile's.
-fn transition_screens(
-    ctrl: &controller::Controller,
-    settings: &delay_transition::DelayTransition,
-    profiles: &[config::DelayProfile],
-) -> Vec<crash_protection::CrashProtection> {
-    let into: Vec<_> = match settings.enabled {
-        true => ctrl.transition_delays(profiles),
-        false => Vec::new(),
-    }
-    .into_iter()
-    // Words that fit the next change: from the delay on now.
-    .map(|delay_ms| ctrl.transition_screen(delay_ms, ctrl.target_delay_ms() > 0))
-    .collect();
-    let catch_up: Vec<_> = match settings.catch_up {
-        true => ctrl.catch_up_delays(profiles),
-        false => Vec::new(),
-    }
-    .into_iter()
-    .map(|delay_ms| ctrl.catch_up_screen(delay_ms))
-    .collect();
-    let (into_first, into_rest) = into.split_at(into.len().min(1));
-    let (catch_up_first, catch_up_rest) = catch_up.split_at(catch_up.len().min(1));
-    [into_first, catch_up_first, into_rest, catch_up_rest].concat()
-}
-
 /// One egress pump per destination. Owns a map { dest_id → (url, JoinHandle) }
 /// and diffs it against the active-destinations list whenever settings
 /// change. Adds/removes/restarts as needed.
@@ -1075,12 +1056,11 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
             // `live.twitch.tv` - only the IVS edge runs the EB
             // transcoder pipeline. Pull the override (if any) here so
             // a change to it triggers the same URL-changed restart
-            // path as a user editing the destination.
-            let override_url = ctrl
-                .destination_state(&dest.id)
-                .eb_override_url
-                .lock()
-                .clone();
+            // path as a user editing the destination. Only Twitch's: a
+            // destination moved to another platform goes there.
+            let override_url = (dest.platform == "twitch")
+                .then(|| ctrl.destination_state(&dest.id))
+                .and_then(|state| state.eb_override_url.lock().clone());
             // VOD-audio mode: when this is a Twitch destination with
             // vod_audio=true and we haven't yet fetched an IVS session
             // for it, fire one off in the background. The fetch task
@@ -1095,6 +1075,7 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
                 && !dest.stream_key.is_empty()
             {
                 let state = ctrl.destination_state(&dest.id);
+                let due = state.vod_fetch_due(&dest.stream_key);
                 // Single-flight: only one session fetch runs at a time.
                 // Without this the supervisor would spawn a new API call
                 // every ~2 s while no override is set, each allocating a
@@ -1102,7 +1083,7 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
                 // restart. try_claim_vod_fetch also re-checks the override
                 // under its mutex, so a fetch that just completed on the
                 // previous tick can't race a redundant second one in.
-                if state.try_claim_vod_fetch() {
+                if due && state.try_claim_vod_fetch() {
                     let key = dest.stream_key.clone();
                     let want_eb = dest.vod_audio_inject_eb;
                     let ctrl_for_log = ctrl.clone();
@@ -1131,9 +1112,10 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
                                     dest_id
                                 ))
                             }
-                            controller::VodFetchOutcome::Failed => ctrl_for_log.log(format!(
-                                "[{}] VOD-audio: Twitch API call failed - retrying on next tick",
-                                dest_id
+                            controller::VodFetchOutcome::Failed(wait) => ctrl_for_log.log(format!(
+                                "[{}] VOD-audio: Twitch API call failed - retrying in {} s",
+                                dest_id,
+                                wait.as_secs()
                             )),
                         }
                     });
@@ -1244,26 +1226,29 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
                 crash_hold::prebuild_for(&ctrl, &dest, &ctrl.slate_cache, &crash_settings);
             }
         }
-        // Likewise the delay transition's screens, so a delay turned on, up,
-        // down or off plays its own at once: one per delay likely to come
-        // when its words name it, the likeliest first and one at a time.
+        // Likewise the delay transition's screens for the next press: the
+        // armed delay (or the default, with none armed) going on, and it
+        // going off, one at a time.
         // The dashboard is told whether they are all ready; with none to
-        // build (no delay armed or in a profile to name, or no destination
+        // build (no delay to turn on, or no destination
         // whose video a screen can stand in for) it is told nothing.
         let screens = match ingest_alive && transition_settings.any_screen() && !running.is_empty()
         {
-            true => transition_screens(&ctrl, &transition_settings, &rx.borrow().profiles),
+            true => match ctrl.armed_delay_ms() {
+                0 => transition_settings.screens_ahead(rx.borrow().auto_arm_delay_ms),
+                armed => transition_settings.screens_ahead(armed),
+            },
             false => Vec::new(),
         };
         let mut screens_ready = None;
         if !screens.is_empty() {
-            let (mut all_ready, mut shapes) = (true, std::collections::HashSet::new());
+            let (mut all_ready, mut any_target) = (true, false);
             for id in running.keys() {
                 match crash_hold::screen_targets(&ctrl, &ctrl.destination_state(id)) {
                     // Its video isn't known yet: nothing is ready for it.
                     None => all_ready = false,
                     Some(targets) => {
-                        shapes.extend(targets.iter().copied());
+                        any_target |= !targets.is_empty();
                         all_ready &= crash_hold::prebuild_screens(
                             &ctrl.transition_cache,
                             &screens,
@@ -1272,9 +1257,7 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
                     }
                 }
             }
-            ctrl.transition_cache
-                .keep_room_for(screens.len() * shapes.len());
-            screens_ready = (!shapes.is_empty() || !all_ready).then_some(all_ready);
+            screens_ready = (any_target || !all_ready).then_some(all_ready);
         }
         ctrl.set_transition_screens_ready(screens_ready);
 
@@ -1296,6 +1279,7 @@ async fn supervise_egress(mut rx: watch::Receiver<Settings>, ctrl: Arc<controlle
         // users had to toggle a destination off+on to get the supervisor
         // to look at the world again.) Settings changes still preempt
         // the wait via `rx.changed()` for instant response.
+        ctrl.keep_history(rx.borrow().usual_delay_ms());
         // ── Behaviour: auto-pre-arm on stream start ───────────────
         //
         // Edge-detect ingest_alive going false -> true. That's the

@@ -65,8 +65,7 @@ const ColorPick = {
       input.focus({preventScroll:true});
     }
     el.classList.add('closing');
-    el.addEventListener('animationend', () => el.remove(), {once:true});
-    setTimeout(() => el.remove(), 300);
+    setTimeout(() => el.remove(), motionOK() ? 150 : 0);
   },
 
   // A selector that finds this input again after a redraw replaced it.

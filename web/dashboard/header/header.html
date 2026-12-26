@@ -11,11 +11,11 @@
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="ic-pill-ic"><path d="M8 2.5v7"/><path d="M5 6.5 8 9.5l3-3"/><path d="M3.5 13h9"/></svg>
       <span class="ic-pill-k">OBS</span><span class="ic-pill-v" id="hdr-obs-v">Offline</span>
     </span>
-    <span class="ic-pill" id="hdr-egress" title="Where InstantClone sends your stream.">
+    <button type="button" class="ic-pill" id="hdr-egress" onclick="showTab('destinations')" title="Where InstantClone sends your stream.">
       <span class="dot"></span>
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="ic-pill-ic"><path d="M8 13.5v-7"/><path d="M5 9.5 8 6.5l3 3"/><path d="M3.5 3h9"/></svg>
       <span class="ic-pill-k">Sending</span><span class="ic-pill-v" id="hdr-egress-v">Off</span>
-    </span>
+    </button>
     <span class="ic-pill ic-pill-rate idle" id="hdr-rate-pill" title="Total bitrate flowing through InstantClone right now.">
       <span class="ic-pill-v mono"><span id="hdr-rate">Idle</span> <span class="unit" id="hdr-rate-u"></span></span>
     </span>
@@ -45,6 +45,6 @@
 <div id="compat-warn" role="status" aria-live="polite" hidden>
   <span class="cw-ic" aria-hidden="true">⚠</span>
   <span class="cw-text" id="compat-warn-text"></span>
-  <button class="cw-x" id="compat-warn-x" title="Dismiss until this changes" aria-label="Dismiss compatibility warning" onclick="dismissCompatWarning()">✕</button>
+  <button class="cw-x" title="Dismiss until this changes" aria-label="Dismiss compatibility warning" onclick="dismissCompatWarning()">✕</button>
 </div>
 

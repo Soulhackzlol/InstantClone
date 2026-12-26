@@ -1,8 +1,8 @@
 /* - Quick guides (tour/guides.js) ----------------------------------------------
    The ? menu, the ring on the control a step is about, and its note. */
-.help-menu{position:fixed;z-index:1102;width:290px;max-height:calc(100vh - 80px);overflow-y:auto;padding:6px;border-radius:12px;border:1px solid var(--line-2);
+.help-menu{position:fixed;z-index:1102;width:min(332px,calc(100vw - 16px));max-height:calc(100vh - 80px);overflow-y:auto;padding:6px;border-radius:12px;border:1px solid var(--line-2);
   background:linear-gradient(180deg,var(--surface-2),var(--surface));box-shadow:0 24px 60px rgb(0 0 0 / .5);
-  display:flex;flex-direction:column;gap:2px;animation:tipIn .22s var(--ease-out) both}
+  display:flex;flex-direction:column;gap:2px;transform-origin:top right}
 .help-menu button{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:8px 10px;border-radius:8px;
   border:0;background:none;color:var(--fg-2);font:inherit;font-size:13px;text-align:left;cursor:pointer}
 .help-menu button span{color:var(--fg-4);font-size:11.5px;white-space:nowrap}
@@ -10,19 +10,21 @@
 .help-menu button b{color:var(--fg)}
 .help-menu-h{padding:8px 10px 4px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--fg-4)}
 /* Folders: one open at a time, its guides sliding open under the head. */
-.help-menu .help-folder-h{font-weight:600;color:var(--fg)}
-.help-folder-h::after{content:"";width:6px;height:6px;margin-left:-6px;border:solid var(--fg-4);border-width:0 1.5px 1.5px 0;
+/* The counts and the arrows each keep one column, whatever the title's length. */
+.help-menu .help-folder-h{width:100%;justify-content:flex-start;gap:8px;font-weight:600;color:var(--fg)}
+.help-menu .help-folder-h span{margin-left:auto;font-variant-numeric:tabular-nums}
+.help-folder-h::after{content:"";flex:none;width:6px;height:6px;margin:0 3px 0 4px;border:solid var(--fg-4);border-width:0 1.5px 1.5px 0;
   transform:translateY(-2px) rotate(45deg);transition:transform .2s var(--ease-out);order:3;align-self:center}
 .help-folder.open .help-folder-h::after{transform:translateY(1px) rotate(-135deg)}
 .help-folder-b{display:grid;grid-template-rows:0fr;transition:grid-template-rows .24s var(--ease-out)}
 .help-folder.open .help-folder-b{grid-template-rows:1fr}
 .help-folder-b>div{overflow:hidden;display:flex;flex-direction:column;gap:2px;padding-left:8px}
-.help-folder-b button{justify-content:flex-start}
+.help-folder-b button{justify-content:flex-start;gap:10px}
 .help-folder-b button span{margin-left:auto}
 /* Not .help-hint: that is the header's floating "New here?" bubble. */
 .guide-suggest{font-style:normal;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;align-self:center;white-space:nowrap;
   color:var(--accent);background:color-mix(in oklch,var(--accent) 14%,transparent)}
-.help-hint-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);align-self:center;margin-right:auto;
+.help-hint-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);align-self:center;
   box-shadow:0 0 8px var(--accent-glow)}
 .help-tick{flex:none;width:14px;height:14px;align-self:center;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line-2)}
 .help-tick.on{background:var(--ok);box-shadow:none;

@@ -28,6 +28,16 @@ function previewHtml(step, handler, big){
     case 'dock':
       return `<div class="${cls} ig-pv-timeline">${step.params.group ? `<span class="ig-pv-tl-kind note">${esc(renderSample(step.params.group, vars))}</span>` : ''}
         <div translate="no">${esc(text || 'An event')}</div></div>`;
+    case 'pin':
+      return `<div class="${cls} ig-pv-timeline"><span class="ig-pv-tl-kind note">Pin${step.params.for ? ' · ' + esc(renderSample(step.params.for, vars)) : ''}</span>
+        <div translate="no">${esc(text || 'A pin')}</div></div>`;
+    case 'vote': {
+      const answers = renderSample(step.params.answers || '', vars).split(/[\n,|]/).map(a => a.trim()).filter(Boolean).slice(0, 6);
+      return `<div class="${cls} ig-pv-timeline"><span class="ig-pv-tl-kind note">Chat vote</span>
+        <div translate="no">${esc(text)}${answers.map((a, i) => `<br>${i + 1} ${esc(a)}`).join('')}</div></div>`;
+    }
+    case 'chat_look':
+      return chatLookPreview(step.params, cls);
     case 'timeline': {
       const live = step.params.at !== 'aired';
       const at = vars[live ? 'vod_time' : 'uptime'] || '1:02:14';

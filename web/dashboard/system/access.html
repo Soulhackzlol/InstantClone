@@ -13,7 +13,7 @@
         <button class="ic-btn ic-btn-ghost" onclick="genIngestKey()">Generate</button>
         <button class="ic-btn ic-btn-primary" onclick="saveIngestKey(this)">Save key</button>
       </div>
-      <div class="muted" id="ingest-key-msg" style="font-size:11.5px;margin-top:8px"></div>
+      <div class="muted" id="ingest-key-msg" role="status" style="font-size:11.5px;margin-top:8px"></div>
     </section>
     <section class="sys-section" data-find="password login lock security dock url dock token">
       <div class="ic-label">Dashboard password</div>
@@ -30,7 +30,6 @@
           <button class="ic-btn ic-btn-primary" onclick="enableAuth(this,'sec-pw')">Enable</button>
         </div>
         <div class="muted" style="font-size:11.5px;margin-top:8px">There is no reset link: one reachable over the network would not be much of a lock. If you forget it, delete the <code class="mono">dashboard_password_hash=</code> line from <code class="mono">instantclone.config.json</code> next to the app and restart.</div>
-        <div class="muted" id="sec-off-msg" style="font-size:11.5px;margin-top:8px"></div>
       </div>
 
       <div id="sec-on" hidden style="margin-top:14px">
@@ -57,15 +56,14 @@
           <button class="ic-btn ic-btn-ghost" onclick="logoutNow()">Log out</button>
           <button class="ic-btn ic-btn-warn" onclick="disableAuth(this)">Turn off password</button>
         </div>
-        <div class="muted" id="sec-on-msg" style="font-size:11.5px;margin-top:8px"></div>
       </div>
     </section>
     <section class="sys-section" data-find="ports port 7799 1935 ingest stream port web ui">
       <div class="ic-label">Ports</div>
       <div class="tab-sub">Changes apply when you save, no restart. A new Web UI port moves this page there. After a new stream port, OBS needs it too: a registered OBS service follows it if OBS is closed when you save. With OBS open, close it and press Update on the OBS tab.</div>
       <div class="form-row tight" style="margin-top:12px">
-        <div><span class="ic-label">Stream port (OBS sends here)</span><input id="s-iport" class="ic-input mono" type="number" min="1" max="65535"></div>
-        <div><span class="ic-label">Web UI port</span><input id="s-wport" class="ic-input mono" type="number" min="1" max="65535"></div>
+        <div><span class="ic-label">Stream port (OBS sends here)</span><input id="s-iport" class="ic-input mono" type="number" min="1" max="65535" aria-label="Stream port"></div>
+        <div><span class="ic-label">Web UI port</span><input id="s-wport" class="ic-input mono" type="number" min="1" max="65535" aria-label="Web UI port"></div>
       </div>
     </section>
     <section class="sys-section" data-find="lan network remote access phone tablet another pc bind">
@@ -89,10 +87,10 @@
     </section>
     <section class="sys-section" data-find="phone deck port remembered phones forget mobile">
       <div class="ic-label">Phone deck</div>
-      <div class="tab-sub">Phones open the deck on this port, over your Wi-Fi. Turn the deck on at the top of the dashboard. Pick another port if something else uses this one or your firewall only lets one through.</div>
+      <div class="tab-sub">Phones open the deck on this port, over your Wi-Fi. Turn the deck on in Integrations. Pick another port if something else uses this one or your firewall only lets one through.</div>
       <div class="sec-row" style="margin-top:12px">
-        <input id="pd-port" class="ic-input mono" type="number" min="1024" max="65535" aria-label="Phone deck port" style="max-width:140px">
-        <button class="ic-btn ic-btn-primary" onclick="phoneDeckSavePort(this)">Save port</button>
+        <input id="pd-port" class="ic-input mono" type="number" min="1024" max="65535" aria-label="Phone deck port" style="max-width:140px" oninput="syncPhoneDeckPort()">
+        <button class="ic-btn ic-btn-primary" id="pd-port-save" onclick="phoneDeckSavePort(this)">Save port</button>
       </div>
       <div class="ic-label" style="margin-top:16px">Remembered phones</div>
       <div class="tab-sub" id="pd-known-note">These phones get back in without the code. Changing or turning off the dashboard password forgets them all.</div>

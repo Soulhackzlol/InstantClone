@@ -1,6 +1,8 @@
 // ---------------------------------------------------------------- catalog
 
 const CAT_NAV = [['rec', 'Recommended', 'star'], ['alerts', 'Alerts', 'bell'], ['chat', 'Chat', 'bubble'], ['auto', 'Automation', 'bolt'], ['packs', 'Packs', 'layers']];
+// Words people search with that a preset's own text doesn't say.
+const CAT_WORDS = {chats_alerts:'super chat member host raid gift follow sub', chat_vote:'poll', chat_timer:'countdown'};
 const CAT_LABEL = {alerts:'Alerts', chat:'Chat', auto:'Automation', packs:'Packs'};
 // Recommended takes turns between categories, so it never opens on a row
 // of one kind.
@@ -30,7 +32,7 @@ const Catalog = {
   matches(item, category){
     const words = this.words();
     const shown = [item.name, item.description, category];
-    const hay = shown.concat(shown.map(text => tr(text)), item.needs || []).join(' ').toLowerCase();
+    const hay = shown.concat(shown.map(text => tr(text)), item.needs || [], CAT_WORDS[item.id] || '').join(' ').toLowerCase();
     return words.every(w => hay.includes(w));
   },
   // Without a Twitch app in this copy, what needs Twitch isn't a good
@@ -230,7 +232,8 @@ function needsHtml(needs){
     switch (n){
       case 'discord': return c.discord.length ? ['ok', 'Discord'] : ['miss', 'Discord channel', 'You add it right after adding this'];
       case 'twitch': return t.main.login ? ['ok', 'Twitch'] : t.available ? ['miss', 'Twitch', 'Connect it in Connections']
-        : ['miss', 'Twitch (set up first)', 'This copy has no Twitch login app yet: System › Twitch login app'];
+        : ['miss', 'Twitch (set up first)', 'This copy has no Twitch login app yet: System › Twitch & OBS'];
+      case 'chats': return ['kick', 'youtube', 'tiktok'].some(p => Chats.setUp().includes(p)) ? ['ok', 'A chat'] : ['miss', 'Your Kick, YouTube or TikTok chat', 'Add it in Connections, Chats'];
       case 'phone': return c.phone.topic ? ['ok', 'Push alerts'] : ['miss', 'Push alerts', 'Connect it in Connections'];
       case 'web': return ['', 'An address', 'You paste the address it sends to'];
       case 'light': return ['', 'A light on your network', 'You pick it after adding: WiZ, LIFX, Govee, Yeelight, Kasa, Shelly or WLED'];

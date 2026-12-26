@@ -330,13 +330,20 @@ mod tests {
     }
 
     #[test]
-    fn any_window_the_meter_sends_is_safe() {
+    fn a_window_from_the_page_is_kept_between_a_second_and_the_history() {
         let (w, now) = chat_then_burst(1, 3);
-        for window_ms in [0, u64::MAX] {
+        let read = |window_ms| {
             let mut r = rules(RuleKind::Busier, 2.0, "");
             r.window_ms = window_ms;
-            let _ = w.read(&r, now);
-        }
+            w.read(&r, now)
+        };
+        assert_eq!(read(0).messages, 3, "the burst alone");
+        let whole = read(u64::MAX);
+        assert_eq!(whole.messages, 9, "all of it");
+        assert!(
+            !whole.ready && !whole.fires,
+            "nothing older to compare with"
+        );
     }
 
     #[test]

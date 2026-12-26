@@ -600,6 +600,9 @@ pub enum Registration {
     Current,
     /// Registered, but pointing somewhere OBS can't reach us any more.
     Stale,
+    /// OBS updated its service list and dropped our entry, while its profile
+    /// still streams to us.
+    Dropped,
     /// Registered to another InstantClone that is running (its web port,
     /// 0 when unknown).
     OtherInstance(u16),
@@ -612,6 +615,7 @@ impl Registration {
             Registration::NotRegistered => "none",
             Registration::Current => "current",
             Registration::Stale => "stale",
+            Registration::Dropped => "dropped",
             Registration::OtherInstance(_) => "other",
         }
     }
@@ -622,7 +626,11 @@ pub fn registration_of(install: &ObsInstall, web_port: u16, ingest_port: u16) ->
         return Registration::Missing;
     };
     if !entry_exists(&file) {
-        return Registration::NotRegistered;
+        return if dropped_by_obs(&install.config_dir, ingest_port) {
+            Registration::Dropped
+        } else {
+            Registration::NotRegistered
+        };
     }
     if registration_is_current(&file, web_port, ingest_port) {
         return Registration::Current;
@@ -656,9 +664,9 @@ pub fn registration_of(install: &ObsInstall, web_port: u16, ingest_port: u16) ->
 ///
 /// Two rules keep this from being a surprise:
 ///
-/// - Only an entry that is already there. Someone who never pressed Register
-///   has not asked us to write into OBS's `services.json`, and an unregister
-///   removes the entry, so it stays removed.
+/// - Only an entry that is there, or that OBS itself dropped
+///   (`dropped_by_obs`). Someone who never pressed Register has not asked us
+///   to write into OBS's `services.json`, and an unregister stays that way.
 /// - Only while OBS is closed. OBS holds `services.json` in memory and
 ///   rewrites it on exit, so repairing underneath a running OBS is undone a
 ///   moment later and leaves the user worse off than not trying: the button
@@ -686,14 +694,20 @@ fn refresh_install(install: &ObsInstall, web_port: u16, ingest_port: u16) -> Reg
     let Ok(file) = fs::read_to_string(&path) else {
         return RegistrationRefresh::NotNeeded;
     };
+    let running = is_install_running(install);
     // The decision is `refresh_decision`, so what the tests pin is what runs.
-    match refresh_decision(
-        &file,
-        web_port,
-        ingest_port,
-        is_install_running(install),
-        crate::portcheck::port_held_by_other_instance,
-    ) {
+    let verdict = if !entry_exists(&file) && dropped_by_obs(&install.config_dir, ingest_port) {
+        repair_when_closed(running)
+    } else {
+        refresh_decision(
+            &file,
+            web_port,
+            ingest_port,
+            running,
+            crate::portcheck::port_held_by_other_instance,
+        )
+    };
+    match verdict {
         RegistrationRefresh::Repaired => match register_in(&path, web_port, ingest_port) {
             Ok(()) => RegistrationRefresh::Repaired,
             Err(e) => RegistrationRefresh::Failed(e.to_string()),
@@ -773,11 +787,33 @@ fn refresh_decision(
     if let Some(port) = other_instance_port(file, web_port, ingest_port, other_instance_on) {
         return RegistrationRefresh::OtherInstance(port);
     }
-    if obs_running {
-        return RegistrationRefresh::Deferred;
-    }
-    RegistrationRefresh::Repaired
+    repair_when_closed(obs_running)
 }
+
+/// OBS writes its list back when it quits, so a repair waits for that.
+fn repair_when_closed(obs_running: bool) -> RegistrationRefresh {
+    if obs_running {
+        RegistrationRefresh::Deferred
+    } else {
+        RegistrationRefresh::Repaired
+    }
+}
+
+/// Whether OBS lost our entry on its own. It downloads a new service list
+/// now and then and replaces the whole file, our entry with it. The profile
+/// still streams here, and nobody pressed Unregister. Asked only about a
+/// list without our entry.
+fn dropped_by_obs(config_dir: &Path, ingest_port: u16) -> bool {
+    let unregistered = services_json_in(config_dir).with_extension(UNREGISTERED_EXT);
+    !unregistered.exists()
+        && active_service_json(config_dir).is_some_and(|service| {
+            streams_to_instantclone(&service) && service.contains(&format!(":{ingest_port}/live"))
+        })
+}
+
+/// Left next to services.json by Unregister and removed by Register, so an
+/// entry the streamer took out isn't mistaken for one OBS dropped.
+const UNREGISTERED_EXT: &str = "json.instantclone-off";
 
 /// The dashboard port of the other running InstantClone our entry points at,
 /// if it points at one. An entry naming our own ports is ours (stale or not);
@@ -961,7 +997,10 @@ pub fn register_in(path: &Path, web_port: u16, ingest_port: u16) -> io::Result<(
     let bak = path.with_extension("json.instantclone.bak");
     write_or_friendly(&bak, &original)?;
     write_or_friendly(path, &patched)?;
-    Ok(())
+    match fs::remove_file(path.with_extension(UNREGISTERED_EXT)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// `register_in`'s whole edit of services.json, without the disk. Pure so the
@@ -996,6 +1035,7 @@ fn with_entry_registered(original: &str, web_port: u16, ingest_port: u16) -> io:
 /// file is present but in an unexpected shape we can't safely edit.
 pub fn unregister_in(path: &Path) -> io::Result<()> {
     let original = fs::read_to_string(path)?;
+    write_or_friendly(&path.with_extension(UNREGISTERED_EXT), "")?;
     if !entry_exists(&original) {
         return Ok(()); // nothing to do
     }
@@ -1806,17 +1846,14 @@ pub fn restore_service_in(config_dir: &Path) -> io::Result<usize> {
 
 /// Whether the OBS in `config_dir` streams to InstantClone right now.
 pub fn service_selected_in(config_dir: &Path) -> bool {
-    active_profile_dir_in(config_dir)
-        .and_then(|profile| {
-            fs::read_to_string(
-                config_dir
-                    .join(PROFILES_DIR_REL)
-                    .join(profile)
-                    .join("service.json"),
-            )
-            .ok()
-        })
-        .is_some_and(|s| streams_to_instantclone(&s))
+    active_service_json(config_dir).is_some_and(|s| streams_to_instantclone(&s))
+}
+
+/// The active profile's stream settings, as OBS saved them.
+fn active_service_json(config_dir: &Path) -> Option<String> {
+    let profile = active_profile_dir_in(config_dir)?;
+    let folder = config_dir.join(PROFILES_DIR_REL).join(profile);
+    fs::read_to_string(folder.join("service.json")).ok()
 }
 
 // ── Phase C v2: launch OBS with --config-url ────────────────────────
@@ -3441,6 +3478,45 @@ mod tests {
             v.path("settings.key").and_then(crate::json::Value::as_str),
             Some("my key")
         );
+    }
+
+    /// OBS replaces its whole service list when it downloads a new one. The
+    /// streamer's OBS still streams here, so our entry goes back; one they
+    /// unregistered, or a profile on another copy's port, stays as it is.
+    #[test]
+    fn an_entry_obs_dropped_goes_back_and_an_unregistered_one_does_not() {
+        let dir = obs_with_profile("dropped", None);
+        let list = services_json_in(&dir.0);
+        let fresh = r#"{"services":[{"name":"Twitch","servers":[]}]}"#;
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(&list, fresh).unwrap();
+        let install = ObsInstall {
+            config_dir: dir.0.clone(),
+            root: None,
+            portable: true,
+        };
+        let state = |ingest_port| registration_of(&install, 7799, ingest_port);
+        assert_eq!(state(1935), Registration::NotRegistered, "never registered");
+
+        register_in(&list, 7799, 1935).unwrap();
+        assert!(select_service_in(&dir.0, 1935, "main").unwrap());
+        assert_eq!(state(1935), Registration::Current);
+
+        std::fs::write(&list, fresh).unwrap();
+        assert_eq!(state(1935), Registration::Dropped);
+        assert_eq!(
+            state(1936),
+            Registration::NotRegistered,
+            "another copy's port"
+        );
+        assert_eq!(repair_when_closed(true), RegistrationRefresh::Deferred);
+        assert_eq!(repair_when_closed(false), RegistrationRefresh::Repaired);
+        register_in(&list, 7799, 1935).unwrap();
+        assert_eq!(state(1935), Registration::Current);
+
+        unregister_in(&list).unwrap();
+        assert!(service_selected_in(&dir.0), "the profile is still on it");
+        assert_eq!(state(1935), Registration::NotRegistered);
     }
 
     #[test]

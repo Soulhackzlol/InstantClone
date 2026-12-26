@@ -147,15 +147,6 @@ function showGhost(spot) {
   Object.assign(ghost.style, { left: `${p.left}px`, top: `${p.top}px`, width: `${p.width}px`, height: `${p.height}px` });
 }
 
-/** The cell under a point on the canvas. */
-function cellAt(clientX, clientY) {
-  const box = $('canvas').getBoundingClientRect();
-  return {
-    x: Math.floor((clientX - box.left) / (cellW + GAP)),
-    y: Math.floor((clientY - box.top) / (cellH + GAP)),
-  };
-}
-
 function editPointerDown(e, el) {
   if (!el) {
     if (S.sel) {
@@ -165,7 +156,8 @@ function editPointerDown(e, el) {
     return;
   }
   const t = findTile(el.dataset.id);
-  if (!t) return;
+  // One finger moves one tile: a second one down is ignored.
+  if (!t || !e.isPrimary) return;
   e.preventDefault();
   const sizing = !!e.target.closest('.rs');
   const start = { x: e.clientX, y: e.clientY };
@@ -173,6 +165,7 @@ function editPointerDown(e, el) {
   const grab = { x: e.clientX - box.left, y: e.clientY - box.top };
   let active = false, spot = null, overTab = -1;
   const move = ev => {
+    if (!ev.isPrimary) return;
     const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
     if (!active) {
       if (Math.hypot(dx, dy) < DRAG_SLOP) return;
@@ -195,7 +188,8 @@ function editPointerDown(e, el) {
     // Over a tab, the deck stays as it was: the tile leaves it on drop.
     previewDrop(t, tab >= 0 ? null : spot, sizing);
   };
-  const up = () => {
+  const up = ev => {
+    if (!ev.isPrimary) return;
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);

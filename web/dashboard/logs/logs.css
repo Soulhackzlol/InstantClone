@@ -6,7 +6,8 @@
 .logs{--log-tw:8.5ch;background:#050608;border:1px solid var(--line);border-radius:12px;padding:6px;
   font-family:var(--mono);font-size:12px;color:var(--fg-2);line-height:1.55;margin:0;
   height:clamp(420px,calc(100vh - 330px),900px);overflow-y:auto;
-  scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+  scrollbar-width:thin;scrollbar-color:var(--line-2) transparent;
+  overflow-anchor:none}   /* changeLogTop keeps the place */
 /* Beside a phone's width the pane card is fitted to the window and scrolls
    on its own, and every tab gets all of it: switching tabs, or folding the
    delay panel, never moves the card's bottom edge. The Logs tab fills it:
@@ -24,8 +25,8 @@
 }
 .logs[hidden]{display:none}
 .log-row{position:relative;display:grid;grid-template-columns:var(--log-tw) 104px minmax(0,1fr);gap:12px;align-items:baseline;
-  padding:3px 10px 3px 14px;border-radius:7px;transition:background .15s var(--ease-out)}
-.log-row[hidden]{display:none}
+  padding:3px 10px 3px 14px;border-radius:7px;transition:background .15s var(--ease-out);
+  contain:layout style}
 .log-row:hover{background:rgba(255,255,255,.035)}
 .log-row{cursor:copy}
 .log-row.copied{animation:logCopied .9s var(--ease-out)}
@@ -82,7 +83,7 @@
   animation:softRise .2s var(--ease-out)}
 .logs-nomatch[hidden]{display:none}
 .logs-latest{position:absolute;left:50%;bottom:14px;translate:-50% 0;appearance:none;border:1px solid var(--line-2);border-radius:999px;
-  padding:7px 14px;background:color-mix(in oklch,var(--surface-3) 88%,transparent);backdrop-filter:blur(10px);
+  padding:7px 14px;background:color-mix(in oklab,var(--surface-3) 88%,transparent);backdrop-filter:blur(10px);
   color:var(--fg);font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;
   box-shadow:0 8px 24px rgba(0,0,0,.45);animation:softRise .2s var(--ease-out);transition:transform .15s var(--ease-out)}
 .logs-latest:hover{border-color:color-mix(in oklch,var(--accent) 50%,var(--line-2))}

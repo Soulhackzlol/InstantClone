@@ -242,3 +242,147 @@ test('a Shape and a picture take corners, a ring and a shadow', () => {
   const plain = overlayWith(IC.defaultWidget('Shape', 'w2'));
   assert.doesNotMatch(plain, /#w2\{border-radius|border:\d/);
 });
+
+const chatDoc = () => ({ ...IC.defaultDoc('Chat'), widgets: ['Chat', 'ChatFeature', 'Vote'].map((kind, i) => IC.defaultWidget(kind, `w${i + 1}`)) });
+const chatRulesOf = html => JSON.parse(/ data-chat="([^"]*)"/.exec(html)[1].replace(/&quot;/g, '"'));
+
+test('a chat layer waits for mods only when asked, and takes deleted lines down', () => {
+  const plain = chatRulesOf(IC.bake(chatDoc()));
+  assert.equal(plain.shield, 0);
+  assert.equal(plain.deleted, 'vanish');
+  const doc = chatDoc();
+  Object.assign(doc.widgets[0], { shield: true, shield_secs: 99, deleted: 'nonsense' });
+  const odd = chatRulesOf(IC.bake(doc));
+  assert.equal(odd.shield, 30);
+  assert.equal(odd.deleted, 'vanish');
+});
+
+test('a chat layer leaves out bots, commands and the platforms unticked', () => {
+  const doc = chatDoc();
+  doc.widgets[0].no_kick = true;
+  const rules = chatRulesOf(IC.bake(doc));
+  assert.deepEqual(rules.skip, ['kick']);
+  assert.equal(rules.cmds, false);
+  assert.equal(rules.bots, false);
+});
+
+test('only an overlay with chat layers carries the mark that gets it a chat key', () => {
+  assert.ok(IC.bake(chatDoc()).includes(' data-chat="'));
+  assert.ok(!IC.bake(IC.defaultDoc('Plain')).includes(' data-chat="'));
+});
+
+test('an overlay on stream asks for its new look without the chat key', () => {
+  assert.ok(scriptOf(IC.bake(chatDoc())).includes('?look=1'));
+});
+
+// ---- every control in the Studio does something ----
+// What a setting changes is asked of the page the overlay bakes, so a
+// control can't be offered for a layer that ignores it.
+/** A plain copy, so deepEqual doesn't trip on the page's own Object. */
+const plain = value => JSON.parse(JSON.stringify(value));
+/** A layer of `kind`, set up by `change`, baked: its page's CSS and body. */
+function bakedLayer(kind, change) {
+  const w = IC.defaultWidget(kind, 'w1');
+  w.states = {};
+  if (change) change(w);
+  const html = IC.bake({ name: 'x', widgets: [w] });
+  return cssOf(html) + /<body[^]*?<script>/.exec(html)[0];
+}
+
+test('a layer offers the sizes it is drawn by, and no others', () => {
+  for (const { key } of IC.KINDS) {
+    const w = IC.defaultWidget(key, 'w1');
+    const base = bakedLayer(key);
+    const wide = bakedLayer(key, l => { l.size = { w: w.size.w + 90, h: w.size.h }; }) !== base;
+    const tall = bakedLayer(key, l => { l.size = { w: w.size.w, h: w.size.h + 90 }; }) !== base;
+    const drawnBy = wide && tall ? 'box' : '';
+    const sizing = IC.sizing(w);
+    if (sizing === 'box' || drawnBy) assert.equal(sizing, drawnBy, key);
+    else assert.equal(sizing !== '', wide || tall, key);
+  }
+});
+
+test("a state's own place wins over the layer's", () => {
+  const html = IC.bake({ name: 'x', widgets: [Object.assign(IC.defaultWidget('Text', 'w1'),
+    { states: { active: { offset: { x: 700, y: 400 } } } })] });
+  // (An inline place would beat any rule in the stylesheet.)
+  assert.doesNotMatch(/<div class="icw"[^>]*>/.exec(html)[0], /left:|top:|position:/);
+  const css = cssOf(html);
+  const base = css.indexOf('#w1{position:fixed;top:62px;left:96px;}');
+  const own = css.indexOf('top:400px;left:700px;');
+  assert.ok(base >= 0 && own > base, css);
+});
+
+test('a full-screen layer stays on the whole screen', () => {
+  for (const { key } of IC.KINDS.filter(k => k.full)) {
+    assert.equal(bakedLayer(key, w => { w.offset = { x: 5, y: 5 }; w.states = { active: { offset: { x: 700, y: 400 } } }; }),
+      bakedLayer(key, w => { w.states = { active: {} }; }), key);
+  }
+});
+
+test('an animation has an intensity when it changes something', () => {
+  for (const anim of IC.ANIMS) {
+    // The frames it moves through, whatever they are named.
+    const frames = amount => {
+      const css = bakedLayer('Text', w => { w.always = true; w.base.anim = { style: anim.key, duration_ms: 400, amount }; });
+      const name = (/;animation:(\S+) /.exec(css) || [])[1];
+      return name && css.split('@keyframes ' + name + '{')[1].split('}}')[0];
+    };
+    assert.equal(frames(1) !== frames(2), !anim.plain, anim.key);
+  }
+});
+
+test('a pulse on a layer that slides in adds to the slide', () => {
+  const css = bakedLayer('Text', w => {
+    w.states = { active: { anims: [{ style: 'slide-up', duration_ms: 400 }, { style: 'pulse', duration_ms: 1600, delay_ms: 400 }] } };
+  });
+  assert.match(css, /ic-slide-up [^;]* both,ic-pulse [^;]* infinite forwards;animation-composition:replace,add;/);
+});
+
+test('letter spacing reaches a clock and a readout', () => {
+  for (const kind of ['DelayReadout', 'Timer', 'SessionElapsed', 'Text']) {
+    const css = bakedLayer(kind, w => { w.letter_spacing = 7; });
+    assert.ok(css.lastIndexOf('#w1 .v{letter-spacing:7px}') > css.lastIndexOf('letter-spacing:-'), kind);
+  }
+});
+
+test("a cut counter's words go around its number", () => {
+  const tpl = text => /data-tpl="([^"]*)"/.exec(bakedLayer('CutCounter', w => { w.base.text = text; }))[1];
+  assert.equal(tpl(null), '{n}');
+  assert.equal(tpl('{n} cuts'), '{n} cuts');
+  assert.equal(tpl('Cuts:'), 'Cuts: {n}');
+});
+
+/** What a state's rule says, for a layer whose looks `states` holds. */
+const ruleIn = (w, state) => cssOf(IC.bake({ name: 'x', widgets: [w] })).split('}')
+  .filter(rule => rule.includes('body[data-state="' + state + '"] #w1') || rule.includes('body[data-state] #w1')).map(rule => rule.split('{')[1]).join();
+
+test('a look copied to every state is the same in all of them', () => {
+  const w = IC.defaultWidget('Text', 'w1');
+  w.states = {
+    idle: { visible: false, color: '#111111' }, preparing: { grad: '#ff0000', glow: 9 },
+    active: { color: '#12ab34', glow: 20, grad: '#aa00ff', grad_anim: 'flow', opacity: 0.5, hide_after_ms: 3000, exit: 'pop', offset: { x: 1, y: 2 } },
+  };
+  IC.copyLook(w, 'active');
+  assert.equal(w.states.idle.visible, false);
+  const look = ({ visible, anims, ...rest }) => rest;
+  for (const st of IC.STATES) assert.deepEqual(plain(look(w.states[st.key])), plain(look(w.states.active)), st.key);
+  // It comes in there as it does here, where it had no animation of its own.
+  assert.deepEqual(plain(w.states.ready.anims), [plain(w.base.anim)]);
+});
+
+test('a shared look taken apart is the same until a state changes it', () => {
+  const w = IC.defaultWidget('Goal', 'w1');
+  const before = IC.STATES.map(st => ruleIn(w, st.key).replace(/ic-glow-\w+/g, 'glow'));
+  IC.ownLooks(w);
+  assert.deepEqual(IC.STATES.map(st => ruleIn(w, st.key).replace(/ic-glow-\w+/g, 'glow')), before);
+  // One state can be without what they shared.
+  delete w.states.active.grad;
+  assert.ok(!ruleIn(w, 'active').includes('gradient'));
+  assert.ok(ruleIn(w, 'ready').includes('gradient'));
+});
+
+test('a session timer counts from when the stream began', () => {
+  const js = scriptOf(IC.bake({ name: 'x', widgets: [IC.defaultWidget('SessionElapsed', 'w1')] }));
+  assert.match(js, /sessionStart=s\.ingest_alive\?\(s\.live_since_ms\|\|sessionStart\|\|Date\.now\(\)\):0/);
+});

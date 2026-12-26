@@ -8,7 +8,7 @@
 //! own with a growing backoff, answers PINGs, and paces sends under
 //! Twitch's limit so a busy integration never gets the account muted.
 
-use crate::integrations::chat_log::{push_emote, Emote};
+use crate::integrations::chat_log::{push_emote, Emote, Removed};
 use crate::sync::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -32,6 +32,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(360);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatMessage {
     pub id: String,
+    /// The platform's id for who sent it, empty where it gives none.
+    pub user_id: String,
     pub user_login: String,
     pub display_name: String,
     pub text: String,
@@ -47,6 +49,56 @@ pub struct ChatMessage {
     /// Whose 7TV, BetterTTV and FrankerFaceZ emotes it may use:
     /// `twitch:<channel id>` or `kick:<user id>`, empty elsewhere.
     pub room: String,
+    /// The colour they gave their name, as the platform says it; empty
+    /// where it has none.
+    pub color: String,
+    /// The name of who this message answers, empty when nobody.
+    pub reply_to: String,
+    /// The first message this viewer ever sent here, where the platform
+    /// says so.
+    pub is_first: bool,
+    /// Sent by a bot, where the platform says so.
+    pub is_bot: bool,
+    /// What came with the message, if it is more than talk.
+    pub event: Option<ChatEvent>,
+}
+
+/// Something a viewer did that chat shows: a sub, a gift, money, a raid,
+/// a channel points reward or a follow. Chat overlays draw these.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatEvent {
+    /// `subev`, `gift`, `paid`, `raid`, `points` or `follow`.
+    pub kind: &'static str,
+    /// Months, gifts or people, as the kind counts them; 0 when unknown.
+    pub count: u64,
+    /// Money as the platform writes it (`5,00 €`, `100 bits`).
+    pub amount: String,
+    /// The gift's or the reward's name.
+    pub what: String,
+}
+
+/// What a chat tells the engine: a message, something that happened without
+/// being one (a raid, a gift: only chat overlays show it), or that a
+/// moderator took some down.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatNews {
+    Said(ChatMessage),
+    Happened(ChatMessage),
+    Removed(Removed),
+}
+
+/// Longest a chat waits to hand over a removal when the engine is behind:
+/// a lost one would leave a banned message on screen.
+const REMOVAL_WAIT: Duration = Duration::from_secs(2);
+
+/// Hand the engine a chat's news. A full queue drops a message (a stalled
+/// engine must not stall chat), and holds a removal for a moment.
+pub(crate) async fn tell<T>(out: &mpsc::Sender<T>, news: T, is_removal: bool) {
+    if is_removal {
+        let _ = tokio::time::timeout(REMOVAL_WAIT, out.send(news)).await;
+    } else {
+        let _ = out.try_send(news);
+    }
 }
 
 /// A line to post, optionally as a reply. `delivery` hears what became of
@@ -54,6 +106,8 @@ pub struct ChatMessage {
 /// one (a NOTICE: slow mode, a duplicate, a ban...).
 pub struct Outgoing {
     pub text: String,
+    /// The channel to post in; `None` for the logged-in one.
+    pub channel: Option<String>,
     pub reply_to: Option<String>,
     pub delivery: Option<std::sync::mpsc::SyncSender<Delivery>>,
 }
@@ -94,7 +148,7 @@ pub struct Login {
 /// `incoming` is `None` for a send-only (bot) connection.
 pub async fn run(
     login: Login,
-    incoming: Option<mpsc::Sender<ChatMessage>>,
+    incoming: Option<mpsc::Sender<ChatNews>>,
     mut outgoing: mpsc::Receiver<Outgoing>,
     state: Arc<Mutex<ChatState>>,
     mut stop: watch::Receiver<bool>,
@@ -146,7 +200,7 @@ enum SessionEnd {
 
 async fn session(
     login: &Login,
-    incoming: Option<&mpsc::Sender<ChatMessage>>,
+    incoming: Option<&mpsc::Sender<ChatNews>>,
     outgoing: &mut mpsc::Receiver<Outgoing>,
     state: &Arc<Mutex<ChatState>>,
     stop: &mut watch::Receiver<bool>,
@@ -202,20 +256,18 @@ async fn session(
                             }
                         }
                     }
-                    "PRIVMSG" => {
-                        if let (Some(tx), Some(chat)) = (incoming, chat_message(&msg)) {
-                            // A full queue drops the message: chat keeps
-                            // moving and a stalled engine must not stall it.
-                            let _ = tx.try_send(chat);
+                    _ => {
+                        if let (Some(tx), Some(news)) = (incoming, chat_news(&msg)) {
+                            let is_removal = matches!(news, ChatNews::Removed(_));
+                            tell(tx, news, is_removal).await;
                         }
                     }
-                    _ => {}
                 }
             }
             out = outgoing.recv() => {
                 let Some(out) = out else { return Ok(()) };
                 pace(sent).await;
-                let line = privmsg_line(&channel, &out);
+                let line = privmsg_line(out.channel.as_deref().unwrap_or(&channel), &out);
                 writer.write_all(line.as_bytes()).await.map_err(io)?;
                 if let Some(delivery) = out.delivery {
                     let _ = delivery.try_send(Delivery::Written);
@@ -351,10 +403,68 @@ fn unescape_tag(v: &str) -> String {
     out
 }
 
-pub(crate) fn chat_message(line: &Line) -> Option<ChatMessage> {
+/// What a line says about the chat, if anything: a message, one deleted
+/// (CLEARMSG), or a viewer's or everyone's cleared (CLEARCHAT).
+pub(crate) fn chat_news(line: &Line) -> Option<ChatNews> {
+    let removed = match line.command {
+        "PRIVMSG" => return chat_message(line).map(ChatNews::Said),
+        "USERNOTICE" => return notice(line).map(ChatNews::Happened),
+        "CLEARMSG" => Removed::Message(line.tag("target-msg-id").to_string()),
+        "CLEARCHAT" if line.trailing.is_empty() => Removed::Everything,
+        "CLEARCHAT" => Removed::From {
+            id: line.tag("target-user-id").to_string(),
+            login: line.trailing.to_string(),
+        },
+        _ => return None,
+    };
+    Some(ChatNews::Removed(removed))
+}
+
+fn chat_message(line: &Line) -> Option<ChatMessage> {
     if line.trailing.is_empty() {
         return None;
     }
+    Some(ChatMessage {
+        event: match (line.tag("bits"), line.tag("custom-reward-id")) {
+            ("", "") => None,
+            ("", _) => Some(ChatEvent {
+                kind: "points",
+                ..ChatEvent::default()
+            }),
+            (bits, _) => Some(ChatEvent {
+                kind: "paid",
+                amount: format!("{bits} bits"),
+                ..ChatEvent::default()
+            }),
+        },
+        ..spoken(line, line.nick)
+    })
+}
+
+/// A sub, a gift or a raid, with the words its viewer added to it.
+fn notice(line: &Line) -> Option<ChatMessage> {
+    let number = |tag: &str| line.tag(tag).parse::<u64>().unwrap_or(0);
+    let (kind, count) = match line.tag("msg-id") {
+        "sub" | "resub" => ("subev", number("msg-param-cumulative-months")),
+        "giftpaidupgrade" | "anongiftpaidupgrade" | "primepaidupgrade" => ("subev", 0),
+        // Each gift of a batch is told again on its own: the batch is enough.
+        "subgift" if line.tag("msg-param-community-gift-id").is_empty() => ("gift", 1),
+        "submysterygift" => ("gift", number("msg-param-mass-gift-count").max(1)),
+        "raid" => ("raid", number("msg-param-viewerCount")),
+        _ => return None,
+    };
+    Some(ChatMessage {
+        event: Some(ChatEvent {
+            kind,
+            count,
+            ..ChatEvent::default()
+        }),
+        ..spoken(line, line.tag("login"))
+    })
+}
+
+/// Who a line is from and what it says, from its tags.
+fn spoken(line: &Line, login: &str) -> ChatMessage {
     let badges = line.tag("badges");
     let has_badge = |name: &str| badges.split(',').any(|b| b.split('/').next() == Some(name));
     let display = line.tag("display-name");
@@ -364,11 +474,12 @@ pub(crate) fn chat_message(line: &Line) -> Option<ChatMessage> {
         .strip_prefix("\u{1}ACTION ")
         .map(|t| t.trim_end_matches('\u{1}'))
         .unwrap_or(line.trailing);
-    Some(ChatMessage {
+    ChatMessage {
         id: line.tag("id").to_string(),
-        user_login: line.nick.to_string(),
+        user_id: line.tag("user-id").to_string(),
+        user_login: login.to_string(),
         display_name: if display.is_empty() {
-            line.nick.to_string()
+            login.to_string()
         } else {
             display.to_string()
         },
@@ -396,7 +507,12 @@ pub(crate) fn chat_message(line: &Line) -> Option<ChatMessage> {
                 format!("twitch:{room}")
             }
         },
-    })
+        color: line.tag("color").to_string(),
+        reply_to: line.tag("reply-parent-display-name").to_string(),
+        is_first: line.tag("first-msg") == "1",
+        is_bot: has_badge("bot-badge"),
+        event: None,
+    }
 }
 
 /// The `emotes` tag (`25:0-4,6-10/1902:12-16`: an emote's id, then where
@@ -501,6 +617,31 @@ mod tests {
         }
     }
 
+    /// A deleted message, a timeout and /clear, as Twitch sends them.
+    #[test]
+    fn removals_say_what_was_taken_down() {
+        let removed = |raw: &str| match chat_news(&parse_line(raw)) {
+            Some(ChatNews::Removed(what)) => what,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            removed("@login=foo;room-id=;target-msg-id=94e6c7ff-bf98-4faa-af5d-7ad633a158a9;tmi-sent-ts=1642720582342 :tmi.twitch.tv CLEARMSG #texaz :what a great day"),
+            Removed::Message("94e6c7ff-bf98-4faa-af5d-7ad633a158a9".into())
+        );
+        assert_eq!(
+            removed("@ban-duration=350;room-id=12345678;target-user-id=87654321;tmi-sent-ts=1642719320727 :tmi.twitch.tv CLEARCHAT #texaz :ronni"),
+            Removed::From {
+                id: "87654321".into(),
+                login: "ronni".into()
+            }
+        );
+        assert_eq!(
+            removed("@room-id=12345678;tmi-sent-ts=1642715695392 :tmi.twitch.tv CLEARCHAT #texaz"),
+            Removed::Everything
+        );
+        assert_eq!(chat_news(&parse_line("PING :tmi.twitch.tv")), None);
+    }
+
     #[test]
     fn twitch_answers_say_whether_a_message_was_posted() {
         let posted = parse_line("@badges=;mod=0 :tmi.twitch.tv USERSTATE #texaz");
@@ -520,6 +661,7 @@ mod tests {
     fn outgoing_lines_are_single_line_and_reply_safely() {
         let out = Outgoing {
             text: "hi\r\nPRIVMSG #x :spam".into(),
+            channel: None,
             reply_to: Some("abc-123".into()),
             delivery: None,
         };
@@ -529,6 +671,7 @@ mod tests {
         );
         let hostile = Outgoing {
             text: "x".into(),
+            channel: None,
             reply_to: Some("1; evil".into()),
             delivery: None,
         };
@@ -550,5 +693,62 @@ mod tests {
         let mut old: VecDeque<Instant> = std::iter::repeat_n(long_ago, SEND_LIMIT).collect();
         let next = tokio::time::timeout(Duration::from_millis(50), pace(&mut old)).await;
         assert!(next.is_ok(), "a full but expired window frees up");
+    }
+
+    /// Subs, gifts, raids and bits, with a gift bomb told once.
+    #[test]
+    fn notices_and_bits_become_events() {
+        let read = |line: &str| match chat_news(&parse_line(line)) {
+            Some(ChatNews::Happened(msg) | ChatNews::Said(msg)) => {
+                let event = msg.event.unwrap();
+                (
+                    event.kind,
+                    event.count,
+                    event.amount,
+                    msg.display_name,
+                    msg.text,
+                )
+            }
+            other => panic!("{line}: {other:?}"),
+        };
+        let was = |kind, count, amount: &str, user: &str, text: &str| {
+            (
+                kind,
+                count,
+                amount.to_string(),
+                user.to_string(),
+                text.to_string(),
+            )
+        };
+        assert_eq!(
+            read("@display-name=Ana;login=ana;msg-id=resub;msg-param-cumulative-months=6 :tmi.twitch.tv USERNOTICE #me :hi all"),
+            was("subev", 6, "", "Ana", "hi all")
+        );
+        assert_eq!(
+            read("@display-name=;login=bo;msg-id=submysterygift;msg-param-mass-gift-count=5 :tmi.twitch.tv USERNOTICE #me"),
+            was("gift", 5, "", "bo", "")
+        );
+        assert_eq!(
+            read("@display-name=Cy;login=cy;msg-id=raid;msg-param-viewerCount=42 :tmi.twitch.tv USERNOTICE #me"),
+            was("raid", 42, "", "Cy", "")
+        );
+        assert_eq!(
+            read("@display-name=Di;bits=100 :di!di@di.tmi.twitch.tv PRIVMSG #me :Cheer100 gg"),
+            was("paid", 0, "100 bits", "Di", "Cheer100 gg")
+        );
+        assert_eq!(
+            read(
+                "@display-name=Di;custom-reward-id=ab-1 :di!di@di.tmi.twitch.tv PRIVMSG #me :water"
+            )
+            .0,
+            "points"
+        );
+        for quiet in [
+            "@login=bo;msg-id=subgift;msg-param-community-gift-id=9 :tmi.twitch.tv USERNOTICE #me",
+            "@login=bo;msg-id=sharedchatnotice :tmi.twitch.tv USERNOTICE #me",
+            "@login=bo;msg-id=unraid :tmi.twitch.tv USERNOTICE #me",
+        ] {
+            assert_eq!(chat_news(&parse_line(quiet)), None, "{quiet}");
+        }
     }
 }

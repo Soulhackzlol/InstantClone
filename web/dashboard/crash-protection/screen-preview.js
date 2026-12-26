@@ -26,7 +26,9 @@ function screenFetch(url){
 // newer one replaced (crash or transition).
 function screenPreview({frame, video, slot}){
   frame = $(frame); video = $(video);
-  let generation = 0, videoUrl = '', isSeen = true;
+  // `drawn`: what the video in it was made of. Each one is a whole loop to
+  // encode, so coming back to the page plays the one that is there.
+  let generation = 0, videoUrl = '', drawn = '', isSeen = true;
   const play = () => {
     if (video.src && isSeen && !screenStill) video.play().catch(() => {});
     else video.pause();
@@ -39,9 +41,17 @@ function screenPreview({frame, video, slot}){
     // `params` are crash_protection.* fields; `shape` horizontal or vertical.
     refresh(params, shape){
       frame.classList.toggle('vertical', shape === 'vertical');
+      const url = screenPreviewUrl({...params, orientation: shape, format: 'mp4', slot});
+      if (url === drawn){ play(); return; }
+      drawn = url;
+      // Opening the page: a still shows at once, and the video behind it is
+      // made on one core, so nothing stutters. An edit waits on its video,
+      // so that one is made as fast as it can be.
+      const isFirst = !videoUrl;
+      if (isFirst) video.poster = screenPreviewUrl({...params, orientation: shape, phase: '0'});
       // A video that lands after a newer one is dropped.
       const mine = ++generation;
-      screenFetch(screenPreviewUrl({...params, orientation: shape, format: 'mp4', slot}))
+      screenFetch(isFirst ? url + '&calm=yes' : url)
         .then(blob => {
           if (mine !== generation) return;
           URL.revokeObjectURL(videoUrl);
@@ -49,7 +59,7 @@ function screenPreview({frame, video, slot}){
           video.src = videoUrl;
           play();
         })
-        .catch(() => {});
+        .catch(() => { if (mine === generation) drawn = ''; });
     },
     pause(){ video.pause(); },
   };
@@ -167,7 +177,7 @@ function screenOpenFull(params, shape){
   video.hidden = true;
   wait.hidden = false;
   wait.textContent = 'Drawing it at full size…';
-  $('screen-full').hidden = false;
+  showDialog($('screen-full'));
   $('screen-full-close').focus();
   screenFetch(screenPreviewUrl({...params, orientation: shape, size: 'full', format: 'mp4', slot: 'full'}))
     .then(blob => {
@@ -183,7 +193,7 @@ function screenOpenFull(params, shape){
 }
 function screenCloseFull(){
   ++screenFullGeneration;
-  $('screen-full').hidden = true;
+  hideDialog($('screen-full'));
   const video = $('screen-full-video');
   video.pause();
   video.removeAttribute('src');

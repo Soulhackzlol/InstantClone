@@ -6,8 +6,8 @@
 
 use super::net::{self, Request};
 use super::{Sink, Stop};
-use crate::integrations::chat_log::{push_emote, Emote};
-use crate::integrations::twitch::irc::ChatMessage;
+use crate::integrations::chat_log::{push_emote, Emote, Removed};
+use crate::integrations::twitch::irc::{ChatEvent, ChatMessage};
 use crate::integrations::ws;
 use crate::json::{self, Value};
 use std::time::Duration;
@@ -157,11 +157,98 @@ async fn listen(
                 let data = v.str_or("data", "");
                 if let Some(mut msg) = json::parse(data).ok().as_ref().and_then(chat_message) {
                     msg.room = room.to_string();
-                    sink.heard(msg);
+                    sink.heard(msg).await;
                 }
             }
-            _ => {}
+            event => {
+                let data = v.str_or("data", "");
+                if let Some(what) = removal(event, data) {
+                    sink.removed(what).await;
+                } else if let Some(msg) = happened(event, data) {
+                    sink.happened(msg).await;
+                }
+            }
         }
+    }
+}
+
+/// What a moderator took down, if the event says so. Kick documents none
+/// of these: the shapes are the ones other chat apps read.
+fn removal(event: &str, data: &str) -> Option<Removed> {
+    let data = || json::parse(data).ok();
+    match event {
+        "App\\Events\\MessageDeletedEvent" => {
+            // The outer id is the event's own.
+            let d = data()?;
+            let id = d.path("message.id").and_then(Value::as_str)?;
+            Some(Removed::Message(id.to_string()))
+        }
+        "App\\Events\\UserBannedEvent" => {
+            let data = data()?;
+            let user = data.get("user")?;
+            Some(Removed::From {
+                id: user_id(user),
+                login: slug_of(user.str_or("username", "")),
+            })
+        }
+        "App\\Events\\ChatroomClearEvent" => Some(Removed::Everything),
+        _ => None,
+    }
+}
+
+/// A sub, gifted subs, a host (Kick's raid) or a redeemed reward. Shapes
+/// from other chat apps too. Some of these come without the `App\Events\`
+/// in front.
+fn happened(event: &str, data: &str) -> Option<ChatMessage> {
+    let (who, kind) = match event.rsplit('\\').next()? {
+        "SubscriptionEvent" => ("username", "subev"),
+        "GiftedSubscriptionsEvent" => ("gifter_username", "gift"),
+        "StreamHostEvent" => ("host_username", "raid"),
+        "RewardRedeemedEvent" => ("username", "points"),
+        _ => return None,
+    };
+    let d = json::parse(data).ok()?;
+    let name = match d.str_or(who, "") {
+        "" if kind == "gift" => "Anonymous",
+        "" => return None,
+        name => name,
+    };
+    let count = match kind {
+        "subev" => d.u64_or("months", 0),
+        "raid" => d.u64_or("number_viewers", 0),
+        "gift" => d
+            .get("gifted_usernames")
+            .and_then(Value::as_array)
+            .map_or(1, |all| all.len() as u64),
+        _ => 0,
+    };
+    let (text, emotes) = emotes_as_names(d.str_or("user_input", ""));
+    Some(ChatMessage {
+        user_login: slug_of(name),
+        display_name: name.to_string(),
+        text,
+        emotes,
+        event: Some(ChatEvent {
+            kind,
+            count,
+            what: d.str_or("reward_title", "").to_string(),
+            ..ChatEvent::default()
+        }),
+        ..ChatMessage::default()
+    })
+}
+
+/// A Kick name as its address has it, which is what a message calls its
+/// sender's login: Jolly_Potty is jolly-potty.
+fn slug_of(name: &str) -> String {
+    name.to_lowercase().replace('_', "-")
+}
+
+/// Kick's id for a user, a number, as text; empty when it isn't there.
+fn user_id(user: &Value) -> String {
+    match user.u64_or("id", 0) {
+        0 => String::new(),
+        id => id.to_string(),
     }
 }
 
@@ -185,6 +272,7 @@ fn chat_message(d: &Value) -> Option<ChatMessage> {
     let name = sender.str_or("username", "");
     Some(ChatMessage {
         id: d.str_or("id", "").to_string(),
+        user_id: user_id(sender),
         user_login: sender.str_or("slug", name).to_lowercase(),
         display_name: name.to_string(),
         text,
@@ -192,9 +280,19 @@ fn chat_message(d: &Value) -> Option<ChatMessage> {
         is_mod: has("moderator"),
         is_vip: has("vip") || has("og"),
         is_sub: has("subscriber") || has("founder"),
-        from_shared_chat: false,
         emotes,
-        room: String::new(),
+        color: sender
+            .path("identity.color")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        reply_to: d
+            .path("metadata.original_sender.username")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        is_bot: has("bot"),
+        ..ChatMessage::default()
     })
 }
 
@@ -266,11 +364,35 @@ mod tests {
         drop(tx);
     }
 
+    #[test]
+    fn a_kick_removal_says_what_was_taken_down() {
+        let deleted = r#"{"id":"event-1","message":{"id":"9e62"}}"#;
+        let banned = r#"{"id":"event-2","user":{"id":77,"username":"Bo"},"banned_by":{"id":0},"permanent":true}"#;
+        assert_eq!(
+            removal("App\\Events\\MessageDeletedEvent", deleted),
+            Some(Removed::Message("9e62".into()))
+        );
+        assert_eq!(
+            removal("App\\Events\\UserBannedEvent", banned),
+            Some(Removed::From {
+                id: "77".into(),
+                login: "bo".into()
+            })
+        );
+        assert_eq!(
+            removal("App\\Events\\ChatroomClearEvent", "{}"),
+            Some(Removed::Everything)
+        );
+        assert_eq!(removal("App\\Events\\UserBannedEvent", "{}"), None);
+        assert_eq!(removal("App\\Events\\PollUpdateEvent", deleted), None);
+    }
+
     /// A Kick chat event as Pusher delivers it, badges and emotes included.
     #[test]
     fn a_kick_message_reads_with_its_badges_and_emotes() {
         let d = json::parse(
-            r##"{"id":"9e62","chatroom_id":668,"content":"gg [emote:37226:KEKW] wow","type":"message",
+            r##"{"id":"9e62","chatroom_id":668,"content":"gg [emote:37226:KEKW] wow","type":"reply",
+            "metadata":{"original_sender":{"id":2,"username":"Bo"}},
             "sender":{"id":1,"username":"Jolly_Potty","slug":"jolly-potty",
             "identity":{"color":"#B9D6F6","badges":[{"type":"moderator","text":"Moderator"},
             {"type":"subscriber","text":"Subscriber","count":3}]}}}"##,
@@ -285,7 +407,12 @@ mod tests {
         );
         assert_eq!(msg.display_name, "Jolly_Potty");
         assert_eq!(msg.user_login, "jolly-potty");
+        assert_eq!(msg.user_id, "1");
         assert!(msg.is_mod && msg.is_sub && !msg.is_broadcaster);
+        assert_eq!(
+            (msg.color.as_str(), msg.reply_to.as_str()),
+            ("#B9D6F6", "Bo")
+        );
         assert_eq!(
             emotes_as_names("[emote:1:a][emote:broken").0,
             "a [emote:broken"
@@ -293,5 +420,53 @@ mod tests {
         let (text, emotes) = emotes_as_names("hi[emote:1:a][emote:2:b]!");
         assert_eq!(text, "hi a b !", "emotes that touch stay words");
         assert_eq!(emotes.len(), 2);
+    }
+
+    #[test]
+    fn subs_gifts_hosts_and_rewards_become_events() {
+        let read = |event: &str, data: &str| {
+            let msg = happened(event, data)?;
+            let event = msg.event.unwrap();
+            Some((
+                event.kind,
+                event.count,
+                event.what,
+                msg.display_name,
+                msg.text,
+            ))
+        };
+        let was = |kind, count, what: &str, user: &str, text: &str| {
+            Some((
+                kind,
+                count,
+                what.to_string(),
+                user.to_string(),
+                text.to_string(),
+            ))
+        };
+        assert_eq!(
+            read(
+                "App\\Events\\SubscriptionEvent",
+                r#"{"username":"Ana","months":3}"#
+            ),
+            was("subev", 3, "", "Ana", "")
+        );
+        let gifts = r#"{"gifted_usernames":["a","b"],"gifter_username":"Bo"}"#;
+        assert_eq!(
+            read("GiftedSubscriptionsEvent", gifts),
+            was("gift", 2, "", "Bo", "")
+        );
+        let host = r#"{"host_username":"Cy","number_viewers":42}"#;
+        assert_eq!(
+            read("App\\Events\\StreamHostEvent", host),
+            was("raid", 42, "", "Cy", "")
+        );
+        let reward = r#"{"reward_title":"Hydrate","username":"Di","user_input":"now"}"#;
+        assert_eq!(
+            read("RewardRedeemedEvent", reward),
+            was("points", 0, "Hydrate", "Di", "now")
+        );
+        assert_eq!(read("App\\Events\\PollUpdateEvent", "{}"), None);
+        assert_eq!(read("RewardRedeemedEvent", "not json"), None);
     }
 }
