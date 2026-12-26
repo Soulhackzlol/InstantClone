@@ -11,7 +11,7 @@ const { readLaunchArgs, connectHost } = require('./host');
 const { createInstantClone } = require('./instantclone');
 const { wordsFor, failureText } = require('./faces');
 const { themeFor, paletteFor, styleFor, blendDefaults, drawKey, themeColors, hexToRgb } = require('./themes');
-const { ACTION, BEHAVIOUR, needsConfirm, isAnimating, integrationLook } = require('./actions');
+const { ACTION, BEHAVIOUR, needsConfirm, isAnimating, integrationLook, deckColor } = require('./actions');
 const { blendFaces, mixColor } = require('./motion');
 
 // Every frame is an image the deck re-encodes and sends over USB.
@@ -63,7 +63,7 @@ function currentMotion() {
 /**
  * context -> { action, settings, image, faceId, lastFace, transition, pressedAt,
  *              isDown, hold, busyUntil, flashUntil, confirmUntil, isInspectorOpen,
- *              seenFlashes, blinkUntil }
+ *              seenFlashes, blinkUntil, blinkColor }
  * hold = { start, tap, held }: a press waiting to become a tap or a hold.
  */
 const keys = new Map();
@@ -124,8 +124,12 @@ function currentView(now) {
  */
 function noteFlashes(key, now) {
   if (key.action !== ACTION.integration || !latestState) return;
-  const flashes = integrationLook(key.settings, { state: latestState }).flashes || 0;
-  if (key.seenFlashes !== undefined && flashes > key.seenFlashes) key.blinkUntil = now + BLINK_MS;
+  const look = integrationLook(key.settings, { state: latestState });
+  const flashes = look.flashes || 0;
+  if (key.seenFlashes !== undefined && flashes > key.seenFlashes) {
+    key.blinkUntil = now + BLINK_MS;
+    key.blinkColor = deckColor(look.flash_color);
+  }
   key.seenFlashes = flashes;
 }
 
@@ -133,9 +137,12 @@ function noteFlashes(key, now) {
 function decorate(key, face, now) {
   const decorated = { ...face };
   if (key.blinkUntil > now) {
-    // A dark key lights up; a lit one goes dark, or the flash would not show.
-    const solid = face.solid ? undefined : face.keyColor ? 'key' : 'accent';
-    Object.assign(decorated, { id: `${face.id}-blink`, solid });
+    // In the flash's colour when it has one. Without, or on a key already lit
+    // in it, a dark key lights up and a lit one goes dark, or the flash would
+    // not show.
+    const isLitInIt = face.solid === 'key' && key.blinkColor === face.keyColor;
+    const solid = key.blinkColor && !isLitInIt ? 'key' : face.solid ? undefined : 'accent';
+    Object.assign(decorated, { id: `${face.id}-blink`, solid, keyColor: key.blinkColor || face.keyColor });
   }
   if (key.hold) {
     Object.assign(decorated, { progress: Math.min(1, (now - key.hold.start) / HOLD_MS), progressTone: 'ink',

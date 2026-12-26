@@ -4,7 +4,7 @@
   "Author": "Soulhackzlol",
   "Description": "Keys for InstantClone: delay presets, cut back to live, cut after your reaction airs, and keys that run your integrations. Keys show the live state.",
   "URL": "https://s1moscs.dev/instantclone",
-  "Version": "0.2.0.0",
+  "Version": "0.2.3.0",
   "SDKVersion": 2,
   "Icon": "static/img/plugin",
   "Category": "InstantClone",
