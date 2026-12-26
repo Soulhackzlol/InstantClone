@@ -65,6 +65,11 @@ impl Canvas {
         }
     }
 
+    /// Back to a blank `background`, for the next picture of a loop.
+    pub fn clear(&mut self, background: Rgb) {
+        self.pixels.fill(background);
+    }
+
     pub fn width(&self) -> usize {
         self.width
     }
@@ -214,21 +219,19 @@ impl Canvas {
         frame
     }
 
-    /// `to_yuv420`, reusing `before_frame` (the conversion of `before`)
-    /// for every pair of rows the two canvases share. A loop's frames
-    /// differ in a few rows, and converting the rest again was 90% of the
-    /// time it takes to build one.
-    pub fn to_yuv420_after(&self, before: &Canvas, before_frame: &YuvFrame) -> YuvFrame {
-        let mut frame = before_frame.clone();
+    /// Bring `frame` (the conversion of `before`) up to this canvas,
+    /// converting only the pairs of rows the two don't share. A loop's
+    /// frames differ in a few rows, and converting the rest again was 90%
+    /// of the time it takes to build one.
+    pub fn update_yuv420(&self, before: &Canvas, frame: &mut YuvFrame) {
         for pair in 0..frame.height / 2 {
             let changed = [2 * pair, 2 * pair + 1]
                 .iter()
                 .any(|&y| self.row(y) != before.row(y));
             if changed {
-                self.convert_row_pair(&mut frame, pair);
+                self.convert_row_pair(frame, pair);
             }
         }
-        frame
     }
 
     /// Coded luma rows `2 * pair` and `2 * pair + 1`, and chroma row
@@ -274,7 +277,7 @@ impl Canvas {
 }
 
 /// Planar 4:2:0 frame at the coded size (whole macroblocks or CTBs).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct YuvFrame {
     pub width: usize,
     pub height: usize,
@@ -292,6 +295,16 @@ impl YuvFrame {
             u: vec![128; width * height / 4],
             v: vec![128; width * height / 4],
         }
+    }
+
+    /// Become a copy of `other` in the memory this frame already has: a
+    /// screen is hundreds of pictures, and a new frame for each was
+    /// gigabytes asked for and given back while the streamer is live.
+    pub fn copy_from(&mut self, other: &YuvFrame) {
+        (self.width, self.height) = (other.width, other.height);
+        self.y.clone_from(&other.y);
+        self.u.clone_from(&other.u);
+        self.v.clone_from(&other.v);
     }
 }
 
@@ -404,7 +417,8 @@ mod tests {
         // A middle row and the bottom edge, which the padding repeats.
         after.fill_rect(5, 9, 3, 1, Rgb::new(90, 250, 12));
         after.fill_rect(0, 17, 20, 1, Rgb::new(255, 255, 255));
-        let reused = after.to_yuv420_after(&before, &before.to_yuv420());
+        let mut reused = before.to_yuv420();
+        after.update_yuv420(&before, &mut reused);
         let full = after.to_yuv420();
         assert!(reused.y == full.y && reused.u == full.u && reused.v == full.v);
     }

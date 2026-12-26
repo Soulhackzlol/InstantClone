@@ -35,6 +35,7 @@ function slOtherCopyText(other){
 function slView(r){
   const other = slOtherCopy(r);
   if (other) return [other.running ? 'warn' : '', other.running ? 'In use' : 'Off', slOtherCopyText(other)];
+  if (!r.enabled && !r.installed) return ['', 'Not on this PC', 'Install Streamlabs Desktop and open it once: the button to connect it shows up here by itself.'];
   if (!r.enabled) return ['', 'Off', 'Found Streamlabs on this PC. Connect it to stream through InstantClone from its Go Live button.'];
   if (r.state === 'not_installed') return ['bad', 'Not found', "Streamlabs Desktop isn't installed here, or hasn't been opened yet. Open it once."];
   if (r.state === 'error') return ['bad', 'Problem', r.problem];
@@ -50,14 +51,16 @@ function renderStreamlabs(r){
   renderObsTabApp(r);
   const card = $('sl-card');
   if (card){
-    card.hidden = !r || !r.supported || !(r.installed || r.enabled);
+    card.hidden = !r || !r.supported;
     if (!card.hidden){
       const [tone, label, text] = slView(r);
       setClassName($('sl-pill'), 'ic-pill obs-reg-pill' + (tone ? ' ' + tone : ''));
       setText($('sl-pill-l'), label);
       setText($('sl-status'), text);
       const other = slOtherCopy(r);
-      $('sl-on-btn').hidden = r.enabled;
+      const missing = !r.installed && !r.enabled && !other;
+      $('sl-get').hidden = !missing;
+      $('sl-on-btn').hidden = r.enabled || missing;
       $('sl-on-btn').disabled = !!(other && other.running);
       $('sl-off-btn').hidden = !r.enabled;
       $('sl-import-btn').hidden = !slReady(r);
@@ -66,7 +69,7 @@ function renderStreamlabs(r){
   renderWizStreamlabs(r);
   syncWizStreamlabsImport();
 }
-// Wizard step 1: the app pick shows where Streamlabs can run (Windows); the
+// The wizard's app pick shows where Streamlabs can run (Windows); the
 // Streamlabs panel says what's in the way before Connect is pressed.
 function renderWizStreamlabs(r){
   const tiles = $('wiz-app-tiles');
@@ -104,9 +107,9 @@ function wizPickApp(app){
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', on ? 'true' : 'false');
   });
-  $$('.w-app-pane').forEach(p => p.classList.toggle('on', p.dataset.paneApp === app));
+  $$('.w-app-pane').forEach(p => p.classList.toggle('on', p.dataset.paneApp.split(' ').includes(app)));
   // Later steps explain things in the picked app's own words.
-  $$('#wizard [data-app-only]').forEach(el => { el.hidden = el.dataset.appOnly !== app; });
+  $$('#wizard [data-app-only]').forEach(el => { el.hidden = !el.dataset.appOnly.split(' ').includes(app); });
   clearWizMsg();
   syncWizNext();
 }
@@ -116,26 +119,31 @@ async function refreshStreamlabs(){ renderStreamlabs(await slStatus()); }
 // which the note under the switch says. The switch is the tab's sub-tabs,
 // so a pick goes through showSubTab like any other.
 let obsTabApp = null;
+const OBS_TAB_COPY = {
+  obs: ['OBS', 'Point OBS at InstantClone. Your real platform stream keys stay in Destinations.'],
+  streamlabs: ['Streamlabs', 'Connect Streamlabs. Your real platform stream keys stay in Destinations.'],
+  streamelements: ['StreamElements', 'SE.Live, overlays, alerts and docks, together with InstantClone.'],
+};
 function obsTabPickApp(app){ obsTabApp = app; renderObsTabApp(slInfo); }
 function renderObsTabApp(r){
   const tabs = $('obs-app-tabs');
   if (!tabs) return;
-  const wasHidden = tabs.hidden;
-  tabs.hidden = !r || !r.supported || !(r.installed || r.enabled);
-  const app = tabs.hidden ? 'obs' : (obsTabApp || (r.enabled ? 'streamlabs' : 'obs'));
+  // Streamlabs Desktop only runs where the app can connect it (Windows).
+  const slTab = tabs.querySelector('[data-subtab="streamlabs"]'), slWasHidden = slTab.hidden;
+  slTab.hidden = !r || !r.supported;
+  const picked = obsTabApp || (r && r.enabled ? 'streamlabs' : 'obs');
+  const app = picked === 'streamlabs' && slTab.hidden ? 'obs' : picked;
   const pane = tabs.closest('.tab-pane');
   const current = tabs.querySelector('.sub-tab.on');
   tabs.querySelectorAll('.sub-tab').forEach(t => t.classList.toggle('on', t.dataset.subtab === app));
-  // Measured once it shows, or when the pick changed under it.
-  if (!tabs.hidden && (wasHidden || !current || current.dataset.subtab !== app)) moveSubTabInd(pane);
+  // Measured when the strip or the pick changed under it.
+  if (slWasHidden !== slTab.hidden || !current || current.dataset.subtab !== app) moveSubTabInd(pane);
   pane.querySelector('.obs-grid').dataset.app = app;
   const streamlabs = app === 'streamlabs';
-  $('obs-tab-title').textContent = streamlabs ? 'Streamlabs' : 'OBS';
-  $('obs-tab-sub').textContent = streamlabs
-    ? 'Connect Streamlabs. Your real platform stream keys stay in Destinations.'
-    : 'Point OBS at InstantClone. Your real platform stream keys stay in Destinations.';
+  setText($('obs-tab-title'), OBS_TAB_COPY[app][0]);
+  setText($('obs-tab-sub'), OBS_TAB_COPY[app][1]);
   const obsRegistered = obsInstallList().some(i => i.state === 'current');
-  const note = !streamlabs && r && r.enabled
+  const note = app === 'obs' && r && r.enabled
     ? 'Streamlabs stays connected too, so either app can stream here. Switch to Streamlabs above to disconnect it.'
     : streamlabs && obsRegistered
     ? 'OBS stays registered too, so either app can stream here.'
@@ -194,7 +202,6 @@ async function wizConnectStreamlabs(){
   const r = await postAction('/streamlabs/connect');
   btn.disabled = false;
   if (!r.ok){ $('wiz-sl-status').textContent = r.error; return; }
-  wizObsAdvance('connect');
   await refreshStreamlabs();
   setTimeout(refreshStreamlabs, 1200);
 }
@@ -234,6 +241,13 @@ function showObsTab(){
   refreshStreamlabs();
   refreshSysVodScript();
 }
+// The launchers for an older OBS, folded away in the OBS tab: where the
+// card on System > Twitch & OBS leads.
+function openObsLegacy(){
+  showSubTab('obs', 'obs');
+  openFolds($('sys-eb-launch'));
+  $('sys-eb-launch').scrollIntoView({behavior: motionOK() ? 'smooth' : 'auto', block: 'start'});
+}
 // Everything shown about OBS on this PC, once it changed (see Live).
 async function refreshObsSetup(){
   _obsInstalled = null;
@@ -241,10 +255,4 @@ async function refreshObsSetup(){
   refreshSysVodScript();
   refreshSysEbLaunch();
   refreshObsEbLaunchAvailability();
-}
-function openObsLegacy(){
-  const d = $('sys-eb-launch');
-  if (!d) return;
-  d.open = true;
-  d.scrollIntoView({behavior: motionOK() ? 'smooth' : 'auto', block: 'start'});
 }

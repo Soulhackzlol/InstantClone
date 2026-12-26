@@ -262,6 +262,14 @@ fn strip_private(steps: &mut [super::model::Step]) {
                     s.params.remove("design");
                 }
             }
+            // Chat overlays and styles of the sharer's own: here they name
+            // nothing, or another streamer's. A style left blank is asked for.
+            StepKind::ChatLook => {
+                s.params.remove("overlay");
+                if s.param("look").starts_with("mine") {
+                    s.params.insert("look".into(), String::new());
+                }
+            }
             // A light on someone's own network: the color stays.
             StepKind::Light => {
                 s.params.insert("device".into(), String::new());
@@ -594,6 +602,21 @@ mod tests {
             "alert-banner",
             "every install has it"
         );
+    }
+
+    /// Which chat overlay, and a style the sharer made: neither means
+    /// anything to whoever adds the recipe, so the style is asked for.
+    #[test]
+    fn a_shared_chat_look_names_nothing_of_the_sharers() {
+        let look = |name| {
+            let params = [("action", "look"), ("overlay", "my-chat"), ("look", name)];
+            let mut steps = vec![Step::new(StepKind::ChatLook, &params)];
+            strip_private(&mut steps);
+            assert_eq!(steps[0].param("overlay"), "");
+            steps[0].param("look").to_string()
+        };
+        assert_eq!(look("mine3"), "");
+        assert_eq!(look("neon"), "neon");
     }
 
     /// The largest recipe export writes must be one import takes. With the

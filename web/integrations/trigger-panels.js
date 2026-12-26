@@ -278,30 +278,48 @@ function rolesHtml(t, bind){
   return `<div class="ig-roles">${['everyone', 'subs', 'vips', 'mods'].map(r =>
     `<label class="ig-role"><input type="checkbox" data-bind="${bind}" data-name="${r}" ${t.roles && t.roles[r] ? 'checked' : ''}><span>${svg('check', ' stroke-width="3"')}${label(r)}</span></label>`).join('')}</div>`;
 }
-// Your own chats a chat trigger listens in. None stored means all of
-// them, chats added later included.
+// Your own chats a chat trigger listens in: a platform, or one channel of
+// it as `platform:channel` (`twitch:` is the logged-in one). None stored
+// means all of them, chats added later included.
 const CHAT_WHERE = [['twitch', 'Twitch'], ['kick', 'Kick'], ['youtube', 'YouTube'], ['tiktok', 'TikTok']];
+/** What there is to tick, as {key, platform, name, channel}: one per
+ * platform, or one per channel where you have several or `t` picked one. */
+function chatChoices(t){
+  const picked = t.platforms || [], own = Chats.ownChannels();
+  return CHAT_WHERE.flatMap(([platform, name]) => {
+    const mine = own.filter(c => c.platform === platform);
+    const chosen = picked.filter(k => k.startsWith(platform + ':'));
+    if (mine.length < 2 && !chosen.length) return [{key:platform, platform, name, channel:''}];
+    const gone = chosen.filter(k => !mine.some(c => c.key === k)).map(key => ({key, channel:key.slice(platform.length + 1)}));
+    return [...mine, ...gone].map(({key, channel}) => ({key, platform, name, channel}));
+  });
+}
+const isChatOn = (t, c) => !(t.platforms || []).length || t.platforms.includes(c.key) || t.platforms.includes(c.platform);
 /** True once a chat besides Twitch is set up, or the trigger already picks. */
 function hasOtherChats(t){
   return (t.platforms || []).length > 0 || ((S.data.chats || {}).status || []).some(s => s.kind !== 'extra');
 }
 function chatsLabel(t){
   const on = t.platforms || [];
-  if (!on.length || on.length >= CHAT_WHERE.length) return 'every chat';
-  return CHAT_WHERE.filter(([p]) => on.includes(p)).map(x => x[1]).join(', ');
+  if (!on.length || CHAT_WHERE.every(([p]) => on.includes(p))) return 'every chat';
+  return CHAT_WHERE.flatMap(([p, name]) => on.includes(p) ? [name]
+    : chatChoices(t).filter(c => c.platform === p && on.includes(c.key)).map(c => c.channel ? `${name} (${c.channel})` : name)).join(', ');
 }
 function chatsHtml(t, bind){
-  const on = t.platforms || [];
-  return `<div class="ig-roles">${CHAT_WHERE.map(([p, name]) =>
-    `<label class="ig-role"><input type="checkbox" data-bind="${bind}" data-name="${p}" ${!on.length || on.includes(p) ? 'checked' : ''}><span>${svg('check', ' stroke-width="3"')}${name}</span></label>`).join('')}</div>
+  return `<div class="ig-roles">${chatChoices(t).map(c =>
+    `<label class="ig-role"><input type="checkbox" data-bind="${bind}" data-name="${esc(c.key)}" ${isChatOn(t, c) ? 'checked' : ''}><span>${svg('check', ' stroke-width="3"')}${c.name}${c.channel ? ` <b translate="no">${esc(c.channel)}</b>` : ''}</span></label>`).join('')}</div>
     <div class="muted">Extra chats run the commands you pick for them in Connections, Chats.</div>`;
 }
 /** A ticked or unticked chat. Unticking the last one is undone: false. */
 function setChatPlatform(t, el){
-  const was = t.platforms || [];
-  const on = CHAT_WHERE.map(x => x[0]).filter(p => p === el.dataset.name ? el.checked : !was.length || was.includes(p));
+  const choices = chatChoices(t);
+  const on = choices.filter(c => c.key === el.dataset.name ? el.checked : isChatOn(t, c));
   if (!on.length){ el.checked = true; return false; }
-  t.platforms = on.length === CHAT_WHERE.length ? [] : on;
+  // Every channel of a platform is the platform: one added later counts.
+  t.platforms = on.length === choices.length ? [] : CHAT_WHERE.flatMap(([p]) => {
+    const mine = on.filter(c => c.platform === p);
+    return mine.length && mine.length === choices.filter(c => c.platform === p).length ? [p] : mine.map(c => c.key);
+  });
   return true;
 }
 // A field showing its sample text instead is hidden: measuring it then

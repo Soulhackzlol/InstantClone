@@ -6,24 +6,28 @@
     </div>
   </div>
   <div class="stats-big">
-    <div class="stat-card" id="stat-card-rate" title="Incoming video+audio bitrate from OBS, averaged over the last 60 seconds. This is what InstantClone saves for the delay and sends on.">
+    <div class="stat-card" title="Incoming video+audio bitrate from OBS, averaged over the last 60 seconds. This is what InstantClone saves for the delay and sends on.">
       <div class="stat-idle" id="stat-idle" hidden>No video yet. The graph fills in when OBS starts streaming.</div>
       <div class="stat-head">
         <span class="stat-label"><svg class="stat-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h3l1.8-5 3 11 1.8-6h3.4"/></svg><span class="ic-label">Bitrate in</span></span>
         <span class="mono stat-now"><span id="stat-rate">-</span> <span class="stat-unit" id="stat-rate-u">kbps</span></span>
       </div>
-      <svg class="stat-spark" id="spark-rate" viewBox="0 0 760 70" preserveAspectRatio="none">
+      <svg class="stat-spark" viewBox="0 0 760 70" preserveAspectRatio="none">
         <path id="spark-rate-fill" class="spark-fill" d=""/>
         <path id="spark-rate-line" class="spark-line" d=""/>
       </svg>
     </div>
-    <div class="stat-card" id="stat-card-cpu" title="CPU used by InstantClone itself (not OBS), averaged over the last 60 seconds.">
+    <div class="stat-card" title="CPU used by InstantClone itself (not OBS), averaged over the last 60 seconds.">
       <div class="stat-head">
         <span class="stat-label"><svg class="stat-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/><path d="M6.5 1.5v2M9.5 1.5v2M6.5 12.5v2M9.5 12.5v2M1.5 6.5h2M1.5 9.5h2M12.5 6.5h2M12.5 9.5h2"/></svg><span class="ic-label">CPU</span></span>
         <span class="mono stat-now"><span id="stat-cpu">-</span><span class="stat-unit">%</span></span>
       </div>
-      <svg class="stat-spark" id="spark-cpu" viewBox="0 0 360 48" preserveAspectRatio="none">
-        <path id="spark-cpu-fill" class="spark-fill" d="" style="fill:oklch(0.78 0.16 55 / 0.18)"/>
+      <svg class="stat-spark" viewBox="0 0 360 48" preserveAspectRatio="none">
+        <linearGradient id="spark-cpu-grad" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stop-color="oklch(0.78 0.16 55)" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="oklch(0.78 0.16 55)" stop-opacity="0"/>
+        </linearGradient>
+        <path id="spark-cpu-fill" class="spark-fill" d="" style="fill:url(#spark-cpu-grad)"/>
         <path id="spark-cpu-line" d="" style="fill:none;stroke:oklch(0.78 0.16 55);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round"/>
       </svg>
     </div>

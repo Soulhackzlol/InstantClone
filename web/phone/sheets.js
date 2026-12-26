@@ -36,14 +36,22 @@ function wireSegs(sheet, pick) {
 
 // ---- A tile's settings ----
 
+/** A list of names, with the one in use first when the list lacks it: a
+ * counter nothing has counted yet, or a scene while OBS is closed. */
+function namedChoices(names, current) {
+  const known = names || [];
+  const all = current && !known.includes(current) ? [current, ...known] : known;
+  return all.map(name => ({ v: name, label: name }));
+}
+
 /** What the tile shows or runs, picked from what InstantClone has. */
 function sourceChoices(t) {
   const info = S.info || {};
   switch (t.type) {
     case 'key':
     case 'toggle': return (info.integrations || []).map(i => ({ v: i.id, label: i.name, own: i.made && isOwnName(i.name), note: i.enabled ? (i.made ? 'Made for a key' : i.folder) : 'Off' }));
-    case 'scene': return (info.scenes || []).map(s => ({ v: s, label: s }));
-    case 'counter': return (info.counters || []).map(c => ({ v: c, label: c }));
+    case 'scene': return namedChoices(info.scenes, t.src);
+    case 'counter': return namedChoices(info.counters, t.src);
     case 'goal': return (info.goals || []).map(g => ({ v: g.id, label: g.name }));
     case 'timer': return (info.timers || []).map(g => ({ v: g.id, label: g.name }));
     default: return [];
@@ -131,8 +139,8 @@ async function uploadPicture(file) {
 function emptyChoices(type) {
   switch (type) {
     case 'scene': return 'OBS listed no scenes. Is OBS open, with its WebSocket server on?';
-    case 'goal': return 'No goals yet. Make one in InstantClone, Integrations, Goals.';
-    case 'timer': return 'No timers yet. Make one in InstantClone, Integrations, Goals.';
+    case 'goal': return 'No goals yet. Make one in InstantClone: Overlay, Goals and timers.';
+    case 'timer': return 'No timers yet. Make one in InstantClone: Overlay, Goals and timers.';
     case 'counter': return 'No counters yet. Type a name below to start one.';
     default: return 'No integrations with a key trigger yet. Add a ready key, or make one on your PC.';
   }
@@ -216,7 +224,9 @@ function wireTileSheet(sheet, t, runs) {
   });
   sheet.querySelector('#f-new-counter')?.addEventListener('change', e => {
     const name = e.target.value.trim().slice(0, 60);
-    if (name) edit({ src: name, label: t.label === KIND.counter ? name : t.label });
+    if (!name) return;
+    sheet.querySelectorAll('#f-src button').forEach(x => x.classList.toggle('on', x.dataset.v === name));
+    edit({ src: name, label: t.label === KIND.counter ? name : t.label });
   });
   sheet.querySelector('#f-del').addEventListener('click', () => {
     closeSheet();

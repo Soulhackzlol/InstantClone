@@ -33,6 +33,45 @@ test("the dock's platform marks are the dashboard's", () => {
   assert.equal(table('dock.js'), table('index.html'));
 });
 
+test("the dock reads the delay's state as the dashboard does", () => {
+  const cut = (file, from, to) => {
+    const text = readWebFile(file).replace(/\r\n/g, '\n'), at = text.indexOf(from);
+    assert.ok(at > 0, `${file}: ${from}`);
+    return text.slice(at, text.indexOf(to, at)).trim();
+  };
+  const rules = '// What no single state says';
+  const inDock = cut('dock.js', rules, 'function delayAirsMs').split('\n').filter(l => !l.startsWith('//'));
+  const inPage = cut('index.html', rules, 'const PLATFORM_INITIAL').split('\n').filter(l => !l.startsWith('//'));
+  assert.deepEqual(inDock, inPage);
+  assert.equal(cut('dock.js', 'function delayAirsMs', '\n}'), cut('index.html', 'function delayAirsMs', '\n}'));
+});
+
+test('the dock says who sees what, and never "live" when nobody does', () => {
+  const on = { enabled: true, alive: true }, trying = { enabled: true, alive: false };
+  const running = { phase: 'active', armed_delay_ms: 8000, target_delay_ms: 8000, current_delay_ms: 8000, buffer_fill_ms: 9000, destinations: [on], destinations_alive: 1 };
+  for (const [why, before, state, chip, tip] of [
+    ['live', null, { destinations: [on], destinations_alive: 1 }, 'Live', 'Live, no delay.'],
+    ['every destination off', null, { destinations: [{ enabled: false }], destinations_alive: 0 }, 'Not live', 'No destination is connected.'],
+    ['the only one is refused', null, { destinations: [{ ...trying, failure: { advice: 'x' } }], destinations_alive: 0 }, 'Not live', 'No destination is connected.'],
+    ['one still connecting', null, { destinations: [trying], destinations_alive: 0 }, 'Live', 'Live, no delay.'],
+    ['the delay runs', null, running, 'Active', 'Viewers are 8.0s behind.'],
+    ['OBS restarted, no reconnect screen', null, { ...running, current_delay_ms: 0, buffer_fill_ms: 3000, destinations: [trying], destinations_alive: 0 }, 'Not live', 'Viewers see you in 0:05.'],
+    ['OBS back after the reconnect screen', { ...running, ingest_alive: false, hold: { reason: 'crash', remaining_ms: 9000 } }, { ...running, current_delay_ms: 3000, buffer_fill_ms: 3000 }, 'Holding', 'OBS is back. Viewers see you in 0:05.'],
+    ['raised while on', running, { ...running, armed_delay_ms: 16000, target_delay_ms: 16000, buffer_fill_ms: 11000 }, 'Active', 'Viewers are 8s behind. Moves to 16s in 0:05.'],
+    ['just activated, the last of it still coming in', { ...running, phase: 'ready', target_delay_ms: 0, current_delay_ms: 0, buffer_fill_ms: 7600 }, { ...running, current_delay_ms: 0, buffer_fill_ms: 7600 }, 'Active', 'Viewers are 0.0s behind.'],
+    ['set with OBS off', null, { phase: 'preparing', armed_delay_ms: 8000, ingest_alive: false, destinations: [on] }, 'Offline', "A 8s delay is set. Press Activate once it's ready."],
+    ['set with the hotkey', null, { phase: 'preparing', armed_delay_ms: 8000, auto_activates: true, destinations: [on], destinations_alive: 1 }, 'Arming', 'Live until it activates by itself.'],
+  ]) {
+    page.run("Object.assign(delayWatch, { held: false, from: 0, armed: 0, on: false, ready: false, landing: false }); cfg.w.tips = { ...cfg.w.tips, on: true, errorsOnly: false }");
+    if (before) { given({ hold: null, ...before }); page.run('watchDelay(s)'); }
+    given({ hold: null, ...state });
+    page.run('watchDelay(s)');
+    const ds = call('phaseNow');
+    assert.equal(call('chipLook', ds)[1], chip, why);
+    assert.equal(call('tipText', ds, null), tip, why);
+  }
+});
+
 test("the limits the dock repeats are the app's", () => {
   assert.equal(page.run('DELAY_MAX_S') * 1000, rustConst('src/config.rs', 'MAX_DELAY_MS'));
   assert.equal(page.run('DOCKS_MAX'), rustConst('src/config.rs', 'MAX_DOCKS'));
@@ -109,9 +148,11 @@ test('a new dock gets a readable id nothing else uses', () => {
 
 test('a saved layout from an older version still draws every widget', () => {
   const rows = plain(page.run('ROWS'));
-  // Unknown rows and repeats go, rows added since are appended.
-  assert.deepEqual(plain(call('sanitizeOrder', ['tips', 'gone', 'number', 'tips'])),
-    ['tips', 'number', ...rows.filter(id => id !== 'tips' && id !== 'number')]);
+  // Unknown rows and repeats go. A row added since goes after the one it
+  // follows by default, not to the bottom of the dock.
+  const old = rows.filter(id => id !== 'pins').reverse();
+  assert.deepEqual(plain(call('sanitizeOrder', ['gone', ...old, old[0]])),
+    old.flatMap(id => id === 'status' ? ['status', 'pins'] : [id]));
   assert.deepEqual(plain(call('sanitizeOrder', 'not a list')), rows);
 
   const merged = plain(call('mergeCfg', {
@@ -122,7 +163,6 @@ test('a saved layout from an older version still draws every widget', () => {
   assert.equal(merged.name, 'Left monitor', 'control characters and padding are dropped');
   assert.equal(merged.density, defaults.density, 'an unknown density keeps the default');
   assert.equal(merged.accent, defaults.accent, 'so does an unknown accent');
-  assert.equal(merged.order[0], 'dest');
   assert.deepEqual(merged.order.slice().sort(), rows.slice().sort(), 'every row is still there');
   assert.deepEqual(merged.w.number, { ...defaults.w.number, step: 30 }, 'a saved option wins, the rest are defaults');
   assert.deepEqual(merged.w.bar, defaults.w.bar, 'a widget saved as rubbish keeps its defaults');
@@ -206,7 +246,7 @@ test('the second button cancels, disarms, or schedules the cut', () => {
     ['filling', { phase: 'preparing' }, 'Cancel arming'],
     ['ready', { phase: 'ready' }, 'Disarm'],
     ['on air', { phase: 'active' }, 'Back to live once everything saved for the delay has aired'],
-    ['on air, a cut already waiting', { phase: 'active', safe_cut_pending: true, safe_cut_remaining_ms: 12_400 }, 'Auto-cut armed. Tap to cancel.'],
+    ['on air, a cut already waiting', { phase: 'active', safe_cut_pending: true, safe_cut_remaining_ms: 12_400 }, 'Tap to cancel'],
     ['nothing armed', { phase: 'idle' }, null],
   ]) {
     given(state);

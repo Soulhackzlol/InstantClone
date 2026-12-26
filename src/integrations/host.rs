@@ -23,6 +23,9 @@ pub struct LiveState {
     /// OBS is streaming but only to the Test destination (or nowhere):
     /// a rehearsal. Steps that reach past this PC skip themselves.
     pub test_stream: bool,
+    /// The stream goes to another Twitch channel than the logged-in one,
+    /// so steps leave that one alone (`Settings::twitch_quiet_elsewhere`).
+    pub other_channel: bool,
     pub bitrate_kbps: u64,
     /// The longest delay the buffer holds right now, in whole seconds,
     /// never past the top (`config::MAX_DELAY_MS`).
@@ -159,9 +162,14 @@ pub trait Host: Send + Sync {
         text: &str,
         priority: &str,
     ) -> Result<(), String>;
-    /// Post in the connected channel's chat. `reply_to` is the id of the
-    /// message being answered, when there is one.
-    fn chat(&self, text: &str, as_bot: bool, reply_to: Option<&str>) -> Result<(), String>;
+    /// Post in the connected channel's chat. `to` names another channel to
+    /// post in, and the id of the message being answered, where there is one.
+    fn chat(
+        &self,
+        text: &str,
+        as_bot: bool,
+        to: (Option<&str>, Option<&str>),
+    ) -> Result<(), String>;
     /// Run a Twitch command in the connected channel, as its broadcaster.
     fn chat_command(&self, command: &ChatCommand) -> Result<(), String>;
     fn marker(&self, description: &str) -> Result<(), String>;

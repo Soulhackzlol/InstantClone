@@ -290,18 +290,29 @@ fn parse_categories(body: &str) -> Vec<Category> {
 
 /// The id of the Twitch user called `login`.
 fn user_id(auth: &Auth, login: &str) -> Result<String, String> {
-    let url = format!("{API}/users?login={}", url_encode(login));
+    user(auth, ("login", login), "data.0.id")
+}
+
+/// The login of the Twitch user with this id.
+pub fn user_login(auth: &Auth, id: &str) -> Result<String, String> {
+    user(auth, ("id", id), "data.0.login")
+}
+
+/// The `field` of the one Twitch user that `by` (`login` or `id`) names.
+fn user(auth: &Auth, by: (&str, &str), field: &str) -> Result<String, String> {
+    let (key, who) = by;
+    let url = format!("{API}/users?{key}={}", url_encode(who));
     let (status, text) = send(auth, "GET", &url, "")?;
     if status != 200 {
-        return Err(explain(status, &text, "look up the viewer"));
+        return Err(explain(status, &text, "look up the user"));
     }
     json::parse(&text)
         .ok()
         .as_ref()
-        .and_then(|v| v.path("data.0.id"))
+        .and_then(|v| v.path(field))
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| format!("Twitch has no user called {login}"))
+        .ok_or_else(|| format!("Twitch has no user called {who}"))
 }
 
 /// A ban, or a timeout of `seconds`, as Twitch takes it.

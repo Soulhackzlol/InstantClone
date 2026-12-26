@@ -1,7 +1,8 @@
 // - About sub-tab: version + update check --------------─
 let aboutAutoCheckedOnce = false;
 function aboutMaybeAutoCheck(){
-  if (aboutAutoCheckedOnce) return;
+  // Switched off, only the button checks.
+  if (aboutAutoCheckedOnce || !lastConfig || lastConfig.update_check_enabled === false) return;
   aboutAutoCheckedOnce = true;
   aboutCheckUpdate(true);
 }
@@ -87,9 +88,8 @@ async function applyUpdate(){
   // same live-stream drop the tray Quit guards against. Confirm only while
   // OBS is actually publishing; when nothing is live this stays one click.
   if (lastState && lastState.ingest_alive &&
-      !confirm(`${liveNowText()} Updating restarts the app and drops every destination.`
-        + (lastState.multitrack_video ? ` With Enhanced Broadcasting, Twitch only comes back once you stop and start streaming in ${encoderApp() || 'your app'}.` : '')
-        + '\n\nUpdate anyway?')){
+      !(await askFirst({title: 'Update now?', yes: 'Update', text: `${liveNowText()} Updating restarts the app and drops every destination.`
+        + (lastState.multitrack_video ? ` With Enhanced Broadcasting, Twitch only comes back once you stop and start streaming in ${encoderApp() || 'your app'}.` : '')}))){
     return;
   }
   const upd = $('sys-about-update-btn');
@@ -224,9 +224,8 @@ let _restarting = false, _quitting = false;
 async function restartApp(btn){
   if (_restarting || _quitting) return;
   if (lastState && lastState.ingest_alive &&
-      !confirm(`${liveNowText()} Restarting relaunches the app and drops every destination for a few seconds.`
-        + (lastState.multitrack_video ? ` With Enhanced Broadcasting, Twitch only comes back once you stop and start streaming in ${encoderApp() || 'your app'}.` : '')
-        + '\n\nRestart anyway?')){
+      !(await askFirst({title: 'Restart now?', yes: 'Restart', text: `${liveNowText()} Restarting relaunches the app and drops every destination for a few seconds.`
+        + (lastState.multitrack_video ? ` With Enhanced Broadcasting, Twitch only comes back once you stop and start streaming in ${encoderApp() || 'your app'}.` : '')}))){
     return;
   }
   _restarting = true;
@@ -242,11 +241,8 @@ async function restartApp(btn){
 // a frozen dashboard that looks broken.
 async function quitApp(btn){
   if (_quitting || _restarting) return;
-  if (lastState && lastState.ingest_alive &&
-      !confirm(`${liveNowText()} Quitting stops the delay and drops every destination.\n\nQuit anyway?`)){
-    return;
-  }
-  if (!confirm('Quit InstantClone? The dashboard will go offline until you launch the app again.')) return;
+  const live = lastState && lastState.ingest_alive ? `${liveNowText()} Quitting stops the delay and drops every destination.` : '';
+  if (!(await askFirst({title: 'Quit InstantClone?', text: live || 'The dashboard goes offline until you open the app again.', yes: 'Quit'}))) return;
   _quitting = true;
   if (btn){ btn.disabled = true; btn.textContent = 'Quitting…'; }
   toast('Stopping InstantClone…','info');

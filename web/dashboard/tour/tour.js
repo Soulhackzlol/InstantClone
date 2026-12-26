@@ -9,7 +9,7 @@ const TOUR = [
     title: 'Welcome to InstantClone',
     get body(){ const app = encoderApp() || 'OBS or Streamlabs'; return `
       <p>InstantClone sits between ${app} and your streaming platforms (Twitch, YouTube, Kick…). It lets you <b>add/remove/change a stream delay live</b> without disconnecting ${app}.</p>
-      <p>This 30-second tour points to the bits you'll actually use. Hit <b>Esc</b> or <b>Skip</b> at any time.</p>
+      <p>This tour points to the bits you'll actually use. Hit <b>Esc</b> or <b>Skip</b> at any time.</p>
       <div class="tour-tip"><strong>The big picture:</strong> ${app} → InstantClone → your platforms. You stay in ${app}, you change the delay here.</div>
     `; },
   },
@@ -17,7 +17,7 @@ const TOUR = [
     target: '#hero-readout', side: 'right',
     title: 'The delay readout',
     body: `
-      <p>Big number = your <b>current delivered delay</b>. The pill above + aurora glow tell you the state:</p>
+      <p>The big number is your delay: how late viewers see you, or how much is saved while it gets ready. The word above it tells you the state:</p>
       <ul>
         <li><b>OFFLINE</b>: OBS isn't streaming to InstantClone yet (where you probably are right now)</li>
         <li><b>LIVE · no delay</b>: your stream goes out as it is</li>
@@ -32,12 +32,12 @@ const TOUR = [
     title: 'Set a custom delay',
     body: `
       <p>Type how many seconds of delay you want. Use the <b>−</b> / <b>+</b> buttons to nudge.</p>
-      <p>The range above it is the longest delay the buffer holds at your bitrate, up to 1 hour. Need more? Make the buffer bigger in <b>System</b>. You can also save commonly-used delays as <b>Profiles</b> for one-click insta-arm.</p>
+      <p>The range above it is the longest delay the buffer holds at your bitrate, up to 1 hour. Need more? Make the buffer bigger in <b>System</b>. The delays you use a lot are the quick buttons next to it; change them in <b>System → General</b>.</p>
     `,
   },
   {
     target: '#cp-cta', side: 'top',
-    title: 'Arm → Activate (two-phase)',
+    title: 'Arm, then Activate',
     body: `
       <p>The big button changes meaning by state:</p>
       <ul>
@@ -65,22 +65,22 @@ const TOUR = [
     side: 'top', tab: 'destinations',
     title: 'Destinations',
     body: `
-      <p>Every platform you add gets a colour-coded card with a live bitrate sparkline and a status pill. Hit <b>+ Add destination</b> to create one.</p>
-      <p>Stream keys are <b>per-destination</b> and live here. OBS only needs a placeholder identifier.</p>
+      <p>Every platform you add gets a card that shows if it's live. Hit <b>+ Add destination</b> to create one.</p>
+      <p>Stream keys live here, one per destination, not in OBS.</p>
       <details class="ic-disclose">
         <summary>Vertical (9:16) for Shorts / mobile</summary>
         <div class="ic-disclose-body">
           <p>Set any non-Twitch destination to <b>Vertical</b> and it gets the 9:16 canvas OBS sends with Enhanced Broadcasting. Set it up once in OBS: <b>Settings → Stream</b>, turn on <b>Enhanced Broadcasting</b> (<b>Multi-track via InstantClone</b> on the InstantClone service), and pick your vertical canvas (for example Aitum Vertical) under <b>Additional canvas</b>. It works with or without Twitch. While OBS streams without it, the card says what's missing.</p>
         </div>
       </details>
-      <div class="tour-tip"><strong>Streaming vs Connected:</strong> Streaming = bytes flowing. Connected = TCP up, but OBS hasn't sent a frame yet.</div>
+      <div class="tour-tip"><strong>Streaming vs Connected:</strong> Streaming: video is going out. Connected: waiting for video from OBS.</div>
     `,
   },
   {
     target: '.tab[data-tab="obs"]', side: 'bottom', tab: 'obs',
     title: 'Your streaming apps',
     get body(){ return `
-      <p>This tab manages the streaming apps on this PC. Every OBS and Streamlabs Desktop it finds shows up here: set each one up once and it streams to InstantClone, key included.</p>
+      <p>This tab manages the streaming apps on this PC. Every OBS and Streamlabs Desktop it finds shows up here: set each one up once and it streams to InstantClone, key included. StreamElements' SE.Live comes along with the OBS it's in.</p>
       <p>Here you can also add the <b>OBS dock</b> to run the delay from inside OBS, show your chat in OBS and check OBS's recommended settings. Another app or a custom RTMP server? Its manual setup is at the bottom.</p>
     ` + (slInfo && slInfo.enabled ? `
       <p>Streamlabs is connected on this tab: go live from Streamlabs' <b>Go Live</b> button as usual, signed in with Twitch, and the stream comes through InstantClone.</p>
@@ -95,7 +95,7 @@ const TOUR = [
     target: '.tab[data-tab="overlay"]', side: 'bottom', tab: 'overlay',
     title: 'Everything viewers see',
     body: `
-      <p>Four pages, by what they show: <b>Delay</b> (telling viewers you're on a delay), <b>Alerts</b> (follows, subs, raids and more), <b>Goals and timers</b> (a sub goal, a subathon) and <b>Custom</b> (anything else, like a starting-soon screen).</p>
+      <p>By what they show: <b>Delay</b> (telling viewers you're on a delay), <b>Alerts</b> (follows, subs, raids and more), <b>Chat</b> (every platform's chat on stream), <b>Goals and timers</b> (a sub goal, a subathon) and <b>Custom</b> (anything else, like a starting-soon screen).</p>
       <p>Each one is a browser source: <b>Add to OBS</b> puts it in your scene in one click. <b>Overlay Studio</b> changes how any of them look, layer by layer, and previews it in every delay state.</p>
     `,
   },
@@ -111,7 +111,7 @@ const TOUR = [
     target: '#hdr-help', side: 'bottom', tab: 'destinations',
     title: 'You\'re ready',
     body: `
-      <p>That's everything. Profiles, System, Logs are self-explanatory once you've used the rest.</p>
+      <p>That's everything. Alerts, chat commands and the phone deck are in <b>Integrations</b>.</p>
       <p>This <b>?</b> button brings the tour back any time, and <b>quick guides</b> that walk you to one thing: connecting OBS, alerts, the VOD audio and more.</p>
       <div class="tour-tip"><strong>Need help?</strong> Press <b>Copy diagnostics</b> in the Logs tab and paste it into a bug report. Secrets are left out.</div>
     `,
@@ -149,6 +149,9 @@ function closeTour(){
     window.removeEventListener('scroll', tourScrollHandler, true);
     tourResizeHandler = null; tourScrollHandler = null;
   }
+  // What setup still had to say, once nothing covers it and if it still holds.
+  if (obsNudge && !streamArrives()) toast(obsNudge, 'info', 11000);
+  obsNudge = '';
 }
 
 function tourNext(){

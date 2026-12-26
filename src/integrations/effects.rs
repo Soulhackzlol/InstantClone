@@ -39,6 +39,27 @@ const MAX_PROGRAM_OUTPUT: usize = 64 * 1024;
 /// set the first password or a Run a program step.
 const VIA: (&str, &str) = ("Via", "1.1 instantclone");
 
+/// Why a request got no answer, in plain words. The library's own go to the
+/// log, for the cases these don't settle.
+fn request_error(error: &ureq::Error) -> String {
+    let raw = super::runner::redact_urls(&error.to_string());
+    log_line!("[integrations] web request failed: {raw}");
+    use crate::egress_failure as failure;
+    let kind = match error {
+        ureq::Error::HostNotFound => failure::NOT_FOUND,
+        ureq::Error::Timeout(_) => failure::TIMED_OUT,
+        ureq::Error::ConnectionFailed => failure::REFUSED,
+        ureq::Error::Io(e) => failure::advice_for(e, false),
+        _ => failure::UNKNOWN,
+    };
+    match kind {
+        failure::NOT_FOUND => "that address wasn't found".into(),
+        failure::TIMED_OUT => "it took too long to answer".into(),
+        failure::REFUSED | failure::UNREACHABLE => "nothing answered at that address".into(),
+        _ => format!("request failed: {raw}"),
+    }
+}
+
 /// Make a web request for a step, or for the editor's "Send request".
 pub fn send_http(r: HttpRequest) -> Result<HttpResponse, String> {
     if !(r.url.starts_with("http://") || r.url.starts_with("https://")) {
@@ -90,7 +111,7 @@ pub fn send_http(r: HttpRequest) -> Result<HttpResponse, String> {
         }
         other => return Err(format!("{other} is not a supported method")),
     };
-    let mut resp = result.map_err(|e| format!("request failed: {e}"))?;
+    let mut resp = result.map_err(|e| request_error(&e))?;
     let status = resp.status().as_u16();
     // Redirects aren't followed: one could point a request made from this
     // PC at the dashboard itself, and post what it answers to chat.
@@ -213,6 +234,9 @@ pub struct RealHost {
     pub twitch: Arc<Twitch>,
     /// The streamer's usual delay, used when `arm` names none.
     pub default_delay_ms: AtomicU32,
+    /// The Twitch channels streamed to, when they are all known and steps
+    /// may not touch another one; empty otherwise.
+    pub quiet_unless: crate::sync::Mutex<Vec<String>>,
     pub programs: crate::sync::Mutex<Vec<std::process::Child>>,
     pub alerts: Arc<super::alerts::Board>,
     pub feed: Arc<super::feed::Feed>,
@@ -223,6 +247,29 @@ pub struct RealHost {
     pub onair: crate::sync::Mutex<&'static str>,
     /// Where OBS steps send what they ask OBS to do.
     pub obs: tokio::sync::mpsc::Sender<super::obsws::Command>,
+}
+
+impl RealHost {
+    pub fn new(ctrl: Arc<Controller>, handle: &super::engine::Handle) -> RealHost {
+        RealHost {
+            ctrl,
+            twitch: handle.twitch.clone(),
+            default_delay_ms: Default::default(),
+            quiet_unless: Default::default(),
+            programs: Default::default(),
+            alerts: handle.alerts.clone(),
+            feed: handle.feed.clone(),
+            stream_started_ms: AtomicU64::new(0),
+            onair: crate::sync::Mutex::new("off"),
+            obs: handle.obs_commands.clone(),
+        }
+    }
+
+    /// Whether steps leave the logged-in channel alone right now.
+    fn on_other_channel(&self) -> bool {
+        let channels = self.quiet_unless.lock();
+        super::twitch::is_elsewhere(&self.twitch.main_user_id(), &channels)
+    }
 }
 
 impl Host for RealHost {
@@ -246,6 +293,7 @@ impl Host for RealHost {
             destinations_total: total as usize,
             obs_live: self.ctrl.ingest_alive(),
             test_stream: self.ctrl.is_test_stream(),
+            other_channel: self.on_other_channel(),
             bitrate_kbps: self.ctrl.bitrate_kbps() as u64,
             delay_max_s: self
                 .ctrl
@@ -304,8 +352,13 @@ impl Host for RealHost {
         }
     }
 
-    fn chat(&self, text: &str, as_bot: bool, reply_to: Option<&str>) -> Result<(), String> {
-        self.twitch.send(text, as_bot, reply_to)
+    fn chat(
+        &self,
+        text: &str,
+        as_bot: bool,
+        to: (Option<&str>, Option<&str>),
+    ) -> Result<(), String> {
+        self.twitch.send(text, as_bot, to)
     }
 
     fn chat_command(&self, command: &super::host::ChatCommand) -> Result<(), String> {

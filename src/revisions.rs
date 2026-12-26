@@ -207,6 +207,7 @@ fn integrations_changed(before: &Settings, after: &Settings) -> bool {
         || before.timers != after.timers
         || before.twitch_client_id != after.twitch_client_id
         || before.twitch_shared_chat != after.twitch_shared_chat
+        || before.twitch_quiet_elsewhere != after.twitch_quiet_elsewhere
 }
 
 /// Whether anything changed outside the parts the other topics own, the

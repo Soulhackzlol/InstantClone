@@ -192,6 +192,7 @@ function renderSlots(tiles) {
 /** The feed changed: only live values move. */
 function renderLive() {
   renderReadout();
+  renderPins();
   const canvas = $('canvas');
   for (const t of currentTab()?.tiles || []) {
     const el = canvas.querySelector(`.t[data-id="${t.id}"]`);
@@ -233,14 +234,20 @@ function actionFor(t, button) {
       const timer = (S.feed.goals?.timers || []).find(x => x.id === t.src);
       return timer?.running ? 'pause' : 'start';
     }
-    case 'delay': return delayView(S.feed).main;
+    // Its body only ever turns the delay on: a brush mid-game must not cut.
+    case 'delay': return delayView(S.feed).main === 'on' ? 'on' : '';
     default: return '';
   }
 }
 
 async function fire(t, el, action) {
-  if (t.type === 'goal') return;
+  if (t.type === 'goal' || (t.type === 'delay' && !action)) return;
   flash(el);
+  // Nothing to send: turning on a delay that is on does nothing.
+  if ((t.act === 'on' || action === 'on') && S.feed.phase === 'active') {
+    toast('Already on.');
+    return;
+  }
   const r = await call('POST', '/press', { tile: t.id, action });
   if (!r.ok) {
     toast(r.error, true);
@@ -251,8 +258,10 @@ async function fire(t, el, action) {
 /** A key held down: hold keys fire once the fill completes; others on release. */
 function pressStart(e, el) {
   const t = findTile(el.dataset.id);
-  if (!t) return;
+  if (!t || e.button > 0 || keysJustMoved()) return;
   const button = e.target.closest('button');
+  // Only this finger: another one lifting must not press or let go of it.
+  const mine = ev => ev.pointerId === e.pointerId;
   const start = { x: e.clientX, y: e.clientY };
   let done = false;
   const finish = () => {
@@ -278,10 +287,10 @@ function pressStart(e, el) {
     el.classList.add('pressed');
   }
   const move = ev => {
-    if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > DRAG_SLOP * 2) cancel();
+    if (mine(ev) && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > DRAG_SLOP * 2) finish();
   };
-  const up = () => {
-    if (done) return;
+  const up = ev => {
+    if (done || !mine(ev)) return;
     finish();
     if (holds) {
       toast(t.act === 'cut' ? 'Hold Cut now until it fills.' : 'Hold this key until it fills.');
@@ -290,7 +299,7 @@ function pressStart(e, el) {
     buzz(8);
     fire(t, el, actionFor(t, button));
   };
-  const cancel = () => { if (!done) finish(); };
+  const cancel = ev => { if (mine(ev)) finish(); };
   window.addEventListener('pointerup', up);
   window.addEventListener('pointercancel', cancel);
   window.addEventListener('pointermove', move);
@@ -306,6 +315,7 @@ const FADER_SETTLE_MS = 800;
 /** A button inside a panel: skip or replay an alert, mute a source. */
 async function panelPress(t, button) {
   const act = button.dataset.act;
+  if (act === 'off-air') return putOnStream(0);
   const body = { tile: t.id, action: act };
   if (act === 'replay') body.id = Number(button.dataset.id);
   if (act === 'mute') {
@@ -321,6 +331,38 @@ async function panelPress(t, button) {
     toast(r.error, true);
     buzz([10, 60, 10]);
   }
+}
+
+function closeChatAsk() {
+  document.querySelectorAll('.cm-put').forEach(b => b.remove());
+}
+
+/** A tap on a chat line offers to show it on stream (or to take it off),
+ * and a tap on that does it: one tap alone never puts anything on air. */
+function chatTapped(row, put) {
+  buzz(5);
+  const live = row.classList.contains('live');
+  if (!put) {
+    const open = row.querySelector('.cm-put');
+    closeChatAsk();
+    if (open) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cm-put';
+    b.textContent = live ? 'Take it off stream' : 'Show on stream';
+    row.append(b);
+    b.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  closeChatAsk();
+  putOnStream(live ? 0 : Number(row.dataset.id));
+}
+
+/** Shows the chat line `id` on stream, or takes the one there off with 0. */
+async function putOnStream(id) {
+  const r = await call('POST', '/feature', { id });
+  if (!r.ok) toast(r.error, true);
+  else if (id && !r.data.shown) toast('No overlay in OBS shows messages yet. Add a Featured message layer to one.', true);
 }
 
 /** A fader moving: show the level at once, send it at most every FADER_SEND_MS. */
@@ -389,6 +431,8 @@ function wireDeck() {
       toolPressed(tool.dataset.tool);
       return;
     }
+    const line = !S.editing && e.target.closest('.cm[data-id]');
+    if (line) return chatTapped(line, e.target.closest('.cm-put'));
     const button = e.target.closest('.pn button');
     const t = button && !S.editing && findTile(button.closest('.t').dataset.id);
     if (t) panelPress(t, button);

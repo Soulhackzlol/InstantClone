@@ -182,9 +182,16 @@ pub fn write_string(s: &str, out: &mut String) {
 
 /// Parse one JSON document (RFC 8259). Trailing data is an error.
 pub fn parse(text: &str) -> Result<Value, String> {
+    parse_without(text, &[])
+}
+
+/// `parse`, passing over every field named in `skip`: it reads as null, and
+/// its value is never unpacked. For a big answer of which little is needed.
+pub fn parse_without(text: &str, skip: &[&str]) -> Result<Value, String> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         pos: 0,
+        skip,
     };
     parser.skip_ws();
     let value = parser.value(0)?;
@@ -198,6 +205,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    skip: &'a [&'a str],
 }
 
 impl Parser<'_> {
@@ -263,7 +271,12 @@ impl Parser<'_> {
             self.skip_ws();
             self.eat(b':')?;
             self.skip_ws();
-            let value = self.value(depth + 1)?;
+            let value = if self.skip.contains(&key.as_str()) {
+                self.pass_over()?;
+                Value::Null
+            } else {
+                self.value(depth + 1)?
+            };
             fields.push((key, value));
             self.skip_ws();
             match self.peek() {
@@ -298,6 +311,46 @@ impl Parser<'_> {
                 _ => return self.fail("expected ',' or ']'"),
             }
         }
+    }
+
+    /// Move past the value here by matching its brackets and quotes. What is
+    /// inside isn't checked any further: nothing reads it.
+    fn pass_over(&mut self) -> Result<(), String> {
+        let (start, mut open) = (self.pos, 0usize);
+        while let Some(b) = self.peek() {
+            match b {
+                b'"' => {
+                    self.pass_string()?;
+                    if open == 0 {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                b'{' | b'[' => open += 1,
+                b'}' | b']' if open > 1 => open -= 1,
+                b'}' | b']' if open == 1 => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                // The end of a number or a word.
+                b',' | b'}' | b']' if open == 0 && self.pos > start => return Ok(()),
+                b',' | b'}' | b']' if open == 0 => break,
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        self.fail("expected a value")
+    }
+
+    fn pass_string(&mut self) -> Result<(), String> {
+        self.eat(b'"')?;
+        while let Some(b) = self.peek() {
+            self.pos += if b == b'\\' { 2 } else { 1 };
+            if b == b'"' {
+                return Ok(());
+            }
+        }
+        self.fail("unterminated string")
     }
 
     fn number(&mut self) -> Result<Value, String> {
@@ -467,6 +520,35 @@ mod tests {
             "{\"a\":1,}",
         ] {
             assert!(parse(bad).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    /// Skipped fields read as null whatever they hold, brackets and quotes
+    /// inside strings included, and what follows them still reads.
+    #[test]
+    fn skipped_fields_are_passed_over() {
+        for held in [
+            r#"{"a":[1,{"b":"]}\""}],"c":"\\"}"#,
+            r#"[]"#,
+            r#""}, \"id\": 9""#,
+            "12.5",
+            "true ",
+        ] {
+            let text = format!(r#"[{{"data": {held},"id":7,"deep":{{"data":{held}}}}}]"#);
+            let v = parse_without(&text, &["data"]).unwrap();
+            assert_eq!(v.path("0.data"), Some(&Value::Null), "{text}");
+            assert_eq!(v.path("0.id").and_then(Value::as_f64), Some(7.0), "{text}");
+            assert_eq!(v.path("0.deep.data"), Some(&Value::Null), "{text}");
+            assert!(parse(&text).unwrap().path("0.data") != Some(&Value::Null));
+        }
+        for bad in [
+            r#"{"data":"#,
+            r#"{"data":[1}"#,
+            r#"{"data":"x}"#,
+            r#"{"data":}"#,
+            r#"{"data":,"a":1}"#,
+        ] {
+            assert!(parse_without(bad, &["data"]).is_err(), "accepted {bad}");
         }
     }
 

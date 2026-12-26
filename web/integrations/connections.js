@@ -5,7 +5,7 @@
 const CONNECTIONS = [
   ['discord', 'bubble', 'Discord', 'Messages and live-updating cards in your server.'],
   ['twitch', 'tv', 'Twitch', 'Chat, VOD markers, clips, and follows, subs and raids.'],
-  ['chats', 'users', 'Chats', 'Read every chat you stream to, plus any channel you add. No login needed.'],
+  ['chats', 'users', 'Chats', 'Read every chat you stream to, plus any channel you add.'],
   ['phone', 'bell', 'Push alerts', 'Notifications on your phone, through the free ntfy app.'],
   ['obs', 'rec', 'OBS', 'Scenes, sources and recording, through OBS\'s WebSocket.'],
   ['stream', 'screen', 'Alerts page', 'Where alerts show up on stream, and how they look.'],
@@ -116,11 +116,15 @@ const Conn = {
     const t = S.data.twitch;
     if (!t.available){
       return warnHtml('This copy of InstantClone has no Twitch app, so it can\'t log in to Twitch yet. '
-        + 'You can add your own in a couple of minutes: <a href="#" data-act="twitch-app">System › Twitch login app</a>.');
+        + 'You can add your own in a couple of minutes: <a href="#" data-act="twitch-app">System › Twitch &amp; OBS</a>.');
     }
     const other = S.data.twitch_other_channel && t.main.login
       ? warnHtml(`You're logged in as <b>${esc(t.main.login)}</b>, but your Twitch destination streams to another channel. `
-        + `VOD markers and clips go to ${esc(t.main.login)}'s channel, and fail while it's offline. `
+        + (S.data.twitch_quiet_now
+          ? `Integrations leave ${esc(t.main.login)}'s channel alone until you stream there again. Chat commands still get their answer in the chat they were typed in. `
+          : S.data.twitch_quiet_elsewhere
+            ? `Integrations still post in ${esc(t.main.login)}'s channel, because Restream or a custom server may be streaming there too. Switch that destination off to keep them quiet. `
+            : `Chat messages, VOD markers and clips go to ${esc(t.main.login)}'s channel, and clips fail while it's offline. `)
         + 'To use them on the channel you stream to, disconnect and log in with that account.')
       : '';
     const flow = t.login, logging = flow && flow.which === 'main';
@@ -131,6 +135,9 @@ const Conn = {
       + this.accountHtml('main', t.main, 'Your Twitch account', 'Log in once: InstantClone keeps it fresh.')
       + this.twitchEventsHtml(t)
       + this.accountHtml('bot', t.bot, 'Bot account (optional)', 'A second account that posts in chat instead of you.')
+      + `<label class="crash-check"><input type="checkbox" data-act="t-quiet" ${S.data.twitch_quiet_elsewhere ? 'checked' : ''}>
+        <span><span class="crash-check-title">Stay quiet while I stream to another channel</span>
+        <span class="muted">When your Twitch destination goes to a different account, like a test one, integrations don't post, clip or change anything on this channel. The rest of each integration still runs.</span></span></label>`
       + `<label class="crash-check"><input type="checkbox" data-act="t-shared" ${S.data.twitch_shared_chat ? 'checked' : ''}>
         <span><span class="crash-check-title">Shared Chat: listen to partner channels too</span>
         <span class="muted">When you share chat with other streamers, their viewers can use your commands and count toward "chat gets busy". Off: only your own chat does.</span></span></label>`
@@ -257,6 +264,14 @@ const Conn = {
         toast(el.checked ? 'Partner channels\' viewers can use your commands' : 'Only your own chat counts', 'ok');
         return true;
       }
+      case 't-quiet': {
+        const r = await api('/twitch/quiet-elsewhere', {on:el.checked});
+        if (!r.ok){ el.checked = !el.checked; toast(r.error || 'Could not save it', 'err'); return true; }
+        await refreshData();
+        this.render();
+        toast(el.checked ? 'Quiet while you stream to another channel' : 'Integrations always use this channel', 'ok');
+        return true;
+      }
       case 't-logout':
         if (!armConfirm(el, 'Chat stops. Sure?')) return true;
         await busy(el, async () => {
@@ -284,7 +299,7 @@ const Conn = {
           if (!r.ok){ toast(r.error, 'err', 6000); return; }
           await refreshData();
           this.render();
-          toast('Phone saved', 'ok');
+          toast('Push alerts saved', 'ok');
         });
         return true;
       case 'p-test':

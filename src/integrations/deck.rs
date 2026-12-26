@@ -112,6 +112,12 @@ struct KeyLook {
     /// Counts flashes, so the page flashes once per step even when two
     /// come between its reads.
     flashes: u64,
+    /// The last flash's colour, apart from the light's: a flash must not
+    /// leave the key another colour.
+    flash_color: String,
+    /// How the light was before a press flipped it, until that press's run
+    /// starts: a run that is turned away puts it back.
+    before_flip: Option<(bool, u64)>,
     /// `ok`, `failed`, `busy` or `cooldown`, and until when it shows.
     outcome: &'static str,
     outcome_until_ms: u64,
@@ -172,16 +178,16 @@ impl KeyStates {
         self.edit(integration_id, |look| match change {
             KeyChange::Flash { color } => {
                 look.flashes += 1;
-                if !color.is_empty() {
-                    look.color = color;
-                }
+                look.flash_color = color;
             }
             KeyChange::Light { color, for_ms } => {
+                look.before_flip = None;
                 look.lit = true;
                 look.color = color;
                 look.lit_until_ms = if for_ms == 0 { 0 } else { now_ms + for_ms };
             }
             KeyChange::Off => {
+                look.before_flip = None;
                 look.lit = false;
                 look.label.clear();
             }
@@ -197,15 +203,22 @@ impl KeyStates {
         let mut on = false;
         self.edit(integration_id, |look| {
             on = !look.lit_at(now_ms);
+            look.before_flip = Some((look.lit, look.lit_until_ms));
             look.lit = on;
             look.lit_until_ms = 0;
         });
         on
     }
 
-    /// How a run started from the phone went, shown on its key a moment.
+    /// How a run started from a deck went, shown on its key a moment. One
+    /// turned away never ran, so a toggle it flipped goes back.
     pub fn note_outcome(&self, integration_id: &str, status: &'static str, now_ms: u64) {
         self.edit(integration_id, |look| {
+            let before = look.before_flip.take();
+            if let (Some((lit, until_ms)), "busy" | "cooldown" | "off") = (before, status) {
+                look.lit = lit;
+                look.lit_until_ms = until_ms;
+            }
             look.outcome = status;
             look.outcome_until_ms = now_ms + OUTCOME_MS;
         });
@@ -253,19 +266,22 @@ impl KeyStates {
         self.rev.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{ "<integration id>": {lit, color, label, flashes, outcome} }`,
-    /// leaving out keys with nothing to show.
+    /// `{ "<integration id>": {lit, color, label, flashes, flash_color,
+    /// outcome} }`, leaving out keys with nothing to show. `color` is the
+    /// light's: blank while it is off, for the key's own.
     pub fn to_json(&self, now_ms: u64) -> Value {
         let keys = self.keys.lock();
         let shown = keys
             .iter()
             .filter(|(_, look)| !look.is_blank(now_ms))
             .map(|(id, look)| {
+                let lit = look.lit_at(now_ms);
                 let fields = json::obj([
-                    ("lit", Value::Bool(look.lit_at(now_ms))),
-                    ("color", json::str(&look.color)),
+                    ("lit", Value::Bool(lit)),
+                    ("color", json::str(if lit { &look.color } else { "" })),
                     ("label", json::str(look.label_at(now_ms))),
                     ("flashes", Value::Num(look.flashes as f64)),
+                    ("flash_color", json::str(&look.flash_color)),
                     ("outcome", json::str(look.outcome_at(now_ms))),
                 ]);
                 (id.clone(), fields)
@@ -311,6 +327,46 @@ mod tests {
     }
 
     #[test]
+    fn a_flash_leaves_the_key_its_colour() {
+        let states = KeyStates::default();
+        let named = |color: &str| color.to_string();
+        let light = KeyChange::Light {
+            color: named("red"),
+            for_ms: 0,
+        };
+        let flash = KeyChange::Flash {
+            color: named("green"),
+        };
+        states.change("mic", light, 0);
+        states.change("mic", flash, 0);
+        let lit = look(&states, "mic", 0).unwrap();
+        assert_eq!(lit.str_or("color", ""), "red");
+        assert_eq!(lit.str_or("flash_color", ""), "green");
+        states.change("mic", KeyChange::Off, 0);
+        assert_eq!(look(&states, "mic", 0).unwrap().str_or("color", "?"), "");
+    }
+
+    #[test]
+    fn a_toggle_goes_back_when_its_run_is_turned_away() {
+        let is_lit = |states: &KeyStates| {
+            look(states, "mic", 0)
+                .and_then(|l| l.get("lit").and_then(Value::as_bool))
+                .unwrap_or(false)
+        };
+        for refused in ["busy", "cooldown", "off"] {
+            let states = KeyStates::default();
+            assert!(states.flip("mic", 0));
+            states.note_outcome("mic", refused, 0);
+            assert!(!is_lit(&states), "{refused}");
+        }
+        let states = KeyStates::default();
+        states.flip("mic", 0);
+        states.note_outcome("mic", "ok", 0);
+        states.note_outcome("mic", "cooldown", 0);
+        assert!(is_lit(&states), "only the press that was turned away");
+    }
+
+    #[test]
     fn a_toggle_flips_and_off_clears_the_label() {
         let states = KeyStates::default();
         assert!(states.flip("brb", 0));
@@ -322,6 +378,23 @@ mod tests {
         assert!(!states.flip("brb", 0));
         states.change("brb", KeyChange::Off, 0);
         assert!(look(&states, "brb", 0).is_none());
+    }
+
+    #[test]
+    fn a_label_stays_for_its_time_or_until_it_is_changed() {
+        let states = KeyStates::default();
+        let label = |for_ms| KeyChange::Label {
+            text: "3 left".into(),
+            for_ms,
+        };
+        let shown = |now_ms| {
+            look(&states, "bet", now_ms).map_or(String::new(), |l| l.str_or("label", "").into())
+        };
+        states.change("bet", label(2_000), 1_000);
+        assert_eq!(shown(2_999), "3 left");
+        assert_eq!(shown(3_000), "", "its two seconds are over");
+        states.change("bet", label(0), 5_000);
+        assert_eq!(shown(u64::MAX), "3 left", "no time set: it stays");
     }
 
     #[test]

@@ -1,4 +1,13 @@
+// Something set up here for another tab returns to it once closed: called
+// with that tab still open, then again (the answer) with the dialog open.
+function wayBack(){
+  const tab = document.querySelector('.tab.on'), from = tab ? tab.dataset.tab : '';
+  return () => { if (from && from !== 'integrations' && modalOpen()) Modal.after = () => showTab(from); };
+}
+
 window.Integrations = {
+  // A right-click on a card: its "⋯" menu, at the mouse.
+  menuAt(btn, x, y){ Menu.open(btn, btn.dataset.id, {x, y}); },
   // The decks changed how they stand: the rail says it again.
   redraw(){ if (S.visible && S.data) render(); },
   // A guide pointing at the rail shows it with every group open, this
@@ -29,10 +38,10 @@ window.Integrations = {
     S.visible = false;
     if (!modalOpen() && !S.stage) clearInterval(S.pollTimer);
   },
-  // The Overlay tab showing its Alerts or its Goals page (`sub`), or
-  // neither any more.
+  // The Overlay tab showing its Alerts, Chat or Goals page (`sub`), or
+  // none of them any more.
   async stage(sub){
-    S.stage = sub === 'alerts' || sub === 'goals' ? sub : null;
+    S.stage = STAGE_ROOTS[sub] ? sub : null;
     if (!S.stage){
       clearTimeout(Stage.clockT);
       if (!S.visible && !modalOpen()) clearInterval(S.pollTimer);
@@ -43,7 +52,7 @@ window.Integrations = {
     if (S.stage === 'goals') Stage.loadSlugs().then(() => { if (S.stage === 'goals') Stage.render(); });
     if (S.data) Stage.render();
     else if (!(await load())){
-      const root = $(S.stage === 'alerts' ? 'ov-alerts' : 'ov-goals');
+      const root = $(STAGE_ROOTS[S.stage]);
       if (root) root.innerHTML = '<div class="lan-warn"><span class="lw-ic">⚠</span><span>The app did not answer. Is InstantClone still running?</span></div>';
     }
     // (Once the data is in: the default design is part of the alerts' look,
@@ -70,6 +79,30 @@ window.Integrations = {
     const found = S.data.integrations.find(i => i.id === id);
     if (found) openEditor(found);
   },
+  // For the chat overlay's editor: every integration, with what keeps it
+  // from working (`needs`), the platforms whose chat is set up, and the
+  // chats added on the side.
+  async forChat(){
+    if (!(await load())) return null;
+    return {integrations:S.data.integrations.map(i => ({...i, needs:needsOf(i)})), chats:Chats.setUp(), own:Chats.ownChannels(), extras:Chats.config().extra};
+  },
+  // Whether TikTok's chat is read: its mods' deletions never arrive here.
+  readsTiktok:() => !!S.data && Chats.setUp().includes('tiktok'),
+  chatStylesOf:slug => ChatOverlays.stylesOf(slug),
+  toggle,
+  // What that editor opened (`opening`: its promise) goes back to it when closed.
+  async fromChatPage(opening){
+    ChatPage.hide();
+    await opening;
+    if (modalOpen()) Modal.after = () => { showChatPage(); ChatPage.resume(); };
+  },
+  async addPreset(preset){
+    if (!S.data && !(await load())) return;
+    const back = wayBack();
+    showTab('integrations');
+    await addFrom({preset}, true);
+    back();
+  },
   // For the Studio's pickers: your goals and timers, read once if need be.
   async tracking(){
     if (!S.data) await load();
@@ -82,6 +115,7 @@ window.Integrations = {
   // which alerts play one, one for every alert, a ready-made one made a
   // file, a deleted one let go, and a design's icon.
   designUse:slug => Stage.designUse(slug),
+  alertsOf:slug => Stage.alertsOf(slug),
   useDesignEverywhere:slug => Stage.useEverywhere(slug),
   ensureDesign:slug => Stage.ensureDesign(slug),
   designGone:slug => Stage.designGone(slug),
@@ -91,19 +125,23 @@ window.Integrations = {
   uploadSound:() => uploadMedia('sound'),
   playSound:sound => playAlertSound({title:'', text:'', sound, volume:'70'}),
   // The Alerts page with no alerts yet: Twitch alerts, opened to look at.
-  async addTwitchAlerts(){
-    if (!S.data && !(await load())) return;
-    showTab('integrations');
-    await addFrom({preset:'twitch_alerts'}, true);
-  },
+  addTwitchAlerts(){ return this.addPreset('twitch_alerts'); },
   // Connections > Chats, from the OBS tab and a destination's chat line.
   // `edit`: the platform whose channel to ask for at once.
   async chats(edit){
     if (!S.data && !(await load())) return;
+    const back = wayBack();
     showTab('integrations');
     Chats.editing = edit || null;
     Conn.open('chats');
+    back();
     if (edit) focusField('ch-own-' + edit);
+  },
+  // Every connection, all folded, from Find anything.
+  async connections(){
+    if (!S.data && !(await load())) return;
+    showTab('integrations');
+    Conn.open();
   },
   // What the quick guides (tour/guides.js) ask about and do.
   guide:{

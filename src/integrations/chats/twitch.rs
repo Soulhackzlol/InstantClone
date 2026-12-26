@@ -58,12 +58,11 @@ async fn follow(sink: &Sink) -> Result<(), String> {
             }
             "JOIN" => sink.reading(),
             "RECONNECT" => return Ok(()),
-            "PRIVMSG" => {
-                if let Some(chat) = irc::chat_message(&msg) {
-                    sink.heard(chat);
+            _ => {
+                if let Some(news) = irc::chat_news(&msg) {
+                    sink.tell(news).await;
                 }
             }
-            _ => {}
         }
     }
 }

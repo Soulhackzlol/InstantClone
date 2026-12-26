@@ -25,6 +25,7 @@ const TEXT = {
     studio: 'Studio', broadcast: 'Broadcast', arcade: 'Arcade', glass: 'Glass', paper: 'Paper',
     colorLive: 'Live', colorFilling: 'Building', colorCut: 'Cut', colorAccent: 'Ready',
     lookHint: 'Every key uses this theme. Each theme keeps its own colours. Animations, under Other PC and animations, set how often keys redraw, so every theme also works on Ajazz.',
+    version: 'Plugin version',
     online: 'Connected', connecting: 'Connecting…', closed: "InstantClone isn't running",
     auth: 'Needs the link from InstantClone, Integrations tab, Decks',
     integration: 'Integration', reload: 'Reload', pick: 'Pick an integration',
@@ -47,6 +48,7 @@ const TEXT = {
     studio: 'Estudio', broadcast: 'Emisión', arcade: 'Arcade', glass: 'Cristal', paper: 'Papel',
     colorLive: 'Directo', colorFilling: 'Cargando', colorCut: 'Corte', colorAccent: 'Listo',
     lookHint: 'Todas las teclas usan este tema. Cada tema guarda sus colores. Las animaciones, en Otro PC y animaciones, deciden cada cuánto se redibujan, así cada tema va bien en Ajazz.',
+    version: 'Versión del plugin',
     online: 'Conectado', connecting: 'Conectando…', closed: 'InstantClone no está abierto',
     auth: 'Falta el enlace de InstantClone, pestaña Integraciones, Decks',
     integration: 'Integración', reload: 'Recargar', pick: 'Elige una integración',
@@ -191,7 +193,11 @@ function showIntegrations(loaded, error) {
   add('', text.pick);
   for (const each of list) add(each.id, each.enabled ? each.name : `${each.name} (${text.isOff})`);
   // A picked one that is gone stays shown, so the key's setting is never lost silently.
-  if (settings.id && !list.some((each) => each.id === settings.id)) add(settings.id, `${settings.name || settings.id} (${text.gone})`);
+  // Only a list that loaded can say it is gone.
+  if (settings.id && !list.some((each) => each.id === settings.id)) {
+    const name = settings.name || settings.id;
+    add(settings.id, loaded && !error ? `${name} (${text.gone})` : name);
+  }
   select.value = settings.id || '';
   note.hidden = !error && (!loaded || list.length > 0);
   note.textContent = error ? text.cantList + error : text.noneYet;
@@ -297,6 +303,8 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, infoJson, acti
   for (const node of document.querySelectorAll('[data-text]')) {
     node.textContent = text[node.dataset.text] || '';
   }
+  const { version } = info.plugin || {};
+  $('version').textContent = version ? `${text.version} ${version}` : '';
   showStatus('connecting');
   $('delay-card').hidden = actionId !== ACTION.delay;
   $('integration-card').hidden = actionId !== ACTION.integration;

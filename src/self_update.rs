@@ -310,8 +310,7 @@ fn running_sha256() -> Option<&'static str> {
     static HASH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     HASH.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
-        let bytes = std::fs::read(exe).ok()?;
-        Some(crate::sha256::hex(&bytes))
+        crate::sha256::hex_of_file(&exe).ok()
     })
     .as_deref()
 }
@@ -321,9 +320,8 @@ fn running_sha256() -> Option<&'static str> {
 /// where it is and the staged file is dropped, so the relaunch that follows
 /// starts the current version again.
 fn install(s: &Staged) -> Result<(), String> {
-    let still_verified = std::fs::read(&s.staged)
-        .map(|bytes| crate::sha256::hex(&bytes).eq_ignore_ascii_case(&s.sha256))
-        .unwrap_or(false);
+    let still_verified = crate::sha256::hex_of_file(&s.staged)
+        .is_ok_and(|hash| hash.eq_ignore_ascii_case(&s.sha256));
     if !still_verified {
         let _ = std::fs::remove_file(&s.staged);
         return Err("the staged update changed or vanished before the restart".into());
@@ -556,8 +554,8 @@ fn http_get_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
     if resp.status() != 200 {
         return Err(format!("server returned HTTP {}", resp.status()));
     }
-    // The release exe is ~1.2 MB; lift the reader's default cap well above
-    // that so a future, larger build still downloads.
+    // The release exe is several MB; lift the reader's default cap well
+    // above that so a future, larger build still downloads.
     resp.body_mut()
         .with_config()
         .limit(64 * 1024 * 1024)
@@ -695,40 +693,28 @@ mod tests {
         let _ = child.wait();
     }
 
+    /// The one check between a tampered download and running it: only a
+    /// whole SHA-256 on the line of the right file counts.
     #[test]
-    fn parses_standard_sha256sums_line() {
-        let body = format!("{}  {NAME}\n", "a".repeat(64));
-        assert_eq!(parse_checksum(&body, NAME), Some("a".repeat(64)));
-    }
-
-    #[test]
-    fn picks_the_right_file_among_several() {
-        let body = format!(
-            "{}  other-file.exe\n{}  {NAME}\n",
-            "b".repeat(64),
-            "c".repeat(64)
-        );
-        assert_eq!(parse_checksum(&body, NAME), Some("c".repeat(64)));
-    }
-
-    #[test]
-    fn tolerates_binary_mode_star_and_uppercase() {
-        let body = format!("{} *{NAME}\n", "A".repeat(64));
-        assert_eq!(parse_checksum(&body, NAME), Some("a".repeat(64)));
-    }
-
-    #[test]
-    fn rejects_non_hex_and_wrong_length() {
-        let body = format!("{}  {NAME}\n", "z".repeat(64));
-        assert_eq!(parse_checksum(&body, NAME), None);
-        let short = format!("{}  {NAME}\n", "a".repeat(40));
-        assert_eq!(parse_checksum(&short, NAME), None);
-    }
-
-    #[test]
-    fn none_when_file_absent() {
-        let body = format!("{}  some-other.exe\n", "a".repeat(64));
-        assert_eq!(parse_checksum(&body, NAME), None);
+    fn a_checksum_is_read_from_its_own_files_line_only() {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let upper = "A".repeat(64);
+        for (case, body, found) in [
+            ("alone", format!("{a}  {NAME}\n"), Some(&a)),
+            (
+                "second",
+                format!("{b}  other.exe\n\n{a}  {NAME}\n"),
+                Some(&a),
+            ),
+            ("binary mode", format!("{upper} *{NAME}\n"), Some(&a)),
+            ("another file", format!("{a}  other.exe\n"), None),
+            ("a longer name", format!("{a}  {NAME}.sig\n"), None),
+            ("not hex", format!("{}  {NAME}\n", "z".repeat(64)), None),
+            ("a SHA-1", format!("{}  {NAME}\n", "a".repeat(40)), None),
+            ("empty", String::new(), None),
+        ] {
+            assert_eq!(parse_checksum(&body, NAME).as_ref(), found, "{case}");
+        }
     }
 
     #[test]

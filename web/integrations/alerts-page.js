@@ -34,11 +34,12 @@ function designIconHtml(theme){
     : `<span class="ovg-tile-ic">${svg('layers')}</span>`;
 }
 // How alerts look is the Overlay tab's Alerts page: there from anywhere,
-// leaving an editor only if it can be left.
+// once an open editor is saved or left.
 function openAlertsPage(){
-  if (modalOpen()){ Modal.close(); if (modalOpen()) return; }
-  showTab('overlay');
-  showSubTab('overlay', 'alerts');
+  whenClosed(() => {
+    showTab('overlay');
+    showSubTab('overlay', 'alerts');
+  });
 }
 
 // Each theme as web/alerts.html draws it: its name, colors, opacity (%),
@@ -92,7 +93,7 @@ function alertsPill(){
   const a = S.data.alerts || {};
   if (a.in_obs) return ['ok', 'in OBS'];
   if (a.elsewhere) return ['warn', 'not in OBS'];
-  return ['todo', 'Add to OBS'];
+  return ['todo', 'Add'];
 }
 
 // Is the alerts page in OBS, with one click to put it there. `compact`

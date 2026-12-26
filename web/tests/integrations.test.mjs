@@ -575,6 +575,14 @@ test('the catalog finds by every word, and Recommended takes turns between kinds
   catalog.query = '';
 });
 
+test('a Pin step reads as what it does, and says what it still needs', () => {
+  const sentence = params => call('stepSentence', { type: 'pin', params }).replace(/<[^>]+>/g, '');
+  assert.equal(sentence({ text: 'No scope', for: '3m' }), 'Pin “No scope” for 3m');
+  assert.equal(sentence({ text: '{input}' }), 'Pin “{input}” until it is done');
+  assert.equal(sentence({ action: 'done', text: 'No scope' }), 'Take down the pin “No scope”');
+  assert.equal(sentence({ action: 'clear' }), 'Take every pin down');
+});
+
 test('a Deck key step offers what the app runs, and a phone deck key names the button', () => {
   assert.deepEqual(Object.keys(plain(page.inside('DECK_KEY_ACTIONS'))), rustList('src/integrations/model.rs', 'DECK_KEY_ACTIONS'));
   assert.deepEqual(Object.keys(plain(page.inside('DECK_KEY_COLORS'))), rustList('src/integrations/model.rs', 'DECK_COLORS'));
@@ -594,4 +602,121 @@ test('a Deck key step offers what the app runs, and a phone deck key names the b
   assert.deepEqual(data.integrations[0].handlers[0].trigger.deck_keys, ['Clip']);
   assert.equal(data.integrations[0].handlers[1].trigger.deck_keys, undefined);
   assert.deepEqual(data.integrations[1].handlers[0].trigger.deck_keys, []);
+});
+
+test('a value remembered from another one previews filled in', () => {
+  given();
+  const step = (type, params) => ({ type, params, then: [], else: [] });
+  const handler = { trigger: { type: 'chat_command', command: '!vote' }, steps: [
+    step('edit_text', { input: 'Who next? Jett', op: 'between', a: '', b: '?', save_as: 'asked' }),
+    step('set_var', { name: 'question', value: '{asked}?' }),
+  ] };
+  assert.equal(call('sampleMap', handler).question, 'Who next?');
+});
+
+test('the Chats card counts the chats being read, your other Twitch channel\'s too', () => {
+  const chat = (kind, platform, channel, state) => ({ key: `${platform}:${channel}`, kind, platform, channel, state, note: '' });
+  const show = (chat_state, status, other = false) => given({
+    twitch: { main: { login: 'main_me', chat: chat_state } }, twitch_other_channel: other, chats: { status },
+  });
+  const summary = () => plain(page.inside('Chats').summary());
+  const row = () => page.inside('Chats').streamedRows();
+  const login = () => page.inside('Chats').twitchRow();
+
+  // Waiting chats aren't green: only one being read is.
+  show('connected', [chat('own', 'kick', 'me', 'ready')]);
+  assert.deepEqual(summary(), ['ok', '1 reading']);
+  assert.equal(row(), '');
+  show('connecting', [chat('own', 'kick', 'me', 'ready')]);
+  assert.deepEqual(summary(), ['', '2 chats']);
+
+  // The other channel's row is there before going live, saying where it's from.
+  const second = state => ({ ...chat('streamed', 'twitch', 'second_me', state), destination: 'Test <b>' });
+  show('connected', [second('ready')], true);
+  assert.match(row(), /second_me<.*from your destination.*Test &lt;b&gt;/s);
+  assert.match(row(), /Joins when you&#39;re live/);
+  assert.match(login(), /Connected/);
+  assert.deepEqual(summary(), ['ok', '1 reading']);
+  show('connected', [second('reading')], true);
+  assert.deepEqual(summary(), ['ok', '1 reading']);
+  assert.match(row(), /second_me/);
+  // The logged-in channel isn't the live one, and doesn't look like it.
+  assert.match(login(), /Not streaming here/);
+  assert.doesNotMatch(login(), /Connected/);
+  // Live on both, both are read.
+  show('connected', [chat('streamed', 'twitch', 'second_me', 'reading')]);
+  assert.deepEqual(summary(), ['ok', '2 reading']);
+  assert.match(login(), /Connected/);
+  given();
+});
+
+test('a chat trigger can pick one of your channels where you have several', () => {
+  const chat = (platform, channel, kind = 'own') => ({ key: `${platform}:${channel}`, kind, platform, channel, state: 'ready', note: '' });
+  const set = status => given({ twitch: { main: { login: 'main_me', chat: 'connected' } }, chats: { status } });
+  const choices = t => plain(call('chatChoices', t)).map(c => c.key);
+  const tick = (t, name, checked) => call('setChatPlatform', t, { dataset: { name }, checked });
+
+  // One channel a platform: the platform is all there is to pick.
+  set([chat('kick', 'me'), chat('twitch', 'friend', 'extra')]);
+  assert.deepEqual(choices({}), ['twitch', 'kick', 'youtube', 'tiktok']);
+
+  set([chat('twitch', 'second_me', 'streamed'), chat('kick', 'me')]);
+  const t = {};
+  assert.deepEqual(choices(t), ['twitch:', 'twitch:second_me', 'kick', 'youtube', 'tiktok']);
+  tick(t, 'twitch:', false);
+  assert.deepEqual(plain(t.platforms), ['twitch:second_me', 'kick', 'youtube', 'tiktok']);
+  assert.equal(call('chatsLabel', t), 'Twitch (second_me), Kick, YouTube, TikTok');
+  // Both of them ticked is Twitch, so a third one would count too.
+  tick(t, 'kick', false);
+  tick(t, 'twitch:', true);
+  assert.deepEqual(plain(t.platforms), ['twitch', 'youtube', 'tiktok']);
+  tick(t, 'kick', true);
+  assert.deepEqual(plain(t.platforms), []);
+  assert.equal(call('chatsLabel', t), 'every chat');
+  // The last one stays ticked.
+  const only = { platforms: ['twitch:second_me'] }, box = { dataset: { name: 'twitch:second_me' }, checked: false };
+  assert.equal(call('setChatPlatform', only, box), false);
+  assert.equal(box.checked, true);
+
+  // A channel that is gone can still be seen, and unticked.
+  set([]);
+  assert.deepEqual(choices(only), ['twitch:', 'twitch:second_me', 'kick', 'youtube', 'tiktok']);
+  assert.match(call('chatsHtml', only, 'chats'), /data-name="twitch:second_me" checked/);
+  assert.doesNotMatch(call('chatsHtml', only, 'chats'), /data-name="twitch:" checked/);
+  given();
+});
+
+test('the same command in two chats is no clash', () => {
+  const command = (id, platforms) => ({ id, name: id, enabled: true, handlers: [{ enabled: true, trigger: { type: 'chat_command', command: '!rank', platforms }, steps: [] }] });
+  given({ integrations: [command('there', ['twitch:second_me', 'kick'])] });
+  for (const [chats, clashes] of [[['twitch:'], false], [['youtube'], false], [['twitch:second_me'], true], [['twitch'], true], [['kick:me'], true], [[], true]]) {
+    assert.equal(!!call('commandClash', command('here', chats)), clashes, chats.join() || 'every chat');
+  }
+  given();
+});
+
+test('an integration that acts on Twitch says when it keeps quiet', () => {
+  // `quiet` is what the app says it does now, not the setting.
+  const card = (type, quiet, other = true, trigger = { type: 'event', event: 'hold_opened' }) => {
+    given({ twitch: { available: true, main: { login: 'main_me', chat: 'connected' } }, twitch_other_channel: other, twitch_quiet_elsewhere: true, twitch_quiet_now: quiet && other,
+      connections: { discord: [], phone: { topic: 'x' } }, chats: { status: [], config: { kick: '', youtube: '', via: [], extra: [] } }, stats: {}, shortcuts: { refused: [] } });
+    const step = { type, enabled: true, params: { text: 'hi', title: 'hi', description: 'hi' }, then: [], else: [] };
+    const made = { id: 'a', name: 'A', enabled: true, handlers: [{ enabled: true, trigger, conditions: [], steps: [step] }] };
+    // Keeping quiet is no problem to fix; a clip to an offline channel is.
+    assert.equal(call('needsOf', made), quiet || !other || type !== 'clip' ? '' : 'Other channel');
+    return (plain(call('cardInfo', made)).flag || {}).label;
+  };
+  assert.equal(card('chat', true), 'Quiet on Twitch');
+  assert.equal(card('clip', true), 'Quiet on Twitch');
+  assert.equal(card('overlay', true), undefined, 'the rest still runs');
+  // An answer goes to the chat it was asked in; a clip still can't be made.
+  const asked = { type: 'chat_command', command: '!hi' };
+  assert.equal(card('chat', true, true, asked), undefined);
+  assert.equal(card('clip', true, true, asked), 'Quiet on Twitch');
+  assert.equal(card('chat', true, false), undefined, 'streaming to the logged-in channel');
+  // With the check off, or a destination that may reach that channel too,
+  // they go to a channel that may be offline.
+  assert.equal(card('clip', false), 'Other channel');
+  assert.equal(card('chat', false), undefined, 'a message there is posted');
+  given();
 });

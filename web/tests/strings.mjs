@@ -14,7 +14,7 @@ import { readWebFile, sourceOf } from './web-files.mjs';
 const WEB = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const REPO = path.dirname(WEB);
 /** The pages the translator runs on, and the scripts they load. */
-export const PAGES = ['index.html', 'dock.html', 'dock.js', 'integrations.js', 'studio.js', 'phone.html', 'chat.html'];
+export const PAGES = ['index.html', 'dock.html', 'dock.js', 'integrations.js', 'studio.js', 'phone.html', 'chat.html', 'chat-editor.html', 'chat-overlay.js'];
 const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rarr: '→', larr: '←', middot: '·', hellip: '…', times: '×', mdash: '-', ndash: '-',
   le: '≤', ge: '≥', uarr: '↑', darr: '↓', minus: '−', ensp: ' ' };
@@ -214,6 +214,7 @@ const CODE = [
  * look like words, not code.
  */
 export function readsAsWords(text, inMarkup = false) {
+  if (text.startsWith('#version ')) return false;   // a shader
   // "{}: no hotkey set" reads from its words, not the colon a value left.
   const bare = text.replace(/\{\}/g, ' ').trim().replace(/^[·,:;.]\s+(?=\S+\s)/, '');
   if (!/[A-Za-z]{2}/.test(bare)) return false;
@@ -266,9 +267,11 @@ export function pageStrings() {
   return seen;
 }
 
-/** Strings the app sends for the pages to show: the catalog, the platforms. */
+/** Strings kept outside the pages for them to show: the catalog, the platforms, the Studio's lists. */
 const RUST_SHOWN = [
   ['src/integrations/presets.rs', /^\s*(?:name|description): "((?:[^"\\]|\\.)*)",?$/gm],
+  // The Studio's lists: its widgets, animations and looks.
+  ['web/overlay-runtime.js', /\blabel: '((?:[^'\\]|\\.)*)'/g],
   ['src/web.rs', /"(?:label|key_help|tip)":"((?:[^"\\]|\\.)*)"/g],
   ['src/integrations/event.rs', /EventKind::\w+ => "([A-Z][^"]*)"/g],
   ['src/instance_lock.rs', /\("([A-Z][a-z]+)", \[0x/g],

@@ -26,6 +26,10 @@ const MAX_ANSWER: usize = 8 * 1024 * 1024;
 /// Global sets, under this key in `rooms`.
 const GLOBAL: &str = "global";
 
+/// Fields nothing here reads: every size of each picture, who made it.
+/// Unpacked, a big set of them takes ten times its size in memory.
+const UNREAD: &[&str] = &["data", "host", "owner", "user", "urls", "animated"];
+
 type Names = HashMap<String, String>;
 /// Reads one service's answer into names and pictures.
 type ReadSet = fn(&Value) -> Vec<(String, String)>;
@@ -175,7 +179,7 @@ async fn fetch(url: &str) -> Result<Option<Value>, String> {
         .send("an emote service")
         .await?;
     match answer.status {
-        200 => json::parse(&answer.text())
+        200 => json::parse_without(&answer.text(), UNREAD)
             .map(Some)
             .map_err(|_| format!("{url} sent something unreadable")),
         404 => Ok(None),
@@ -272,9 +276,11 @@ mod tests {
 
     #[test]
     fn each_service_answer_reads_into_names_and_pictures() {
-        let seven = json::parse(
-            r#"{"emote_set":{"emotes":[{"name":"peepoClap","id":"01FNEXWQJG000FZADBM40VPG4E"},
+        let seven = json::parse_without(
+            r#"{"user":{"id":"9"},"emote_set":{"emotes":[
+               {"name":"peepoClap","data":{"name":"other","id":"x"},"id":"01FNEXWQJG000FZADBM40VPG4E"},
                {"name":"bad","id":"../x"}]}}"#,
+            UNREAD,
         )
         .unwrap();
         assert_eq!(
@@ -284,16 +290,18 @@ mod tests {
                 "https://cdn.7tv.app/emote/01FNEXWQJG000FZADBM40VPG4E/2x.webp".to_string()
             )]
         );
-        let bttv = json::parse(
+        let bttv = json::parse_without(
             r#"{"channelEmotes":[{"id":"5ada077451d4120ea3918426","code":"blobDance"}],
-                "sharedEmotes":[{"id":"566ca04265dbbdab32ec054a","code":"cdL"}]}"#,
+                "sharedEmotes":[{"id":"566ca04265dbbdab32ec054a","code":"cdL","user":{"id":"1"}}]}"#,
+            UNREAD,
         )
         .unwrap();
         let names: Vec<String> = bttv_user(&bttv).into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["blobDance", "cdL"]);
-        let ffz = json::parse(
+        let ffz = json::parse_without(
             r#"{"default_sets":[3],"sets":{"3":{"emoticons":[{"id":25927,"name":"CatBag"}]},
                 "99":{"emoticons":[{"id":1,"name":"NotForEveryone"}]}}}"#,
+            UNREAD,
         )
         .unwrap();
         assert_eq!(

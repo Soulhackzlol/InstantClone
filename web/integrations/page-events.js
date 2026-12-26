@@ -26,6 +26,13 @@ function onActivateKey(e){
     if (first) first.click();
     return;
   }
+  // Enter in a connection's field saves it, as its button does.
+  if (e.key === 'Enter' && !e.isComposing && e.target.matches('.ig-cx-in input[data-bind]')){
+    let box = e.target.parentElement, save = null;
+    while (!save && box.closest('.ig-cx-in')){ save = box.querySelector('.ic-btn-primary[data-act$="-save"]'); box = box.parentElement; }
+    if (save && !save.disabled){ e.preventDefault(); save.click(); }
+    return;
+  }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role="button"][data-act]')){
     e.preventDefault();
     e.target.click();

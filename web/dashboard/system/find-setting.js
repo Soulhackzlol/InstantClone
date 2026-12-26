@@ -2,20 +2,19 @@
 // Every searchable section carries data-find keywords for words people
 // search with that its own text may not contain ("keybind", "brb", "port
 // 7799"). A section matches when every typed word appears in its title,
-// keywords or text. Title hits rank first, then keyword hits, then body
-// text; a title or keyword counts when one of its words starts with what was
-// typed, so "port" ranks Ports above a section that merely mentions
-// "support". Integrations answer by name, and the main tabs by theirs.
+// keywords or text, as the start of a word: "port" finds Ports, not "support".
+// Title hits rank first, then keyword hits. A section that only mentions the
+// words in its text is listed when nothing is called that. Integrations answer by name, and the main tabs by theirs.
 //
 // Two boxes share it: the one in the System header, and the one "/" opens
 // over any other tab.
 const FIND_LIMIT = 7;
 // Sections searched: System's, and any other tab's that asks to be found.
 // The decks' cards are in a dialog that leaves the tab's panel once opened.
-const FIND_SECTIONS = '[data-pane="system"] .sub-pane > [data-find], .tab-pane:not([data-pane="system"]) [data-find], #decks-dialog [data-find]';
+const FIND_SECTIONS = '.tab-pane [data-find], #decks-dialog [data-find]';
 function findTitle(section){
   if (section.dataset.title) return section.dataset.title;
-  const label = section.querySelector('.ic-label');
+  const label = section.querySelector('.ic-label, .set-group > h3, .set-t > b');
   if (!label) return '';
   const copy = label.cloneNode(true);
   copy.querySelectorAll('.tag, .muted').forEach(extra => extra.remove());
@@ -30,12 +29,13 @@ function findTabName(pane){
 }
 function findSections(words){
   return [...document.querySelectorAll(FIND_SECTIONS)]
-    .filter(section => !section.hidden)
+    // A page of a tab counts while another one is open.
+    .filter(section => !section.hidden || section.matches('.sub-pane'))
     .map(section => {
       const title = findTitle(section);
       const keywords = section.dataset.find || '';
-      const haystack = (title + ' ' + keywords + ' ' + section.textContent).toLowerCase();
-      if (!words.every(word => haystack.includes(word))) return null;
+      const haystack = title + ' ' + keywords + ' ' + section.textContent;
+      if (!words.every(word => findStartsAWord(haystack, word))) return null;
       const score = words.reduce((sum, word) =>
         sum + (findStartsAWord(title, word) ? 2 : findStartsAWord(keywords, word) ? 1 : 0), 0);
       const pane = section.dataset.deck ? 'integrations' : section.closest('.tab-pane').dataset.pane;
@@ -69,9 +69,15 @@ function findTabs(words){
 function findSearch(query){
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  return [...findTabs(words), ...findSections(words), ...findIntegrations(words)]
+  const found = [...findTabs(words), ...findSections(words), ...findIntegrations(words)];
+  const named = found.filter(match => match.score > 0);
+  return (named.length ? named : found)
     .sort((a, b) => b.score - a.score)
     .slice(0, FIND_LIMIT);
+}
+// Opens an element that is folded, or inside something that is.
+function openFolds(target){
+  for (let el = target.closest('details'); el; el = el.parentElement.closest('details')) el.open = true;
 }
 function findGo(match){
   if (match.kind === 'tab') return showTab(match.pane);
@@ -80,21 +86,30 @@ function findGo(match){
     Integrations.open(match.id);
     return;
   }
+  if (match.section.dataset.go === 'connections'){ Integrations.connections(); return; }
   if (match.section.dataset.deck){
     showTab('integrations');
     openDecks(match.section.dataset.deck);
     return;
   }
-  if (match.pane !== 'system') showTab(match.pane);
+  // Showing the open tab again would replay its entrance.
+  if (match.section.closest('.tab-pane').hidden) showTab(match.pane);
   if (match.subtab) showSubTab(match.pane, match.subtab);
-  // Screens shows one of its editors at a time (screens.js).
+  // The OBS tab shows one app's setup at a time.
+  const app = match.section.closest('[data-tab-app]');
+  if (app) showSubTab(match.pane, app.dataset.tabApp);
+  // Extras shows one of its editors at a time (screens.js).
   if (match.section.dataset.screen) screensShow(match.section.dataset.screen);
-  if (match.section.tagName === 'DETAILS') match.section.open = true;
+  openFolds(match.section);
   match.section.scrollIntoView({behavior: 'smooth', block: 'start'});
   match.section.classList.remove('sys-found');
   void match.section.offsetWidth;
   match.section.classList.add('sys-found');
+  match.section.addEventListener('animationend', dropFoundGlow);
+  match.section.addEventListener('animationcancel', dropFoundGlow);
 }
+// Left on, the glow would play again each time its page is shown.
+function dropFoundGlow(e){ if (e.animationName === 'sysFound') e.currentTarget.classList.remove('sys-found'); }
 /** One search box and its list: typing, arrows, Enter and Escape. */
 function wireFind(input, box, done){
   let matches = [], active = 0;
@@ -194,8 +209,8 @@ function openFindPop(){
   document.addEventListener('keydown', e => {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
-    // Not over an open dialog: some stay in the page, hidden, when shut.
-    if (document.querySelector('.ic-modal:not([hidden])')) return;
+    // Not over an open dialog, the tour or setup: some stay in the page, hidden, when shut.
+    if (document.querySelector('#tour:not([hidden]),#wizard:not([hidden]),.ic-modal:not([hidden]),.ovc-modal:not([hidden]),#ov-studio:not([hidden])')) return;
     e.preventDefault();
     if (!document.querySelector('.tab-pane[data-pane="system"]').hidden) $('sys-find').focus();
     else openFindPop();

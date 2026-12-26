@@ -62,7 +62,7 @@
 /* A group's title folds it. */
 .ig-rail-h{appearance:none;display:flex;align-items:center;gap:8px;width:100%;min-height:26px;margin-bottom:2px;padding:2px 10px;
   border:0;border-radius:6px;background:none;font:inherit;color:var(--fg-3);text-align:left;cursor:pointer;
-  transition:color .15s var(--ease-out),background-color .15s var(--ease-out)}
+  transition:color .15s var(--ease-out),background-color .15s var(--ease-out),scale .2s var(--ease-out)}
 .ig-rail-h .ic-label{margin:0;color:inherit}
 .ig-rail-h:hover{color:var(--fg);background:var(--surface-2)}
 .ig-rail-h:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -82,7 +82,7 @@
 .ig-rail-icon:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ig-rail-icon.todo{color:var(--fg-3);background:none}
 .ig-rail-icon .ig-rail-dot{position:absolute;top:-3px;right:-3px;width:9px;height:9px;box-shadow:0 0 0 2px var(--surface)}
-.ig-rail-icon.todo .ig-rail-dot{background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 2px var(--surface)}
+.ig-rail-icon.todo .ig-rail-dot{background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--fg-4),0 0 0 2px var(--surface)}
 .ig-rail-row{appearance:none;display:flex;align-items:center;gap:9px;width:100%;min-height:32px;padding:6px 10px;border:0;
   border-radius:8px;background:none;font:inherit;font-size:13px;color:var(--fg-2);text-align:left;cursor:pointer;
   transition:background-color .15s var(--ease-out),color .15s var(--ease-out),transform .15s var(--ease-out)}
@@ -112,12 +112,13 @@
   .ig-rail-ind,.ig-rail-k,.ig-rail-chev{transition:none}
 }
 .ig-rail-row.warn .ig-rail-v{color:var(--warn)}
-/* Not set up yet: a hollow ring in the accent, and the offer, quiet until
-   pointed at, so a column of them doesn't shout. */
-.ig-rail-row.todo{color:var(--fg-3)}
-.ig-rail-row.todo .ig-rail-dot{background:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
-.ig-rail-row.todo .ig-rail-v{color:var(--fg-3)}
-.ig-rail-row.todo:hover .ig-rail-v,.ig-rail-row.todo:focus-visible .ig-rail-v{color:var(--accent);font-weight:600}
+/* Not set up yet: a grey hollow ring (nothing is on), and the offer in a
+   soft accent, since that is the part to press. */
+.ig-rail-row.todo .ig-rail-dot{background:none;box-shadow:inset 0 0 0 1.5px var(--fg-4)}
+.ig-rail-row.todo .ig-rail-v{color:color-mix(in oklch,var(--accent) 72%,var(--fg-4))}
+.ig-rail-row.todo:hover .ig-rail-v,.ig-rail-row.todo:focus-visible .ig-rail-v{color:var(--accent)}
+/* A kind you have none of steps back; the picked one never does. */
+.ig-rail-row.zero:not(.on,:hover){color:var(--fg-4)}
 .ig-rail-row.add{color:var(--fg-3)}
 /* Narrow: the panel goes above the page, its rows as wrapping pills. */
 @media (max-width:860px){
@@ -183,24 +184,26 @@
 .ic-pill.todo .ic-pill-v::after{content:" +"}
 /* Segmented controls, with the dashboard's sliding pill. */
 .ig-seg{display:inline-flex;flex:0 0 auto;flex-wrap:wrap;max-width:100%}
-.ig-seg .sub-tab{flex:0 0 auto;padding:6px 13px;transition:color .2s var(--ease-out),transform .15s var(--ease-out)}
-.ig-seg .sub-tab:active{transform:scale(.96)}
-.ig-seg .sub-tab-ind{bottom:auto;opacity:0;transition:left .28s var(--ease-out),top .28s var(--ease-out),width .28s var(--ease-out),opacity .2s var(--ease-out)}
+.ig-seg .sub-tab{flex:0 0 auto;padding:6px 13px}
+.ig-seg .sub-tab-ind{bottom:auto;opacity:0;transition:opacity .2s var(--ease-out)}
 .ig-views .sub-tab{padding:6px 9px}
 .ig-views svg{width:14px;height:14px;display:block}
-/* On a phone: search takes the rest of its line. */
-@media (max-width:520px){.ig-head .ig-search{flex:1;width:auto;min-width:0}}
+/* On a phone: the title has its line, search takes the rest of the next. */
+@media (max-width:520px){.ig-head-t{flex:1 1 calc(100% - 50px)}.ig-head .ig-search{flex:1;width:auto;min-width:0}}
 /* Grid. */
 .ig-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:20px}
 .ig-card{padding:10px;gap:10px;cursor:default}
 .ig-card .dcard-screen{display:flex;align-items:flex-start;height:96px;overflow:hidden;padding:10px;border-radius:6px;cursor:pointer;
-  transition:border-color .15s var(--ease-out)}
+  transition:border-color .15s var(--ease-out),scale .2s var(--ease-out)}
 .ig-card .dcard-screen:hover{border-color:color-mix(in oklch,var(--dc,var(--accent)) 45%,var(--line))}
 .ig-card .dcard-screen:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ig-card-foot{display:flex;align-items:center;gap:9px;padding:2px 4px 4px}
 .ig-card-foot .dcard-icon,.ig-row .dcard-icon{width:28px;height:28px;border-radius:8px}
 .ig-card-foot .dcard-icon svg,.ig-row .dcard-icon svg{width:14px;height:14px}
-.ig-card .dcard-name{font-size:13px}
+/* A long name takes a second line instead of losing its end, as in the catalog. */
+.ig-card .dcard-name{font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  white-space:normal;overflow-wrap:anywhere}
+.ig-card-foot .ig-more{margin-inline:-5px -3px}
 .ig-card .dcard-host{font-size:10.5px;font-family:inherit;font-variant-numeric:tabular-nums}
 .ig-flag{min-width:0;max-width:none}
 /* No backdrop blur here: the badge's background is solid, so a blur behind
@@ -214,11 +217,6 @@
   background:color-mix(in oklch,var(--danger) 10%,var(--surface-3))}
 .ig-flag.bad .d-dot{background:var(--danger);box-shadow:0 0 6px var(--danger)}
 .ig-add-tile{min-height:150px}
-/* Switches: a bigger hit area and a knob that stretches on press. */
-.ig-pane .dcard-switch::after{content:'';position:absolute;inset:-11px -4px}
-.ig-pane .dcard-switch>span{transition:transform .22s var(--ease-spring),width .15s var(--ease-out),background .2s var(--ease-out)}
-.ig-pane .dcard-switch:active>span{width:18px}
-.ig-pane .dcard-switch.on:active>span{transform:translateX(12px)}
 .ig-pane .dcard-switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* List. */
 .ig-list{display:flex;flex-direction:column;gap:8px}
@@ -268,7 +266,7 @@
 .ig-st-who{font-size:12px;color:color-mix(in oklch,var(--pk) 70%,var(--fg-2));margin-top:2px}
 .ig-st-desc{margin:0;font-size:13px;line-height:1.55;color:var(--fg-2);text-wrap:pretty}
 .ig-st-list{list-style:none;margin:0;padding:4px;display:flex;flex-direction:column;gap:2px;border-radius:10px;
-  background:color-mix(in oklch,var(--bg) 55%,transparent);box-shadow:inset 0 0 0 1px var(--line)}
+  background:color-mix(in oklab,var(--bg) 55%,transparent);box-shadow:inset 0 0 0 1px var(--line)}
 .ig-st-list li{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:7px;font-size:13px;color:var(--fg)}
 .ig-st-ic{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:7px;color:var(--pk);
   background:color-mix(in oklch,var(--pk) 12%,transparent)}
@@ -350,10 +348,6 @@
 .ig-act-empty{padding:6px 4px;color:var(--fg-3)}
 /* Modal shell. */
 .ig-modal .dest-form:focus{outline:none}
-.ig-modal.closing .ic-modal-backdrop{animation:igFadeOut .18s var(--ease-out) forwards}
-.ig-modal.closing .dest-form{animation:igModalOut .18s var(--ease-out) forwards}
-@keyframes igFadeOut{to{opacity:0}}
-@keyframes igModalOut{to{opacity:0;transform:translateY(6px) scale(.98)}}
 .ig-modal .ic-btn:disabled:not(.is-busy){opacity:.45;cursor:not-allowed;box-shadow:none}
 .ig-modal .dest-form-x svg{width:14px;height:14px}
 .ig-modal .dest-form-x{display:grid;place-items:center}
@@ -592,7 +586,7 @@
 .ig-vstrip-k code{font-family:var(--mono);color:var(--fg-2)}
 .ig-vmenu{position:fixed;z-index:2050;width:min(380px,calc(100vw - 16px));display:none;flex-direction:column;padding:8px;border-radius:12px;
   background:var(--bg-2);border:1px solid var(--line-2);box-shadow:0 18px 44px -14px rgba(0,0,0,.8)}
-.ig-vmenu.on{display:flex;animation:igValuesIn .14s var(--ease-out)}
+.ig-vmenu.on{display:flex}
 .ig-vmenu-find{display:flex;align-items:center;gap:8px;padding:2px 6px 8px;border-bottom:1px solid var(--line)}
 .ig-vmenu.typed .ig-vmenu-find{display:none}
 .ig-vmenu-find svg{width:14px;height:14px;flex:none;color:var(--fg-4)}
@@ -613,7 +607,7 @@
 .ig-vmenu-i:hover,.ig-vmenu-i.on{background:var(--surface-3)}
 .ig-vmenu-none{padding:16px 8px;font-size:12.5px;color:var(--fg-3);text-align:center}
 .ig-vmenu-foot{padding:8px 6px 0;margin-top:4px;border-top:1px solid var(--line);font-size:11px;color:var(--fg-4)}
-@media (prefers-reduced-motion:reduce){.ig-vstrip,.ig-vmenu.on{animation:none}}
+@media (prefers-reduced-motion:reduce){.ig-vstrip{animation:none}}
 .ig-msg{width:100%;box-sizing:border-box;resize:none;overflow:hidden;min-height:48px;padding:8px 10px;margin:0;
   border-radius:8px;border:1px dashed color-mix(in oklch,var(--accent) 55%,transparent);
   background:color-mix(in oklch,var(--accent) 5%,transparent);color:inherit;font:inherit;line-height:1.5;outline:none;
@@ -795,8 +789,10 @@
 .ig-cat mark{background:color-mix(in oklch,var(--accent) 24%,transparent);color:var(--fg);border-radius:3px;padding:0 1px}
 /* Needs on the left, Add on the right, along every tile's bottom edge. */
 .ig-cat-foot{margin-top:auto;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px;padding:2px 4px 4px}
-/* A full line of its own, so every Add sits in the same place on its card. */
-.ig-cat-foot .ig-cat-needs{margin-top:0;min-width:0;flex:1 0 100%}
+/* Beside Add, which stays in the card's corner; a wider button (Add another)
+   drops to a line of its own. */
+.ig-cat-foot .ig-cat-needs{margin:0 0 5px;min-width:0;flex:1 1 165px}
+.ig-cat-foot .ig-need{white-space:normal;border-radius:10px;line-height:1.35}
 .ig-cat-foot>.ic-btn{flex:none;margin-left:auto}
 .ig-cat-lead{grid-column:1/-1;font-size:12.5px;color:var(--fg-3)}
 .ig-cat-group{grid-column:1/-1;display:flex;align-items:baseline;gap:6px;margin-top:6px;font-size:10.5px;font-weight:600;
@@ -875,7 +871,7 @@
 html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select:none}
 .ig-ghost{position:fixed;left:0;top:0;z-index:3000;margin:0;pointer-events:none;will-change:transform}
 .ig-ghost-in{display:flex;align-items:center;gap:9px;max-width:280px;padding:5px 12px 5px 5px;border-radius:12px;
-  background:color-mix(in oklch,var(--bg-2) 94%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  background:color-mix(in oklab,var(--bg-2) 94%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
   box-shadow:0 18px 36px -14px rgba(0,0,0,.8),0 0 0 1px color-mix(in oklch,var(--c) 45%,transparent);
   transform:rotate(-2.5deg);transform-origin:18px 50%;animation:igGhostIn .24s cubic-bezier(.2,.9,.3,1.25) both;
   transition:opacity .12s var(--ease-out),box-shadow .12s var(--ease-out)}
@@ -894,7 +890,7 @@ html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select
 @keyframes igSlotOpen{from{height:0;opacity:0;margin-top:-10px}}
 /* Discard's badge while the blocks go back. */
 .ig-rewind-badge{position:fixed;z-index:1600;display:flex;align-items:center;gap:8px;padding:7px 14px 7px 10px;border-radius:999px;pointer-events:none;
-  background:color-mix(in oklch,var(--bg-2) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  background:color-mix(in oklab,var(--bg-2) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
   box-shadow:0 16px 40px -14px rgba(0,0,0,.8),0 0 0 1px color-mix(in oklch,var(--accent) 40%,transparent);
   color:var(--fg);font-size:12.5px;font-weight:600;transform:translateX(-50%);animation:igBadgeIn .3s cubic-bezier(.2,.9,.3,1.2) both}
 .ig-rewind-badge svg{width:15px;height:15px;color:var(--accent);animation:igRewindSpin .9s cubic-bezier(.4,0,.2,1)}
@@ -1278,14 +1274,12 @@ html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select
 .ig-share-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto}
 /* Back, menu and undo: every step can be taken back. */
 .ig-modal .dest-form-head .ig-back{margin-right:-4px}
-.ig-card .ig-more{opacity:.7;transition:opacity .15s var(--ease-out),background-color .15s var(--ease-out)}
-.ig-card:hover .ig-more,.ig-more[aria-expanded="true"],.ig-more:focus-visible{opacity:1}
-.ig-more svg{width:16px;height:16px}
+.ig-more{color:var(--fg-3)}
+.ig-card:hover .ig-more,.ig-more[aria-expanded="true"],.ig-more:focus-visible{color:var(--fg)}
+.ig-more svg{width:18px;height:18px;stroke-width:3.5;stroke-linecap:round}
 .ig-menu{position:fixed;z-index:1100;min-width:200px;padding:5px;border-radius:12px;background:var(--bg-2);
   border:1px solid var(--line-2);box-shadow:0 18px 40px -14px rgba(0,0,0,.7),0 2px 6px rgba(0,0,0,.3);
-  display:flex;flex-direction:column;gap:1px;transform-origin:top right;animation:igMenuIn .16s var(--ease-out)}
-.ig-menu.closing{opacity:0;transform:scale(.97);transition:opacity .12s var(--ease-out),transform .12s var(--ease-out)}
-@keyframes igMenuIn{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
+  display:flex;flex-direction:column;gap:1px;transform-origin:top right}
 .ig-menu [role="menuitem"]{display:flex;align-items:center;gap:10px;padding:8px 10px;border:0;border-radius:7px;background:transparent;
   color:var(--fg-2);font:inherit;font-size:13px;text-align:left;text-decoration:none;cursor:pointer;
   transition:background-color .12s var(--ease-out),color .12s var(--ease-out)}
@@ -1309,7 +1303,7 @@ html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select
 .ig-folder-chev{width:14px;height:14px;color:var(--fg-3);transition:transform .2s var(--ease-out)}
 .ig-folder.folded .ig-folder-chev{transform:rotate(-90deg)}
 .ig-folder-ic{width:15px;height:15px;color:var(--fg-3)}
-.ig-folder .ic-btn-tiny{opacity:0;transition:opacity .15s var(--ease-out)}
+.ig-folder .ic-btn-tiny{opacity:0;transition:opacity .15s var(--ease-out),scale .2s var(--ease-out)}
 .ig-folder:hover .ic-btn-tiny,.ig-folder .ic-btn-tiny:focus-visible{opacity:1}
 .ig-folder-in{max-width:280px;font-size:13.5px;padding:7px 10px}
 @media (hover:none){.ig-folder .ic-btn-tiny{opacity:1}}
@@ -1395,6 +1389,22 @@ html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select
 .ig-live-upd{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-size:11.5px;color:#949ba4}
 .ig-live-upd svg{width:11px;height:11px}
 /* "Show on stream": a scene with the alert card on it. */
+.ig-pv-chatlook{position:relative;align-self:stretch;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:5px;padding:8px 9px;border-radius:8px;
+  background:var(--surface);overflow:hidden}
+.ig-cl-line{display:flex;gap:6px;max-width:100%;padding:3px 9px;border-radius:7px;background:#101319;color:#eef1f6;white-space:nowrap;overflow:hidden}
+.ig-cl-line b{color:#5ac8fa}
+.ig-cl-line:is(.worn,.has-colour){background:#ff7eb6;color:#2a0c1b}
+.ig-cl-line:is(.worn,.has-edge){border-radius:999px}
+.ig-cl-line.b{background:#ffd166;color:#2b1d02}
+.ig-cl-line:is(.worn,.has-colour) b{color:inherit}
+.ig-cl-line.has-edge{box-shadow:0 0 14px #ff7eb699}
+.ig-cl-fly{position:absolute;right:14px;top:50%;translate:0 -50%;font-size:22px;line-height:1}
+.ig-pv.big.ig-pv-chatlook{padding:16px;gap:8px;min-height:92px}
+.ig-pv.big .ig-cl-line{padding:6px 14px;border-radius:11px}
+.ig-pv.big .ig-cl-line:is(.worn,.has-edge){border-radius:999px}
+.ig-pv.big .ig-cl-fly{font-size:44px;right:28px}
+.ig-cl{display:flex;flex-direction:column;gap:10px}
+.ig-cl+.ig-cl,.ig-cl+.muted{margin-top:10px}
 .ig-pv-overlay{align-self:stretch;display:flex;align-items:flex-end;justify-content:center;padding:8px;border-radius:8px;
   background:radial-gradient(120% 90% at 20% 10%,#2b3a4d 0,transparent 60%),linear-gradient(135deg,#17202b,#231a2d)}
 .ig-pv-alert{position:relative;max-width:92%;min-width:0;padding:5px 10px 7px 12px;border-radius:8px;overflow:hidden;
@@ -1409,7 +1419,7 @@ html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select
 .ig-pv.big .ig-pv-alert b{font-size:16px;white-space:normal}
 /* The last runs, oldest first. */
 .ig-hist{position:absolute;right:7px;bottom:7px;display:flex;gap:3px;padding:4px 6px;border-radius:999px;
-  background:color-mix(in oklch,var(--bg-1) 72%,transparent);backdrop-filter:blur(6px);pointer-events:auto}
+  background:color-mix(in oklab,var(--bg-1) 72%,transparent);backdrop-filter:blur(6px);pointer-events:auto}
 .ig-hist i{width:5px;height:5px;border-radius:50%;background:var(--live)}
 .ig-hist i.failed{background:var(--danger)}
 .ig-hist i.stopped{background:var(--fg-4)}
@@ -1483,7 +1493,7 @@ html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select
 .ig-field-edit>:first-child,.ig-field-edit>:first-child input{color:#f2f3f5;font-weight:600;font-size:14px}
 .ig-field-edit>:first-child{padding-right:60px}
 .ig-field-edit>.ig-tpl:nth-child(2) :is(input,.ig-tpl-out){font-size:13.5px}
-.ig-field-edit .ic-btn-tiny,.ig-field-w{position:absolute;top:3px;width:24px;height:24px;opacity:0;transition:opacity .15s var(--ease-out)}
+.ig-field-edit .ic-btn-tiny,.ig-field-w{position:absolute;top:3px;width:24px;height:24px;opacity:0;transition:opacity .15s var(--ease-out),scale .2s var(--ease-out)}
 .ig-field-edit .ic-btn-tiny{right:3px}
 .ig-field-w{right:29px;padding:0;border:0;border-radius:5px;background:#1e1f22;color:#b5bac1;
   font-family:inherit;font-size:11px;font-weight:600;line-height:20px;cursor:pointer}
@@ -1584,9 +1594,8 @@ html.ig-dragging-on,html.ig-dragging-on *{cursor:grabbing !important;user-select
   .ig-skel::after{animation:none}
   .ig-spin,.ic-btn.is-busy::after,.ic-btn-tiny.is-busy::after{animation-duration:1.6s}
   .ig-row-peek,.ig-run-box,.ig-device,.ig-code,.ig-recipe,.ig-unsaved,.ig-guard,.ig-ping,.ig-added svg,.ig-ok svg,
-  .ig-activity-box[open] .ig-activity,.ig-modal.closing .dest-form,.ig-modal.closing .ic-modal-backdrop,
-  .ic-btn.ig-armed,.ic-btn-tiny.ig-armed,.ig-cat-grid>*,.ig-menu,.ig-picked,.ig-try-wrap{animation:none}
-  .ig-menu.closing{transition:none}
+  .ig-activity-box[open] .ig-activity,
+  .ic-btn.ig-armed,.ic-btn-tiny.ig-armed,.ig-cat-grid>*,.ig-picked,.ig-try-wrap{animation:none}
   .ig-dot svg,.ig-role>span svg,.ig-opt svg,.ig-seg .sub-tab-ind{transition:none}
 }
 @media (max-width:760px){

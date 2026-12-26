@@ -41,29 +41,32 @@
   // Animation library. is_loop = continuous (duration is a tempo);
   // one-shots play once on state entry (duration is a length).
   const ANIMS = [
-    { key: 'instant',     label: 'None',        loop: false },
-    { key: 'fade',        label: 'Fade',        loop: false },
+    // `plain`: no strength to set (a fade is a fade).
+    { key: 'instant',     label: 'None',        loop: false, plain: true },
+    { key: 'fade',        label: 'Fade',        loop: false, plain: true },
     { key: 'slide-up',    label: 'Slide up',    loop: false },
     { key: 'slide-down',  label: 'Slide down',  loop: false },
     { key: 'slide-left',  label: 'Slide left',  loop: false },
     { key: 'slide-right', label: 'Slide right', loop: false },
     { key: 'scale-in',    label: 'Pop in',      loop: false },
-    { key: 'pulse',       label: 'Pulse',       loop: true },
-    { key: 'breathe',     label: 'Breathe',     loop: true },
-    { key: 'glow',        label: 'Glow',        loop: true },
-    { key: 'flash',       label: 'Flash',       loop: false },
-    { key: 'shake',       label: 'Shake',       loop: false },
-    { key: 'glitch',      label: 'Glitch',      loop: false },
+    // `over`: plays on a layer that is already there, on top of how it came
+    // in. The ones that move it (`moves`) add to that motion.
+    { key: 'pulse',       label: 'Pulse',       loop: true, over: true, moves: true },
+    { key: 'breathe',     label: 'Breathe',     loop: true, over: true },
+    { key: 'glow',        label: 'Glow',        loop: true, over: true },
+    { key: 'flash',       label: 'Flash',       loop: false, over: true },
+    { key: 'shake',       label: 'Shake',       loop: false, over: true, moves: true },
+    { key: 'glitch',      label: 'Glitch',      loop: false, over: true, moves: true },
     // The alerts themes' motions, for any layer: drawn on from the left,
     // opened like a shutter, grown from a dot, stamped down, boinged out.
-    { key: 'wipe',        label: 'Wipe on',     loop: false },
-    { key: 'shutter',     label: 'Shutter',     loop: false },
-    { key: 'grow',        label: 'Grow from a dot', loop: false },
+    { key: 'wipe',        label: 'Wipe on',     loop: false, plain: true },
+    { key: 'shutter',     label: 'Shutter',     loop: false, plain: true },
+    { key: 'grow',        label: 'Grow from a dot', loop: false, plain: true },
     { key: 'stamp',       label: 'Stamp',       loop: false },
     { key: 'boing',       label: 'Boing',       loop: false },
     // Words only: scrambled letters that settle, or typed one at a time.
-    { key: 'decode',      label: 'Decode',      loop: false, words: true },
-    { key: 'typewriter',  label: 'Typewriter',  loop: false, words: true }
+    { key: 'decode',      label: 'Decode',      loop: false, plain: true, words: true },
+    { key: 'typewriter',  label: 'Typewriter',  loop: false, plain: true, words: true }
   ];
   // The layers with words those two can change.
   const WORD_KINDS = ['StatePill', 'Text', 'Banner'];
@@ -92,34 +95,52 @@
   // property panel shows for this kind beyond the universal ones
   // (anchor/offset/size + per-state visible/color/opacity/anim).
   const KINDS = [
-    { key: 'DelayReadout',      label: 'Delay readout',  group: 'data',  fields: ['bind', 'font', 'unit', 'text'] },
+    { key: 'DelayReadout',      label: 'Delay readout',  group: 'data',  fields: ['bind', 'font', 'unit'] },
     { key: 'StatePill',         label: 'State pill',      group: 'data',  fields: ['font', 'text'] },
-    { key: 'BufferBar',         label: 'Buffer bar',      group: 'data',  fields: [] },
-    { key: 'BufferRing',        label: 'Buffer ring',     group: 'data',  fields: ['font'] },
-    { key: 'BitrateMeter',      label: 'Graph meter',     group: 'data',  fields: ['bind'] },
+    { key: 'BufferBar',         label: 'Buffer bar',      group: 'data',  fields: [], size: 'box' },
+    { key: 'BufferRing',        label: 'Buffer ring',     group: 'data',  fields: ['font'], size: 'square' },
+    { key: 'BitrateMeter',      label: 'Graph meter',     group: 'data',  fields: ['bind'], size: 'box' },
     { key: 'DestinationStatus', label: 'Destinations',    group: 'data',  fields: [] },
     { key: 'CutCounter',        label: 'Cut counter',     group: 'data',  fields: ['font', 'text'] },
     { key: 'SessionElapsed',    label: 'Session timer',   group: 'data',  fields: ['font'] },
     // Goals and timers (the app's goals.rs): which one a widget shows is its
     // `goal` / `timer`, blank for the first. A goal bar resizes by its box,
     // a timer by its font, like the other text widgets.
-    { key: 'Goal',              label: 'Goal bar',        group: 'stream', fields: ['goal'] },
+    { key: 'Goal',              label: 'Goal bar',        group: 'stream', fields: ['goal'], size: 'box' },
     { key: 'Timer',             label: 'Timer',           group: 'stream', fields: ['timer', 'font'] },
+    // The pins their step lets on stream (the app's pins.rs): a stack of
+    // cards, as wide as its box.
+    { key: 'Pins',              label: 'Pins',            group: 'stream', fields: ['font'], size: 'width' },
+    // Chat on stream (the app's chat_log.rs and votes.rs): the lines as they
+    // are said, the one the streamer picked, and what chat is voting on.
+    { key: 'Chat',              label: 'Chat',            group: 'stream', fields: ['font'], size: 'box' },
+    { key: 'ChatFeature',       label: 'Featured message', group: 'stream', fields: ['font'], size: 'width' },
+    { key: 'Vote',              label: 'Chat vote',       group: 'stream', fields: ['font'], size: 'width' },
     { key: 'Text',              label: 'Text',            group: 'deco',  fields: ['font', 'text'] },
-    { key: 'Icon',              label: 'Icon',            group: 'deco',  fields: ['icon'] },
-    { key: 'Shape',             label: 'Shape',           group: 'deco',  fields: ['shape'] },
-    { key: 'Divider',           label: 'Divider',         group: 'deco',  fields: [] },
+    { key: 'Icon',              label: 'Icon',            group: 'deco',  fields: ['icon'], size: 'square' },
+    { key: 'Shape',             label: 'Shape',           group: 'deco',  fields: ['shape'], size: 'box' },
+    { key: 'Divider',           label: 'Divider',         group: 'deco',  fields: [], size: 'box' },
     { key: 'CornerFrame',       label: 'Corner frame',    group: 'deco',  fields: [], full: true },
-    { key: 'PulsingDot',        label: 'Pulsing dot',     group: 'ambient', fields: [] },
-    { key: 'Heartbeat',         label: 'Heartbeat ring',  group: 'ambient', fields: [] },
+    { key: 'PulsingDot',        label: 'Pulsing dot',     group: 'ambient', fields: [], size: 'square' },
+    { key: 'Heartbeat',         label: 'Heartbeat ring',  group: 'ambient', fields: [], size: 'square' },
     { key: 'Banner',            label: 'Lower-third',     group: 'ambient', fields: ['font', 'text'] },
     { key: 'EdgeAccent',        label: 'Edge accent',     group: 'ambient', fields: [], full: true, cost: 'mid' },
     { key: 'BackgroundTint',    label: 'Background wash', group: 'ambient', fields: [], full: true, cost: 'mid' },
     { key: 'LiquidFill',        label: 'Liquid fill',     group: 'ambient', fields: [], full: true, cost: 'mid' },
-    { key: 'Image',             label: 'Image',           group: 'media', fields: ['src'] },
-    { key: 'AlertCard',         label: 'Alert card',      group: 'alert', fields: ['card'] },
-    { key: 'CustomHTML',        label: 'Custom HTML',     group: 'power', fields: ['custom'], cost: 'opt' }
+    { key: 'Image',             label: 'Image',           group: 'media', fields: ['src'], size: 'width' },
+    { key: 'AlertCard',         label: 'Alert card',      group: 'alert', fields: ['card'], size: 'box' },
+    { key: 'CustomHTML',        label: 'Custom HTML',     group: 'power', fields: ['custom'], size: 'box', cost: 'opt' }
   ];
+
+  // What of its size (w.size) a layer is drawn by: 'box' (both), 'width' (as
+  // tall as what is in it), 'square' (one number), or '' (its words' size,
+  // or the whole screen). Text and an Image go by how they are set.
+  function sizing(w) {
+    if (w.kind === 'Text') return w.fit || w.wrap ? 'width' : '';
+    if (w.kind === 'Image' && w.cover) return 'box';
+    return kindOf(w).size || '';
+  }
+  function kindOf(w) { return KINDS.find(function (k) { return k.key === w.kind; }) || {}; }
 
   const ICONS = ['bolt', 'eye', 'star', 'clock', 'shield', 'dot', 'live', 'wifi', 'alert', 'play'];
 
@@ -155,6 +176,77 @@
   }
   const SHAPES = ['rect', 'card', 'circle', 'pill', 'line'];
 
+  // ---- Chat layers: what the Studio offers, and the marks they draw ----
+  const CHAT_KINDS = ['Chat', 'ChatFeature', 'Vote'];
+  const CHAT_LOOKS = [{ key: 'clean', label: 'Clean' }, { key: 'cards', label: 'Bubbles' }, { key: 'panel', label: 'Panel' }];
+  const CHAT_IN = [{ key: 'up', label: 'Rise' }, { key: 'side', label: 'Slide in' }, { key: 'pop', label: 'Pop' }, { key: 'fade', label: 'Fade' }, { key: 'none', label: 'Just appear' }];
+  const CHAT_OUT = [{ key: 'fade', label: 'Fade' }, { key: 'side', label: 'Slide out' }, { key: 'shrink', label: 'Shrink' }, { key: 'none', label: 'Just go' }];
+  // Each platform's colour and mark, and each role's: a glyph cut from its
+  // colour (24 box).
+  const CHAT_MARKS = {
+    p: {
+      twitch: ['#a970ff', 'M4.3 3 3 6.4V19h4.4v2.4h2.4L12.2 19h3.6l4.9-4.9V3zm14.8 10.4-2.8 2.8h-4.4l-2.4 2.4v-2.4H5.8V4.6h13.3zM15.2 7.3h1.6v4.8h-1.6zm-4.4 0h1.6v4.8h-1.6z'],
+      kick: ['#53fc18', 'M4 3h5v5h2V6h2V4h2V3h5v6h-2v2h-2v2h2v2h2v6h-5v-1h-2v-2h-2v-2H9v5H4z'],
+      youtube: ['#ff4e45', 'M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12c0 1.7.1 3.3.4 4.8a2.5 2.5 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.3-1.5.4-3.1.4-4.8s-.1-3.3-.4-4.8zM10 15.1V8.9l5.3 3.1z'],
+      tiktok: ['#25f4ee', 'M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z']
+    },
+    r: {
+      broadcaster: ['#ff6b6b', 'M2 7.5A1.5 1.5 0 0 1 3.5 6h10A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 2 16.5zM16 10.2l5-3v9.6l-5-3z'],
+      mod: ['#3ddc84', 'M12 2 4 5v6.1c0 5 3.4 9.4 8 10.9 4.6-1.5 8-5.9 8-10.9V5z'],
+      vip: ['#ff7ad1', 'M12 2.5 21.5 12 12 21.5 2.5 12z'],
+      sub: ['#b99aff', 'm12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z']
+    }
+  };
+  function maskUrl(path) {
+    return 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\'%3E%3Cpath fill-rule=\'evenodd\' d=\'' + path + '\'/%3E%3C/svg%3E")';
+  }
+  function oneOf(list, key) { return list.some(function (x) { return x.key === key; }) ? key : list[0].key; }
+  // What a chat layer's script needs to know, as its data attribute.
+  function chatRules(w) {
+    return JSON.stringify({
+      stay: Math.max(0, +w.stay || 0),
+      shield: w.shield ? Math.max(1, Math.min(30, +w.shield_secs || 4)) : 0,
+      deleted: ['vanish', 'note', 'cover'].indexOf(w.deleted) >= 0 ? w.deleted : 'vanish',
+      gone: w.gone_text || 'message deleted',
+      top: !!w.from_top, reply: !w.noreplies, cmds: !!w.show_commands, bots: !!w.show_bots,
+      skip: Object.keys(CHAT_MARKS.p).filter(function (p) { return w['no_' + p]; }),
+      count: w.count === 'votes' || w.count === 'both' ? w.count : 'percent'
+    });
+  }
+  // How a line, a card or a vote comes in and goes: the keyframes of both,
+  // named after the layer, since each has its own.
+  const CHAT_MOVES = {
+    up: 'opacity:0;transform:translateY(.7em)', side: 'opacity:0;transform:translateX(-1.6em)',
+    pop: 'opacity:0;transform:scale(.8)', shrink: 'opacity:0;transform:scale(.9)', fade: 'opacity:0', none: ''
+  };
+  function chatMoves(w, sel) {
+    const n = cssId(w.id), comes = oneOf(CHAT_IN, w.comes), goes = oneOf(CHAT_OUT, w.goes);
+    return '@keyframes ic-ci-' + n + '{from{' + CHAT_MOVES[comes] + '}}@keyframes ic-co-' + n + '{to{' + CHAT_MOVES[goes] + '}}' +
+      (comes === 'none' ? '' : sel + '.new{animation:ic-ci-' + n + ' .42s ' + (comes === 'pop' ? 'cubic-bezier(.34,1.4,.64,1)' : 'cubic-bezier(.16,1,.3,1)') + ' both}') +
+      (goes === 'none' ? '' : sel + '.bye{animation:ic-co-' + n + ' .3s cubic-bezier(.4,0,1,1) both}');
+  }
+  // What a chat line and the featured message share: the platform's mark,
+  // the role's, the name, the words and their emotes.
+  function chatParts(w, id) {
+    const mark = 'display:inline-block;width:.84em;height:.84em;margin-right:.32em;vertical-align:-.07em;';
+    const names = w.names === 'platform' ? 'var(--pc)' : w.names === 'one' ? 'currentColor' : 'var(--nc,currentColor)';
+    let css = id + ' .nm,' + id + ' .tx,' + id + ' .rp{unicode-bidi:isolate}' + id + ' .pm{' + mark + 'background:var(--pc);-webkit-mask:var(--pm) center/contain no-repeat;mask:var(--pm) center/contain no-repeat}' +
+      id + ' .rb{' + mark + 'background:var(--rc);-webkit-mask:var(--ri) center/contain no-repeat;mask:var(--ri) center/contain no-repeat}' +
+      id + ' [data-r=""] .rb' + (w.nobadges ? ',' + id + ' .rb' : '') + (w.nomarks ? ',' + id + ' .pm' : '') + '{display:none}' +
+      id + ' .nm{font-weight:800;color:' + names + '}' +
+      id + ' .tx{color:' + resolveColor(w.ink || '@ink') + '}' +
+      id + ' .em{height:1.5em;width:auto;max-width:6em;margin:-.28em .04em;vertical-align:middle;object-fit:contain}' +
+      id + ' .rp{display:block;font-size:.7em;font-weight:600;opacity:.72;color:' + resolveColor(w.ink || '@ink') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      id + ' .rp::before{content:"";display:inline-block;width:1em;height:1em;margin-right:.35em;vertical-align:-.14em;background:currentColor;' +
+      '-webkit-mask:' + maskUrl(REPLY_MARK) + ' center/contain no-repeat;mask:' + maskUrl(REPLY_MARK) + ' center/contain no-repeat}';
+    Object.keys(CHAT_MARKS.p).forEach(function (p) { css += id + ' [data-p="' + p + '"]{--pc:' + CHAT_MARKS.p[p][0] + ';--pm:' + maskUrl(CHAT_MARKS.p[p][1]) + '}'; });
+    Object.keys(CHAT_MARKS.r).forEach(function (k) { css += id + ' [data-r="' + k + '"]{--rc:' + CHAT_MARKS.r[k][0] + ';--ri:' + maskUrl(CHAT_MARKS.r[k][1]) + '}'; });
+    return css;
+  }
+  const REPLY_MARK = 'M10 8V3L2 11l8 8v-5c5.5 0 9 1.8 11.5 5.5C20.5 13.5 17 8.5 10 8z';
+  const CHAT_SHADOW = 'text-shadow:0 1px 2px rgba(0,0,0,.75),0 0 14px rgba(0,0,0,.45)';
+  function chatCard(w, theme, dflt) { return rgba(themed(w.track || '#0a0c10', theme), w.trackOpacity != null ? +w.trackOpacity : dflt); }
+
   // ---- Defaults ----
 
   function defaultWidget(kind, id) {
@@ -164,7 +256,8 @@
       Heartbeat: { w: 110, h: 110 }, BitrateMeter: { w: 180, h: 36 }, BufferBar: { w: 180, h: 10 },
       Shape: { w: 120, h: 60 }, Divider: { w: 160, h: 2 }, Image: { w: 200, h: 200 }, CustomHTML: { w: 320, h: 120 },
       AlertCard: { w: 1120, h: 360 },
-      Goal: { w: 460, h: 14 }
+      Goal: { w: 460, h: 14 }, Pins: { w: 380, h: 60 },
+      Chat: { w: 460, h: 540 }, ChatFeature: { w: 760, h: 120 }, Vote: { w: 440, h: 260 }
     };
     const w = {
       id: id,
@@ -186,13 +279,20 @@
     // The meter smooths its line by default so a steady signal reads calm
     // (0 = raw/jittery, ~1 = glassy). Tunable in the Studio.
     if (kind === 'BitrateMeter') { w.smooth = 0.6; }
-    // A goal or a timer is about the stream, not the delay: it shows in
-    // every state, and doesn't fade in again each time the delay changes.
-    if (kind === 'Goal' || kind === 'Timer') {
+    // Goals, timers, pins and chat are about the stream, not the delay: they
+    // show in every state, and don't fade in again each time it changes.
+    if (kind === 'Goal' || kind === 'Timer' || kind === 'Pins' || CHAT_KINDS.indexOf(kind) >= 0) {
       w.states = {};
       w.base.anim = { style: 'instant', duration_ms: 400, easing: 'ease-out', delay_ms: 0 };
       w.goal = ''; w.timer = ''; w.always = true;
     }
+    if (kind === 'Pins') { w.font_px = 26; w.base.color = '@accent'; }
+    // Where each usually goes: chat in a bottom corner, the message picked
+    // at the bottom in the middle (from the middle to its left edge), a vote
+    // in a top corner.
+    if (kind === 'Chat') { w.font_px = 26; w.base.color = '@accent'; w.look = 'clean'; w.anchor = 'bottom-left'; w.offset = { x: 96, y: 62 }; }
+    if (kind === 'ChatFeature') { w.font_px = 36; w.base.color = '@accent'; w.anchor = 'bottom'; w.offset = { x: -380, y: 90 }; w.comes = 'pop'; }
+    if (kind === 'Vote') { w.font_px = 26; w.base.color = '@accent'; w.anchor = 'top-right'; w.offset = { x: 96, y: 62 }; w.comes = 'side'; }
     if (kind === 'Timer') { w.font_px = 72; w.end = ''; w.base.color = '@ink'; }
     // An alert card comes in and goes its theme's way, by itself: the layer
     // itself just stays (see ALERT_THEMES).
@@ -592,15 +692,18 @@
   };
   Object.keys(KEYFRAME_FN).forEach(function (k) { KEYFRAMES[k] = '@keyframes ic-' + k + '{' + KEYFRAME_FN[k](1) + '}'; });
 
+  function animOf(a) { return ANIMS.find(function (x) { return x.key === a.style; }) || {}; }
   // One animation -> a single CSS `animation` value (no property prefix).
+  // One that plays over a layer already there leaves it alone until its
+  // delay is up, or a slide before it would never be seen.
   function animValue(a, name) {
     if (!a || a.style === 'instant') return '';
     const dur = (a.duration_ms || 400) + 'ms';
     const ease = easingCss(a.easing || 'ease-out');
-    const meta = ANIMS.find(function (x) { return x.key === a.style; });
-    const iter = meta && meta.loop ? 'infinite' : '1';
+    const meta = animOf(a);
+    const iter = meta.loop ? 'infinite' : '1';
     const delay = (a.delay_ms || 0) + 'ms';
-    return (name || ('ic-' + a.style)) + ' ' + dur + ' ' + ease + ' ' + delay + ' ' + iter + ' both';
+    return (name || ('ic-' + a.style)) + ' ' + dur + ' ' + ease + ' ' + delay + ' ' + iter + (meta.over ? ' forwards' : ' both');
   }
   // The animation list for a state: per-state `anims` (array) or `anim`
   // (single), falling back to the widget's base animation.
@@ -664,6 +767,13 @@
         return '<span class="g"><span class="trk"><span class="fill"></span></span><span class="add"></span></span>';
       case 'Timer':
         return '<span class="t"><span class="v">0:00</span><span class="add"></span></span>';
+      case 'Pins':
+        return '<span class="ps"></span>';
+      case 'Chat':
+        return '<span class="cw"><span class="cl"></span></span>';
+      case 'ChatFeature':
+      case 'Vote':
+        return '<span class="cs"></span>';
       case 'BufferBar':
         return '<span class="fill"></span>';
       case 'BufferRing':
@@ -799,6 +909,78 @@
           'white-space:nowrap;opacity:0;color:var(--ic-live);text-shadow:0 1px 2px rgba(0,0,0,.6)}' +
           id + ' .add.on{animation:ic-time-add 1.8s cubic-bezier(.2,.7,.2,1) 1 both}';
         break;
+      case 'Pins':
+        // Its colour is the clocks': the words stay readable on the card.
+        css = '@keyframes ic-pin-in{0%{opacity:0;transform:translateY(-.6em) scale(.97)}}' +
+          '@keyframes ic-pin-out{to{opacity:0;transform:scale(.97)}}' +
+          '@keyframes ic-pin-hit{40%{transform:scale(1.03)}}' +
+          id + '{width:' + w.size.w + 'px;color:currentColor;font-size:' + fp + 'px;font-weight:700;line-height:1.2}' +
+          id + ' .ps{display:flex;flex-direction:column;gap:.35em}' +
+          id + ' .pn{display:flex;align-items:center;gap:.7em;padding:.5em .75em;border-radius:.55em;' +
+          'background:' + rgba(themed(w.track || '#0a0c10', theme), w.trackOpacity != null ? +w.trackOpacity : 0.72) + ';box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);' +
+          'animation:ic-pin-in .5s cubic-bezier(.16,1,.3,1) 1 both}' +
+          id + ' .pn.hit{animation:ic-pin-hit .5s cubic-bezier(.2,.7,.2,1) 1}' +
+          id + ' .pn.bye{animation:ic-pin-out .35s ease-in 1 both}' +
+          id + ' .w{flex:1;min-width:0;padding-bottom:.08em;color:var(--ic-ink);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}' +
+          id + ' .n{flex:none;font-size:1.1em;font-variant-numeric:tabular-nums;letter-spacing:-.02em}' +
+          id + ' .n:empty{display:none}' +
+          id + ' .pn.soon .n{color:var(--ic-warn)}';
+        break;
+      case 'Chat': {
+        const look = oneOf(CHAT_LOOKS, w.look), cards = look === 'cards', top = !!w.from_top, right = !!w.align_right;
+        const card = chatCard(w, theme, 0.72), gap = r(w.gap != null ? Math.max(0, +w.gap) : (cards ? 0.35 : 0.28));
+        css = chatMoves(w, id + ' .cm') + chatParts(w, id) +
+          // Its box is fixed: new lines push the old ones out of it, and the
+          // last of them fades at the edge.
+          id + '{width:' + w.size.w + 'px;height:' + Math.max(60, w.size.h) + 'px;box-sizing:border-box;color:currentColor;' +
+          'font-size:' + fp + 'px;font-weight:600;line-height:1.3;' + (look === 'panel' ? 'background:' + card + ';border-radius:.7em;border:.6em solid transparent;' : '') + '}' +
+          id + ' .cl{position:absolute;left:0;right:0;' + (top ? 'top' : 'bottom') + ':0;display:flex;flex-direction:column;align-items:' + (right ? 'flex-end' : 'flex-start') + '}' +
+          id + ' .cw{position:relative;display:block;height:100%;overflow:hidden;-webkit-mask:linear-gradient(to ' + (top ? 'top' : 'bottom') + ',transparent,#000 2.2em);mask:linear-gradient(to ' + (top ? 'top' : 'bottom') + ',transparent,#000 2.2em)}' +
+          id + ' .cm{display:block;flex:none;max-width:100%;box-sizing:border-box;' + (top ? 'margin-bottom' : 'margin-top') + ':' + gap + 'em;overflow-wrap:anywhere;' +
+          'transform-origin:' + (right ? '100%' : '0') + ' 100%;' + (right ? 'text-align:right;' : '') +
+          (cards ? 'padding:.36em .62em .4em;border-radius:.6em;background:' + card + ';box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)' : CHAT_SHADOW) + '}' +
+          id + ' .hd{' + (w.stacked ? 'display:block' : 'margin-right:.4em') + '}' +
+          // A line a moderator took down, when it stays: said so, or covered.
+          id + ' .cm.gone .tx{font-style:italic;font-weight:500;opacity:.6}' +
+          id + ' .cm.cover .tx{color:transparent;text-shadow:none;border-radius:.2em;-webkit-box-decoration-break:clone;box-decoration-break:clone;' +
+          'background:linear-gradient(currentColor,currentColor) 0 50%/0 62% no-repeat;background-image:linear-gradient(' + resolveColor(w.ink || '@ink') + ',' + resolveColor(w.ink || '@ink') + ');opacity:.55;transition:background-size .4s cubic-bezier(.2,.7,.2,1)}' +
+          id + ' .cm.cover.on .tx{background-size:100% 62%}' +
+          id + ' .cm.cover .em{visibility:hidden}';
+        break;
+      }
+      case 'ChatFeature':
+        css = chatMoves(w, id + ' .fc') + chatParts(w, id) +
+          id + '{width:' + w.size.w + 'px;color:currentColor;font-size:' + fp + 'px;font-weight:700;line-height:1.25}' +
+          id + ' .cs{display:grid;justify-items:center}' +
+          id + ' .fc{grid-area:1/1;box-sizing:border-box;max-width:100%;padding:.55em .85em .65em;border-radius:.6em;overflow-wrap:anywhere;' +
+          'background:' + chatCard(w, theme, 0.82) + ';box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 14px 40px rgba(0,0,0,.35)}' +
+          id + ' .hd{display:block;font-size:.66em;margin-bottom:.18em}' +
+          id + ' .tx{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}';
+        break;
+      case 'Vote':
+        css = chatMoves(w, id + ' .vc') +
+          '@keyframes ic-vote-win{40%{transform:scale(1.025)}}' +
+          id + '{width:' + w.size.w + 'px;color:currentColor;font-size:' + fp + 'px;font-weight:700;line-height:1.25}' +
+          id + ' .cs{display:grid}' +
+          id + ' .vc{grid-area:1/1;align-self:start;position:relative;overflow:hidden;box-sizing:border-box;padding:.7em .75em .75em;border-radius:.6em;' +
+          'background:' + chatCard(w, theme, 0.8) + ';box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}' +
+          // The time left, running out along the top.
+          id + ' .vt{position:absolute;left:0;top:0;width:100%;height:.14em;background:currentColor;transform-origin:0 50%}' +
+          id + ' .vh{display:flex;gap:.6em;align-items:baseline;margin-bottom:.45em}' +
+          id + ' .vq{flex:1;min-width:0;overflow-wrap:anywhere;color:' + resolveColor(w.ink || '@ink') + '}' +
+          id + ' .vk{flex:none;font-variant-numeric:tabular-nums}' +
+          id + ' .vr{position:relative;display:flex;align-items:center;gap:.5em;overflow:hidden;margin-top:.3em;padding:.34em .55em;border-radius:.4em;' +
+          'background:rgba(255,255,255,.08);transition:opacity .5s ease}' +
+          id + ' .vr>:not(.vb){position:relative;color:' + resolveColor(w.ink || '@ink') + '}' +
+          id + ' .vb{position:absolute;inset:0;background:currentColor;opacity:.42;transform:translateX(-100%);' +
+          'transition:transform .7s cubic-bezier(.16,1,.3,1),background-color .4s ease}' +
+          id + ' .vn{flex:none;min-width:.8em;opacity:.7;font-variant-numeric:tabular-nums}' +
+          id + ' .va{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+          id + ' .vv{flex:none;font-variant-numeric:tabular-nums}' +
+          id + ' .vc.over .vr{opacity:.5}' +
+          id + ' .vc.over .vr.win{opacity:1;animation:ic-vote-win .6s cubic-bezier(.2,.7,.2,1) 1}' +
+          id + ' .vc.over .vr.win .vb{background-color:' + resolveColor(w.win_color || '@live') + ';opacity:.6}';
+        break;
       case 'BufferBar':
         css = id + '{width:' + w.size.w + 'px;height:' + Math.max(3, w.size.h) + 'px;border-radius:999px;overflow:hidden;' +
           'background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}' +
@@ -881,9 +1063,8 @@
           'inset 0 0 var(--ic-glow,38px) -6px currentColor, inset 0 0 140px -52px currentColor}';
         break;
       case 'BackgroundTint':
-        // --ic-tint: overall strength.
         css = id + '{position:fixed;inset:0;pointer-events:none;' +
-          'background:radial-gradient(120% 80% at 50% 120%, currentColor, transparent 70%);opacity:var(--ic-tint,.22)}';
+          'background:radial-gradient(120% 80% at 50% 120%, currentColor, transparent 70%)}';
         break;
       case 'LiquidFill':
         // A tide that rises with the buffer and ripples when live. The
@@ -927,9 +1108,9 @@
     }
     // Typography controls (text-bearing widgets). Weight targets the inner
     // text nodes so it overrides the per-widget defaults.
-    if (['DelayReadout', 'StatePill', 'Text', 'CutCounter', 'SessionElapsed', 'Banner', 'Timer'].indexOf(w.kind) >= 0) {
+    if (['DelayReadout', 'StatePill', 'Text', 'CutCounter', 'SessionElapsed', 'Banner', 'Timer', 'Pins'].concat(CHAT_KINDS).indexOf(w.kind) >= 0) {
       if (w.font_weight) css += id + ',' + id + ' .v,' + id + ' .lbl,' + id + ' .u{font-weight:' + w.font_weight + '}';
-      if (w.letter_spacing != null) css += id + '{letter-spacing:' + w.letter_spacing + 'px}';
+      if (w.letter_spacing != null) css += id + ',' + id + ' .v{letter-spacing:' + w.letter_spacing + 'px}';
       if (w.uppercase) css += id + '{text-transform:uppercase}';
       else if (w.uppercase === false && w.kind === 'StatePill') css += id + '{text-transform:none}';
       if (FONTS[w.font_family] != null) css += id + '{font-family:"' + w.font_family + '",sans-serif}';
@@ -1018,7 +1199,7 @@
         }
         // Per-state position: the widget moves to a new spot in this state
         // and slides there via the `.icw` layout transition.
-        if (sp.offset) rule += offsetDecls(w.anchor, sp.offset);
+        if (sp.offset && !kindOf(w).full) rule += offsetDecls(w.anchor, sp.offset);
         const list = animsForState(w, sp, st.key).filter(function (a) { return a && a.style !== 'instant'; });
         const named = [];
         if (list.length) {
@@ -1041,6 +1222,12 @@
           });
         }
         rule += animDecl(named.concat(extra));
+        // Several at once: a pulse on a layer sliding in adds to the slide,
+        // where the last one named would win.
+        if (list.length > 1 && list.some(function (a) { return animOf(a).moves; })) {
+          rule += 'animation-composition:' + list.map(function (a) { return animOf(a).moves ? 'add' : 'replace'; })
+            .concat(extra.map(function () { return 'replace'; })).join(',') + ';';
+        }
       }
       parts.push([[''], rule]);
       return { key: st.key, parts: parts.filter(function (p) { return p[1]; }) };
@@ -1074,7 +1261,7 @@
   // state's, Active first.
   const LOOK_KEYS = ['color', 'opacity', 'glow', 'grad', 'grad_anim', 'grad_speed', 'grad_angle', 'anims', 'anim', 'text'];
   function aboutStream(w) {
-    return w.kind === 'Goal' || w.kind === 'Timer' || /\{\{(goal|timer)\./.test((w.base && w.base.text) || '');
+    return w.kind === 'Goal' || w.kind === 'Timer' || w.kind === 'Pins' || CHAT_KINDS.indexOf(w.kind) >= 0 || /\{\{(goal|timer)\./.test((w.base && w.base.text) || '');
   }
   // One look in every state, the one state `from` had: it becomes the
   // widget's own, and the states keep only whether it shows. (The Studio's
@@ -1088,6 +1275,34 @@
       LOOK_KEYS.concat(['hide_after_ms', 'exit', 'offset']).forEach(function (x) { delete states[k][x]; });
     });
     w.always = true;
+  }
+  // The other way: each state starts from the shared look, as its own to
+  // change. What a state can only add to (a gradient, a glow) leaves the
+  // widget's own look, or no state could be without it.
+  function ownLooks(w) {
+    if (!w.states) w.states = {};
+    STATES.forEach(function (st) {
+      const own = w.states[st.key] || (w.states[st.key] = {});
+      LOOK_KEYS.forEach(function (k) { if (k !== 'text' && w.base[k] != null) own[k] = JSON.parse(JSON.stringify(w.base[k])); });
+    });
+    ['glow', 'grad', 'grad_anim', 'grad_speed', 'grad_angle'].forEach(function (k) { delete w.base[k]; });
+    w.always = false;
+  }
+  // One state's look given to every other, whole: what it doesn't set, they
+  // no longer do. Which states show the widget stays as it is.
+  function copyLook(w, from) {
+    if (!w.states) w.states = {};
+    const src = w.states[from] || {}, keys = LOOK_KEYS.concat(['hide_after_ms', 'exit', 'offset']);
+    const look = {};
+    keys.forEach(function (k) { if (src[k] != null) look[k] = src[k]; });
+    delete look.anim;
+    look.anims = animsForState(w, src, from);
+    STATES.forEach(function (st) {
+      if (st.key === from) return;
+      const to = w.states[st.key] || (w.states[st.key] = {});
+      keys.forEach(function (k) { delete to[k]; });
+      Object.assign(to, JSON.parse(JSON.stringify(look)));
+    });
   }
   function upgradeWidget(w) {
     if (w.always !== undefined || !aboutStream(w)) return;
@@ -1198,9 +1413,9 @@
 'use strict';
 (function(){
   var body=document.body;
-  // ?autohide=off on the OBS browser-source URL keeps the overlay up (skips the
-  // baked per-state auto-hide timers) without re-baking the file.
-  var AUTOHIDE=new URLSearchParams(location.search).get('autohide')!=='off';
+  // Stays up (skips the baked per-state auto-hide timers): "Auto-hide when
+  // live" turned off for this overlay, or ?autohide=off on one source's URL.
+  var AUTOHIDE=!body.hasAttribute('data-stays-up')&&new URLSearchParams(location.search).get('autohide')!=='off';
   var forced=new URLSearchParams(location.search).get('state'); // sim override
   // An alert design waits, hidden ("idle"), until the alerts page (or the
   // Studio) hands it an alert: it shows ("active") for the alert's length,
@@ -1209,7 +1424,7 @@
   if(ALERTS&&!forced) forced='idle';
   // The feed counts each overlay's saves since the app started, under a short
   // key of its file name (web.rs overlay_key, FNV-1a). A count that changes
-  // under this page means the Studio saved it: load the new one.
+  // under this page means it was saved: take the new one (takeSaved).
   var SELF=(function(){
     var m=/\/overlay\/([^\/]+)\.html$/.exec(location.pathname); if(!m) return '';
     var s=decodeURIComponent(m[1]), h=0x811c9dc5;
@@ -1248,7 +1463,7 @@
     return (s[bind]||0)/1000;
   }
 
-  var spark=[]; var sessionStart=0;
+  var sessionStart=0, sessionT=0;
 
   // Phase-aware readout: the default (target_delay_ms) ramps with the
   // buffer while arming, settles to the armed value when ready, and shows
@@ -1320,23 +1535,29 @@
       while(d.children.length>n) d.removeChild(d.lastChild);
       for(var i=0;i<n;i++){ var c=dests[i]?(dests[i].alive?'up':'down'):''; if(d.children[i].className!==c) d.children[i].className=c; }
     });
-    // SessionElapsed
-    if(s.ingest_alive&&!sessionStart) sessionStart=Date.now();
-    if(!s.ingest_alive) sessionStart=0;
-    document.querySelectorAll('[data-kind="SessionElapsed"] .v').forEach(function(v){
-      var sec=sessionStart?Math.floor((Date.now()-sessionStart)/1000):0;
-      var m=Math.floor(sec/60),ss=sec%60; setText(v,m+':'+(ss<10?'0':'')+ss);
-    });
+    // SessionElapsed: from when the stream began, which the app says, so a
+    // page opened mid-stream (a scene switch in OBS) doesn't start from 0.
+    sessionStart=s.ingest_alive?(s.live_since_ms||sessionStart||Date.now()):0;
+    sessionTick();
+  }
+  // It ticks by itself, a wake-up a second and only while there is one.
+  function sessionTick(){
+    clearTimeout(sessionT);
+    var els=document.querySelectorAll('[data-kind="SessionElapsed"] .v'); if(!els.length) return;
+    var gone=sessionStart?Math.max(0,Date.now()-sessionStart):0;
+    els.forEach(function(v){ setText(v,clockText(Math.floor(gone/1000)*1000)); });
+    if(sessionStart) sessionT=setTimeout(sessionTick,1000-gone%1000);
   }
 
   // ---- goals and timers ----
   // The feed says where each stands only when that changes: a running timer
   // comes as the moment it ends, and the page counts down by itself, one
   // wake-up a second and only while a clock on it is running. A page with
-  // no goal bar and no timer does none of this.
-  var GOALS=[], TIMERS=[], PREVIEW=false, clockT=0;
+  // no goal bar, no timer and no pins does none of this.
+  var GOALS=[], TIMERS=[], PINS=[], PREVIEW=false, clockT=0;
   var goalEls=[].slice.call(document.querySelectorAll('[data-kind="Goal"]'));
   var timerEls=[].slice.call(document.querySelectorAll('[data-kind="Timer"]'));
+  var pinEls=[].slice.call(document.querySelectorAll('[data-kind="Pins"]'));
   // The timers this page's words say ({{timer.subathon}}), so those words
   // tick with the clock. Words are baked in, so they are read once; in the
   // Studio's preview an edit changes them in place, so they are read anew.
@@ -1406,22 +1627,336 @@
       if(t.running&&was>0&&left-was>1500){ var add=part(el,'add'); add.textContent='+'+clockText(left-was); replay(add,'on'); }
     });
   }
+  // The pins up now, or in the Studio's preview, two to style.
+  var SAMPLE_PINS=null;
+  function pinsNow(){
+    if(PINS.length||!PREVIEW) return PINS;
+    var now=Date.now();
+    if(!SAMPLE_PINS||SAMPLE_PINS[0].ends_at_ms<=now) SAMPLE_PINS=[{id:1,text:'No scope',at_ms:now,ends_at_ms:now+95000},{id:2,text:'Coffee break after this one',at_ms:now,ends_at_ms:0}];
+    return SAMPLE_PINS;
+  }
+  // A card per pin: in as it is put up, a beat when it is asked for again,
+  // out when it is done or its time is up.
+  function paintPins(){
+    var list=pinsNow();
+    pinEls.forEach(function(el){
+      var box=part(el,'ps'), cards=el.__cards||(el.__cards={}), up={};
+      list.forEach(function(p){
+        up[p.id]=1;
+        var c=cards[p.id];
+        if(!c){
+          c=cards[p.id]=document.createElement('span'); c.className='pn'; c.__at=p.at_ms;
+          var w=document.createElement('span'), n=document.createElement('span');
+          w.className='w'; n.className='n'; c.appendChild(w); c.appendChild(n); box.appendChild(c);
+        }
+        var left=p.ends_at_ms?Math.max(0,p.ends_at_ms-Date.now()):-1;
+        setText(part(c,'w'),p.text); setText(part(c,'n'),left<0?'':clockText(left));
+        c.classList.toggle('soon',left>=0&&left<=10000);
+        if(c.__at!==p.at_ms){ c.__at=p.at_ms; replay(c,'hit'); }
+      });
+      Object.keys(cards).forEach(function(id){
+        if(up[id]) return;
+        var c=cards[id]; delete cards[id]; c.classList.remove('hit'); c.classList.add('bye');
+        setTimeout(function(){ c.remove(); },350);
+      });
+    });
+  }
   // One wake-up a second, just after the shown second ends, while a clock
   // this page shows (a Timer's, or one its words say) is running. A feed
   // message has just written the words (render), so only a wake-up does.
   function tick(woke){
     clearTimeout(clockT); clockT=0;
     var words=timerWords();
-    if(!timerEls.length&&!words.length) return;
+    if(!timerEls.length&&!words.length&&!pinEls.length) return;
     paintTimers();
+    paintPins();
     if(woke&&words.length) applyText(curState,buildView(window.__ic_last||{},curState));
     var shown=timerEls.map(function(el){ return pick(TIMERS,el.getAttribute('data-timer')); }), next=0;
-    TIMERS.forEach(function(t){
-      if(shown.indexOf(t)<0&&words.indexOf(t.id)<0) return;
-      var left=t.running?t.ends_at_ms-Date.now():0;
+    function wakeBy(end){
+      var left=end-Date.now();
       if(left>0){ var wait=(left%1000)+25; if(!next||wait<next) next=wait; }
+    }
+    TIMERS.forEach(function(t){
+      if(t.running&&(shown.indexOf(t)>=0||words.indexOf(t.id)>=0)) wakeBy(t.ends_at_ms);
     });
+    if(pinEls.length) pinsNow().forEach(function(p){ wakeBy(p.ends_at_ms); });
     if(next) clockT=setTimeout(function(){ tick(true); },next);
+  }
+
+  // ---- chat ----
+  // The lines as they are said, the message the streamer picked and what
+  // chat votes on, from a feed of their own: a page with none of these
+  // layers never asks for it.
+  var chatEls=[].slice.call(document.querySelectorAll('[data-kind="Chat"]'));
+  var pickEls=[].slice.call(document.querySelectorAll('[data-kind="ChatFeature"]'));
+  var voteEls=[].slice.call(document.querySelectorAll('[data-kind="Vote"]'));
+  var hasChat=chatEls.length+pickEls.length+voteEls.length>0;
+  // Bots that answer commands, hidden unless the layer shows them.
+  var CHAT_BOTS=' nightbot streamelements moobot fossabot streamlabs soundalerts wizebot botrix kickbot sery_bot pretzelrocks commanderroot ';
+  // Lines a layer keeps, and how old one may be to show as the page opens.
+  var CHAT_KEEP=40, CHAT_OLD_MS=1800000, CHAT_OUT_MS=300;
+  var chatFeed=null, chatNewest=0, PICKED=null, VOTE=null, sideT=0, demoT=0;
+  // A layer's own rules (chatRules). Read when they are needed: the
+  // Studio's preview changes them in place.
+  function rulesOf(el){
+    var said=el.getAttribute('data-chat')||'{}';
+    if(el.__said!==said){ el.__said=said; try{ el.__rules=JSON.parse(said); }catch(_){ el.__rules={}; } }
+    return el.__rules;
+  }
+  function span(cls,text){ var s=document.createElement('span'); s.className=cls; if(text!=null) s.textContent=text; return s; }
+  // A name in its owner's colour, lighter when it is too dark to read on
+  // stream; in one of its own, always the same, when they chose none.
+  function nameColor(l){
+    var m=/^#([0-9a-f]{6})$/i.exec(l.color||'');
+    if(!m){ var h=0; for(var i=0;i<l.user.length;i++) h=(h*31+l.user.charCodeAt(i))>>>0; return 'hsl('+(h%360)+',78%,73%)'; }
+    var n=parseInt(m[1],16), c=[n>>16,(n>>8)&255,n&255], light=c[0]*0.2126+c[1]*0.7152+c[2]*0.0722;
+    var t=light<150?(150-light)/(255-light):0;
+    return 'rgb('+c.map(function(x){ return Math.round(x+(255-x)*t); }).join(',')+')';
+  }
+  // A line's words, its emotes as pictures. Everything a viewer typed goes
+  // in as text, never as HTML.
+  function chatWords(l,into,reply){
+    var pics={}, said='', text=l.text;
+    // The answer's own first word, which its reply line already says.
+    if(reply) text=text.replace(/^@\S+\s+/,'');
+    (l.emotes||[]).forEach(function(e){ pics['$'+e[0]]=e[1]; });
+    function flush(){ if(said){ into.appendChild(document.createTextNode(said)); said=''; } }
+    function put(word){
+      var url=pics['$'+word];
+      if(!url){ said+=word; return; }
+      flush();
+      var img=document.createElement('img');
+      img.className='em'; img.alt=word; img.referrerPolicy='no-referrer'; img.decoding='async';
+      img.onerror=function(){ img.replaceWith(document.createTextNode(word)); };
+      img.src=url; into.appendChild(img);
+    }
+    text.split(/(\s+)/).forEach(function(word){
+      if(pics['$'+word]||word.indexOf(':')<0) put(word); else word.split(/(:[^:\s]+:)/).forEach(put);
+    });
+    flush();
+  }
+  function chatLine(cls,l,rules){
+    var c=span(cls), hd=span('hd'), nm=span('nm',l.user), tx=span('tx'), reply=l.reply_to&&rules.reply;
+    c.setAttribute('data-p',l.platform); c.setAttribute('data-r',l.role||'');
+    c.style.setProperty('--nc',nameColor(l));
+    if(reply) c.appendChild(span('rp',l.reply_to));
+    hd.appendChild(span('pm')); hd.appendChild(span('rb')); hd.appendChild(nm);
+    chatWords(l,tx,reply);
+    c.appendChild(hd); c.appendChild(tx);
+    return c;
+  }
+  function chatShows(l,rules){
+    if(rules.skip.indexOf(l.platform)>=0) return false;
+    if(!rules.cmds&&l.text.charAt(0)==='!') return false;
+    return rules.bots||CHAT_BOTS.indexOf(' '+l.user.toLowerCase()+' ')<0;
+  }
+  // The lines already there move to their new places instead of jumping,
+  // from wherever the last move had taken them.
+  function glide(el,by){
+    var box=part(el,'cl'), at=0;
+    if(el.__glide){ at=new DOMMatrixReadOnly(getComputedStyle(box).transform).m42; el.__glide.cancel(); }
+    if(!by&&!at) return;
+    el.__glide=box.animate([{transform:'translateY('+(at+by)+'px)'},{transform:'none'}],{duration:420,easing:'cubic-bezier(.16,1,.3,1)'});
+    el.__glide.onfinish=function(){ el.__glide=null; };
+  }
+  function chatPut(el,lines,still){
+    var box=part(el,'cl'), rules=rulesOf(el), before=box.offsetHeight, up=el.__up||(el.__up={});
+    lines.forEach(function(l){
+      var c=chatLine('cm'+(still?'':' new'),l,rules);
+      up[l.id]=c; c.__id=l.id;
+      if(rules.top) box.insertBefore(c,box.firstChild); else box.appendChild(c);
+      if(rules.stay) setTimeout(function(){ chatDrop(el,c); },Math.max(500,rules.stay*1000-(still?l.__age||0:0)));
+    });
+    var grew=Math.min(box.offsetHeight-before,el.clientHeight||0);
+    if(!still&&grew>0) glide(el,rules.top?-grew:grew);
+    while(box.children.length>CHAT_KEEP){ var old=rules.top?box.lastChild:box.firstChild; if(up[old.__id]===old) delete up[old.__id]; old.remove(); }
+  }
+  // A line goes its way, then its place closes.
+  function chatDrop(el,c){
+    if(c.__bye||!c.parentNode) return;
+    c.__bye=true;
+    if(el.__up&&el.__up[c.__id]===c) delete el.__up[c.__id];
+    c.classList.remove('new'); c.classList.add('bye');
+    var h=c.offsetHeight;
+    var shut=c.animate([{height:h+'px',overflow:'hidden'},{height:'0px',marginTop:'0px',marginBottom:'0px',paddingTop:'0px',paddingBottom:'0px',overflow:'hidden'}],{duration:260,delay:CHAT_OUT_MS-40,easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'});
+    shut.onfinish=function(){ c.remove(); };
+  }
+  function chatTake(lines,now){
+    chatEls.forEach(function(el){
+      var rules=rulesOf(el), wait=el.__wait||(el.__wait={}), ready=[];
+      lines.forEach(function(l){
+        var age=Math.max(0,now-l.at_ms);
+        if(!chatShows(l,rules)||age>CHAT_OLD_MS||(rules.stay&&age>rules.stay*1000)) return;
+        var left=rules.shield*1000-age;
+        // The mod shield: the line waits off screen, and one removed
+        // meanwhile was never on stream.
+        if(left>0){ wait[l.id]=setTimeout(function(){ delete wait[l.id]; chatPut(el,[l]); },left); return; }
+        l.__age=age; ready.push(l);
+      });
+      // What was said before the page opened is there already.
+      if(ready.length) chatPut(el,ready,!el.__opened);
+      el.__opened=true;
+    });
+  }
+  function chatRemoved(ids){
+    chatEls.forEach(function(el){
+      var rules=rulesOf(el), up=el.__up||{}, wait=el.__wait||{};
+      ids.forEach(function(id){
+        if(wait[id]){ clearTimeout(wait[id]); delete wait[id]; }
+        var c=up[id]; if(!c) return;
+        if(rules.deleted==='vanish'){ chatDrop(el,c); return; }
+        delete up[id];
+        if(rules.deleted==='note'){
+          var before=part(el,'cl').offsetHeight;
+          var rp=c.querySelector('.rp'); if(rp) rp.remove();
+          c.querySelector('.tx').textContent=rules.gone; c.classList.add('gone');
+          if(!rules.top) glide(el,part(el,'cl').offsetHeight-before);
+        } else { c.classList.add('cover'); void c.offsetWidth; c.classList.add('on'); }
+      });
+    });
+  }
+  // One card at a time in a layer: the last goes as the next comes.
+  function chatSwap(el,card){
+    var was=el.__card; el.__card=card;
+    if(was){ was.classList.remove('new'); was.classList.add('bye'); setTimeout(function(){ was.remove(); },CHAT_OUT_MS); }
+    if(card) part(el,'cs').appendChild(card);
+  }
+  function paintPicked(){
+    var now=Date.now(), f=PICKED&&PICKED.ends_at_ms>now?PICKED:null;
+    pickEls.forEach(function(el){
+      var key=f?f.id+':'+f.ends_at_ms:''; if((el.__key||'')===key) return;
+      el.__key=key; chatSwap(el,f?chatLine('fc new',f,rulesOf(el)):null);
+    });
+  }
+  function voteCard(v){
+    var c=span('vc new'), hd=span('vh');
+    c.appendChild(span('vt')); hd.appendChild(span('vq',v.question)); hd.appendChild(span('vk')); c.appendChild(hd);
+    v.answers.forEach(function(a,i){
+      var row=span('vr'); row.appendChild(span('vb')); row.appendChild(span('vn',String(i+1)));
+      row.appendChild(span('va',a.text)); row.appendChild(span('vv')); c.appendChild(row);
+    });
+    var left=v.ends_at_ms-Date.now(), bar=c.firstChild;
+    if(left>0) bar.animate([{transform:'none'},{transform:'scaleX(0)'}],{duration:left,fill:'forwards'}); else bar.style.transform='scaleX(0)';
+    return c;
+  }
+  function paintVotes(){
+    var v=VOTE;
+    voteEls.forEach(function(el){
+      var key=v?JSON.stringify([v.question,v.ends_at_ms,v.answers.map(function(a){ return a.text; })]):'';
+      if((el.__key||'')!==key){ el.__key=key; chatSwap(el,v?voteCard(v):null); void el.offsetWidth; }
+      if(!v) return;
+      var c=el.__card, how=rulesOf(el).count, best=0, left=v.ends_at_ms-Date.now();
+      v.answers.forEach(function(a){ best=Math.max(best,a.votes); });
+      setText(part(c,'vk'),v.over||left<=0?'':clockText(left));
+      c.classList.toggle('over',!!v.over);
+      [].forEach.call(c.querySelectorAll('.vr'),function(row,i){
+        var n=v.answers[i].votes, p=v.total?n/v.total*100:0, pct=Math.round(p)+'%';
+        part(row,'vb').style.transform='translateX('+(p-100).toFixed(2)+'%)';
+        setText(part(row,'vv'),how==='votes'?String(n):how==='both'?n+' · '+pct:pct);
+        row.classList.toggle('win',!!v.over&&n>0&&n===best);
+      });
+    });
+  }
+  // The picked message and the vote, and a wake-up for what runs out: the
+  // message, or the vote's clock, one a second.
+  function paintSide(){
+    clearTimeout(sideT); sideT=0;
+    if(pickEls.length) paintPicked();
+    if(voteEls.length) paintVotes();
+    var now=Date.now(), next=0;
+    if(PICKED&&PICKED.ends_at_ms>now) next=PICKED.ends_at_ms-now+20;
+    if(voteEls.length&&VOTE&&!VOTE.over&&VOTE.ends_at_ms>now){ var beat=((VOTE.ends_at_ms-now)%1000)+25; next=next?Math.min(next,beat):beat; }
+    if(next) sideT=setTimeout(paintSide,next);
+  }
+  function takeChat(j){
+    var lines=j.lines||[];
+    // Ids that count from the start again: the app restarted, so what is up
+    // is not what they name.
+    if(lines.length&&lines[0].id<=chatNewest) chatEls.forEach(function(el){ el.__up={}; });
+    if(lines.length) chatNewest=lines[lines.length-1].id;
+    if(chatEls.length){ chatTake(lines,j.now||Date.now()); if(j.removed&&j.removed.length) chatRemoved(j.removed); }
+    PICKED=j.featured||null; VOTE=j.vote||null;
+    paintSide();
+  }
+  function chatConnect(){
+    // The key the app put in this page as it served it (web.rs chat_key).
+    var key=document.querySelector('meta[name="ic-key"]');
+    if(PREVIEW||!key||!window.EventSource) return;
+    var url='/overlay-chat-events?key='+key.content+(pickEls.length?'&featured=1':'');
+    var es=chatFeed=new EventSource(url);
+    es.onmessage=function(e){ if(PREVIEW) return; try{ takeChat(JSON.parse(e.data)); }catch(_){} };
+    // A dropped feed comes back by itself. One the app turned away does not:
+    // it restarted, and this page's key is from before, so load it again.
+    es.onerror=function(){
+      if(es.readyState!==2) return;
+      setTimeout(function(){
+        fetch(url).then(function(r){ if(r.body) r.body.cancel(); if(r.status===403) location.reload(); else chatConnect(); }).catch(chatConnect);
+      },3000);
+    };
+  }
+  // This overlay was saved again. One of chat layers alone takes its new look
+  // as it runs, so what is up on stream stays up and moves to its new place;
+  // anything the look can't carry (another script, a layer more or less)
+  // loads the page again, as every other overlay does.
+  function takeSaved(){
+    var again=function(){ location.reload(); }, layers=function(d){ return [].slice.call(d.querySelectorAll('.icw')); }, mine=layers(document);
+    if(!hasChat||mine.length!==chatEls.length+pickEls.length+voteEls.length){ again(); return; }
+    // (?look leaves the chat key out: a page may only read it without.)
+    fetch(location.pathname+'?look=1',{cache:'no-store'}).then(function(r){ return r.text(); }).then(function(html){
+      var next=new DOMParser().parseFromString(html,'text/html'), news=layers(next);
+      var said=function(d,q,a){ var n=d.querySelector(q); return n?n.getAttribute(a):''; };
+      var same=news.length===mine.length&&said(next,'meta[name="ic-build"]','content')===said(document,'meta[name="ic-build"]','content')&&
+        said(next,'link[rel="stylesheet"]','href')===said(document,'link[rel="stylesheet"]','href')&&
+        news.every(function(n,i){ return n.id===mine[i].id&&n.getAttribute('data-kind')===mine[i].getAttribute('data-kind'); });
+      if(!same){ again(); return; }
+      document.querySelector('style').textContent=next.querySelector('style').textContent;
+      news.forEach(function(n,i){ ['style','data-chat'].forEach(function(a){ mine[i].setAttribute(a,n.getAttribute(a)||''); }); });
+      paintSide();
+    }).catch(again);
+  }
+  // The preview's own chat: a few lines that come round again, one of them
+  // taken down, a message picked and a vote that fills up and ends.
+  var SAMPLE_CHAT=[
+    {platform:'twitch',user:'Nat',role:'sub',color:'#ff7f50',text:'that clutch was unreal'},
+    {platform:'kick',user:'kova',role:'',color:'',text:'gg'},
+    {platform:'youtube',user:'Rhen Alvarez',role:'',color:'',text:'what sens do you play on?'},
+    {platform:'twitch',user:'mirelle',role:'mod',color:'#5f9ea0',reply_to:'Rhen Alvarez',text:'@Rhen 0.35 at 800 dpi'},
+    {platform:'tiktok',user:'dai.plays',role:'',color:'',text:'first time here, this is so good'},
+    {platform:'twitch',user:'xo_vex',role:'',color:'#8a2be2',text:'buy followers at spam.example',bad:true},
+    {platform:'twitch',user:'Tomasz',role:'vip',color:'#1e90ff',text:'one more map!'}
+  ];
+  // The samples' words in the dashboard's language: the lines' in order,
+  // then the picked message and the vote's question.
+  var demoN=0, DEMO_WORDS=[];
+  function chatDemoLine(now,at){
+    var s=SAMPLE_CHAT[demoN%SAMPLE_CHAT.length], l={id:++demoN,at_ms:at};
+    for(var k in s) l[k]=s[k];
+    l.text=DEMO_WORDS[(demoN-1)%SAMPLE_CHAT.length]||s.text;
+    chatTake([l],now);
+    if(s.bad) setTimeout(function(){ chatRemoved([l.id]); },1500);
+  }
+  function chatDemo(){
+    if(demoT) return;
+    if(chatFeed) chatFeed.close();
+    clearTimeout(sideT);
+    chatEls.forEach(function(el){ part(el,'cl').textContent=''; el.__up={}; el.__opened=false; });
+    var now=Date.now(), round=0;
+    if(chatEls.length) for(var i=0;i<5;i++) chatDemoLine(now,now-60000);
+    PICKED=pickEls.length?{id:1,platform:'twitch',user:'mirelle',role:'mod',color:'#5f9ea0',text:DEMO_WORDS[SAMPLE_CHAT.length]||'chat, that is a new personal best',ends_at_ms:now+86400000}:null;
+    function beat(){
+      demoT=setTimeout(beat,1000);
+      if(document.hidden||!document.documentElement.clientWidth) return; // nobody is looking
+      if(chatEls.length&&round%2===0) chatDemoLine(Date.now(),Date.now());
+      var k=round%16, at=Date.now();
+      if(voteEls.length){
+        if(!k) VOTE={question:DEMO_WORDS[SAMPLE_CHAT.length+1]||'Who do I play next?',ends_at_ms:at+12000,answers:[{text:'Jett',votes:0},{text:'Reyna',votes:0},{text:'Sova',votes:0}]};
+        VOTE.answers[0].votes=k*2; VOTE.answers[1].votes=Math.ceil(k*3.4); VOTE.answers[2].votes=Math.floor(k*0.8);
+        if(k>=12){ VOTE.over=true; }
+        VOTE.total=VOTE.answers.reduce(function(n,a){ return n+a.votes; },0);
+      }
+      paintSide(); round++;
+    }
+    beat();
   }
 
   // Per-state text overrides (data-txt-<state>) with live {{var}} support
@@ -1547,8 +2082,7 @@
     clearHideTimers();
     var goners=document.querySelectorAll('.icw.ic-gone, .icw[data-ic-gone]');
     for(var i=0;i<goners.length;i++){ var g=goners[i]; g.classList.remove('ic-gone'); g.removeAttribute('data-ic-gone'); g.style.transform=''; g.style.transition=''; g.style.animation=''; g.style.opacity=''; g.style.visibility=''; g.style.pointerEvents=''; }
-    // __ic_noHide: editor preview keeps widgets up. !AUTOHIDE: the OBS URL
-    // carried ?autohide=off, so the streamer wants the overlay to stay put.
+    // __ic_noHide: editor preview keeps widgets up. !AUTOHIDE: see above.
     if(window.__ic_noHide || !AUTOHIDE) return;
     document.querySelectorAll('[data-ah-'+stateKey+']').forEach(function(el){
       var ms=parseInt(el.getAttribute('data-ah-'+stateKey),10)||0;
@@ -1571,11 +2105,12 @@
   function render(s){
     if(SELF&&s.saved){
       var n=s.saved[SELF]||0;
-      if(SAVED===null) SAVED=n; else if(n!==SAVED){ location.reload(); return; }
+      if(SAVED===null) SAVED=n; else if(n!==SAVED){ SAVED=n; takeSaved(); return; }
     }
     var st=forced||deriveState(s);
     if(s.goals) GOALS=s.goals;
     if(s.timers) TIMERS=s.timers;
+    if(s.pins) PINS=s.pins;
     var view=buildView(s,st);
     window.__ic_last=s;
     var entered=body.getAttribute('data-state')!==st;
@@ -1607,7 +2142,7 @@
       destAlive:s.destinations_alive||0, destTotal:s.destinations_total||0,
       cutCount:(s.stats&&s.stats.cuts)||0,
       ingest:!!s.ingest_alive,
-      goals:GOALS, timers:TIMERS
+      goals:GOALS, timers:TIMERS, pins:PINS
     };
   }
 
@@ -1636,10 +2171,13 @@
     // opaque, its address is the app's), the Studio's canvas is a srcdoc
     // (no address, the app's origin).
     if(d.__ic_alert&&ALERTS&&(ev.origin===location.origin||ev.origin===window.origin)){ playAlert(d.__ic_alert); return; }
+    // A line typed on the Chat page, to see it in the preview.
+    if(d.__ic_say&&PREVIEW&&hasChat){ chatTake([{id:++demoN,at_ms:Date.now(),platform:d.__ic_say.platform,user:d.__ic_say.user,role:'broadcaster',color:'',text:String(d.__ic_say.text)}],Date.now()); return; }
     // The dashboard's preview asks what this draws, to zoom onto it.
     if(d.__ic_bounds&&ev.source&&(ev.origin===location.origin||ev.origin===window.origin)){ ev.source.postMessage({__ic_drawn:drawnBounds()},ev.origin); return; }
     if(d.__ic_sim){
       PREVIEW=true;
+      if(hasChat){ if(d.sample&&d.sample.chat) DEMO_WORDS=d.sample.chat; chatDemo(); }
       // The preview's sample alert, in the dashboard's language.
       if(d.sample&&typeof d.sample.title==='string'){ SAMPLE_ALERT.title=d.sample.title; SAMPLE_ALERT.text=String(d.sample.text||''); SAMPLE_ALERT.message=String(d.sample.message||''); }
       window.__ic_noHide=!!d.noHide;
@@ -1676,6 +2214,8 @@
   // Seed a believable idle frame so a forced-state preview renders instantly.
   render(window.__ic_seed||{ingest_alive:false,phase:'idle',destinations_total:0,destinations_alive:0,stats:{cuts:0,bitrate_kbps:0}});
   connect();
+  // A beat later, so a preview says it is one before the feed opens.
+  if(hasChat) setTimeout(chatConnect,150);
 })();
 `;
 
@@ -1738,19 +2278,16 @@
     doc.widgets.forEach(function (w, idx) {
       if (!w.id) w.id = 'w' + idx;
       widgetCssAll += widgetCss(w, doc.theme);
+      // Where it sits (a full-screen kind's own CSS fills the screen). In the
+      // stylesheet, like its colours, and before its states: an inline style
+      // would win over a state's own place and look.
+      if (!kindOf(w).full) widgetCssAll += '#' + cssId(w.id) + '{' + anchorCss(w.anchor, w.offset) + '}';
       const sc = stateCss(w);
       widgetCssAll += sc.css;
       Object.keys(sc.anims).forEach(function (k) { usedAnim[k] = true; });
       if (w.base.anim && w.base.anim.style !== 'instant') usedAnim[w.base.anim.style] = true;
 
-      // Position (skip for viewport-spanning kinds; their CSS fixes inset:0).
-      const meta = KINDS.find(function (k) { return k.key === w.kind; }) || {};
-      // Position only - colour/opacity come from the stylesheet so the
-      // per-state `body[data-state] #id` rules can win. Inline styles beat
-      // stylesheet rules, so putting colour here would freeze every state
-      // to the base colour (the bug that made all states look identical).
-      let style = meta.full ? '' : anchorCss(w.anchor, w.offset);
-
+      let style = '';
       // Per-widget effect tuning, emitted as inline CSS vars the widget CSS
       // reads (with fallbacks, so an untuned widget looks exactly as before).
       // --ic-spd-mul: animation speed; --ic-sm: data-driven transition
@@ -1765,7 +2302,6 @@
         if (w.edgeWidth != null) style += '--ic-edge-w:' + r(Math.max(0, +w.edgeWidth)) + 'px;';
         if (w.glow != null) style += '--ic-glow:' + r(Math.max(0, +w.glow)) + 'px;';
       }
-      if (w.kind === 'BackgroundTint' && w.intensity != null) style += '--ic-tint:' + r(Math.max(0, Math.min(1, +w.intensity))) + ';';
       if (w.kind === 'CornerFrame') {
         if (w.frameSize != null) style += '--ic-cf-size:' + r(Math.max(8, +w.frameSize)) + 'px;';
         if (w.frameWidth != null) style += '--ic-cf-w:' + r(Math.max(1, +w.frameWidth)) + 'px;';
@@ -1782,6 +2318,7 @@
         dataAttrs += ' data-goal="' + esc(w.goal || '') + '"';
         if (w.smooth != null) style += '--ic-sm:' + r(Math.max(0, +w.smooth)) + 's;';
       }
+      if (CHAT_KINDS.indexOf(w.kind) >= 0) dataAttrs += ' data-chat="' + esc(chatRules(w)) + '"';
       if (w.kind === 'Timer') dataAttrs += ' data-timer="' + esc(w.timer || '') + '" data-end="' + esc(w.end || '') + '"';
       if (w.kind === 'BitrateMeter') {
         dataAttrs += ' data-bind="' + esc(w.bind || 'bitrate_kbps') + '"';
@@ -1821,7 +2358,9 @@
       } else {
         let inner = widgetInner(w);
         if (w.kind === 'CutCounter') {
-          const tplv = (w.base.text && w.base.text.indexOf('{n}') >= 0) ? w.base.text : '{n}';
+          // Words without the number's place in them come before it.
+          const words = w.base.text || '';
+          const tplv = words.indexOf('{n}') >= 0 ? words : (words ? words + ' ' : '') + '{n}';
           inner = '<span class="lbl" data-tpl="' + esc(tplv) + '">0</span>';
         }
         bodyHtml += '<div class="icw" id="' + esc(cssId(w.id)) + '" style="' + esc2(style) + '" ' + dataAttrs + '>' + inner + '</div>';
@@ -1850,7 +2389,7 @@
       '\n<!-- Baked by InstantClone Overlay Studio. Edit in the dashboard, not here. -->\n' +
       '<html><head><meta charset="utf-8"><meta name="ic-kind" content="' + docPurpose(doc) + '"><meta name="ic-build" content="' + BUILD + '"><title>' + esc(doc.name) + '</title>\n' + fontLink(families) +
       '<style>\n' + css + '\n</style></head>\n<body data-state="idle" data-purpose="' + docPurpose(doc) + '"' +
-      (docPurpose(doc) === 'alerts' && doc.sound ? ' data-alert-sound="' + esc(doc.sound) + '"' : '') + '>\n' + bodyHtml + '\n' +
+      (docPurpose(doc) === 'alerts' && doc.sound ? ' data-alert-sound="' + esc(doc.sound) + '"' : '') + (doc.stays_up ? ' data-stays-up' : '') + '>\n' + bodyHtml + '\n' +
       '<script>' + RUNTIME_SHIPPED + '</' + 'script>\n</body></html>\n';
   }
 
@@ -2119,8 +2658,10 @@
     bake: bake, readDoc: readDoc,
     STATES: STATES, ANCHORS: ANCHORS, ANIMS: ANIMS, EASINGS: EASINGS, animsFor: animsFor,
     KINDS: KINDS, BINDINGS: BINDINGS, ICONS: ICONS, SHAPES: SHAPES, FONTS: Object.keys(FONTS), SYSTEM_FONT: SYSTEM_FONT,
+    CHAT_LOOKS: CHAT_LOOKS, CHAT_IN: CHAT_IN, CHAT_OUT: CHAT_OUT, CHAT_KINDS: CHAT_KINDS, CHAT_MARKS: CHAT_MARKS,
     defaultDoc: defaultDoc, defaultWidget: defaultWidget, defaultCustom: defaultCustom, trackerDoc: trackerDoc,
-    defaultTheme: defaultTheme, iconSvg: iconSvg, upgradeDoc: upgradeDoc, docPurpose: docPurpose, oneLook: oneLook,
+    defaultTheme: defaultTheme, iconSvg: iconSvg, upgradeDoc: upgradeDoc, docPurpose: docPurpose, oneLook: oneLook, ownLooks: ownLooks, copyLook: copyLook,
+    sizing: sizing, animsForState: animsForState,
     alertDoc: alertDoc, alertPreset: alertPreset, alertCardDoc: alertCardDoc, alertLookDoc: alertLookDoc, ALERT_THEMES: ALERT_THEMES,
     BUILD: BUILD
   };

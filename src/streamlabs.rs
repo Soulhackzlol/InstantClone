@@ -919,6 +919,16 @@ mod tests {
         assert!(step.needs_enhanced_broadcasting());
     }
 
+    /// A Streamlabs that says nothing about it hasn't got it on.
+    #[test]
+    fn enhanced_broadcasting_never_mentioned_is_off() {
+        let event = go_live_event("runChecklist", "pending", true).to_json();
+        let silent = event.replace(r#""enhancedBroadcasting":true,"#, "");
+        assert_ne!(silent, event);
+        let step = GoLiveStep::from_event(&json::parse(&silent).unwrap());
+        assert!(step.needs_enhanced_broadcasting());
+    }
+
     #[test]
     fn enhanced_broadcasting_already_on_or_another_step_is_left_alone() {
         let on = GoLiveStep::from_event(&go_live_event("runChecklist", "pending", true));

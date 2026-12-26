@@ -1,0 +1,5 @@
+/* - Right-click menus: the integrations' menu, opened at the pointer --- */
+.ctx-menu{max-width:min(300px,calc(100vw - 16px));user-select:none}
+.ctx-menu .ctx-title{padding:6px 10px 5px;font-size:12px;font-weight:600;color:var(--fg-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctx-menu kbd{margin-left:auto;padding-left:16px;font:inherit;font-size:11.5px;color:var(--fg-3);white-space:nowrap}

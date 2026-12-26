@@ -23,7 +23,8 @@ use super::event::{Event, EventKind};
 use super::store::{Store, TwitchAccount};
 use crate::json::{self, Value};
 use crate::sync::Mutex;
-use irc::{ChatMessage, ChatState, Delivery, Outgoing};
+use irc::{ChatMessage, ChatNews, ChatState, Delivery, Outgoing};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -138,7 +139,7 @@ pub struct Twitch {
     login_attempts: std::sync::atomic::AtomicU64,
     main: Conn,
     bot: Conn,
-    incoming: mpsc::Sender<ChatMessage>,
+    incoming: mpsc::Sender<ChatNews>,
     /// Shown on the dashboard when Twitch logged us out.
     notice: Mutex<Option<String>>,
     /// What the main login allows, once Twitch said (at login, at each
@@ -156,13 +157,50 @@ pub struct Twitch {
     main_logins: watch::Sender<u64>,
     event_status: Mutex<eventsub::Status>,
     events_out: mpsc::Sender<Event>,
+    own_posts: Mutex<OwnPosts>,
+}
+
+/// What was just posted in another channel's chat. Its reader isn't logged
+/// in, so Twitch sends our own words back like anyone's.
+#[derive(Default)]
+struct OwnPosts(VecDeque<(Instant, String)>);
+
+impl OwnPosts {
+    /// Longer than a post takes to come back.
+    const KEEP: Duration = Duration::from_secs(60);
+
+    /// As it reads once posted: `/me` gone, spaces evened out.
+    fn plain(text: &str) -> String {
+        let text = text.strip_prefix("/me ").unwrap_or(text);
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    fn add(&mut self, text: &str, now: Instant) {
+        self.0
+            .retain(|(at, _)| now.duration_since(*at) < Self::KEEP);
+        self.0.push_back((now, Self::plain(text)));
+    }
+
+    /// Whether `said` is one of them, which is then done with. A reply comes
+    /// back with the viewer's `@name` in front.
+    fn take(&mut self, said: &str, now: Instant) -> bool {
+        let said = Self::plain(said);
+        let is_it = |(at, text): &(Instant, String)| {
+            now.duration_since(*at) < Self::KEEP
+                && said.strip_suffix(text.as_str()).is_some_and(|before| {
+                    before.is_empty() || (before.starts_with('@') && before.ends_with(' '))
+                })
+        };
+        let found = self.0.iter().position(is_it);
+        found.is_some_and(|at| self.0.remove(at).is_some())
+    }
 }
 
 impl Twitch {
     /// `incoming` hears chat, `events` the Twitch events (see `eventsub`).
     pub fn new(
         store: Arc<Store>,
-        (incoming, events): (mpsc::Sender<ChatMessage>, mpsc::Sender<Event>),
+        (incoming, events): (mpsc::Sender<ChatNews>, mpsc::Sender<Event>),
         log: Box<dyn Fn(String) + Send + Sync>,
         custom_client_id: &str,
     ) -> Twitch {
@@ -183,7 +221,13 @@ impl Twitch {
             main_logins: watch::Sender::new(0),
             event_status: Mutex::new(eventsub::Status::default()),
             events_out: events,
+            own_posts: Mutex::default(),
         }
+    }
+
+    /// Changes when the main account logs in or out.
+    pub fn main_logins(&self) -> watch::Receiver<u64> {
+        self.main_logins.subscribe()
     }
 
     /// Listen for exactly these Twitch events (none: close EventSub).
@@ -652,11 +696,16 @@ impl Twitch {
         self.upkeep_now.notify_one();
     }
 
-    /// Queue a chat message. Blocking-safe: only a channel send.
     /// Post in chat and wait for Twitch's answer, so a message it refused
     /// (slow mode, a duplicate, a ban) fails its step instead of passing.
+    /// `channel` is another one than the logged-in account's, if any.
     /// Blocks: call from a blocking thread.
-    pub fn send(&self, text: &str, as_bot: bool, reply_to: Option<&str>) -> Result<(), String> {
+    pub fn send(
+        &self,
+        text: &str,
+        as_bot: bool,
+        (channel, reply_to): (Option<&str>, Option<&str>),
+    ) -> Result<(), String> {
         let connected = |c: &Conn| c.state() == ChatState::Connected;
         let conn = if as_bot && connected(&self.bot) {
             &self.bot
@@ -674,9 +723,13 @@ impl Twitch {
             .lock()
             .clone()
             .ok_or("Twitch chat is not running")?;
+        if channel.is_some() {
+            self.own_posts.lock().add(text, Instant::now());
+        }
         let (delivery, outcome) = std::sync::mpsc::sync_channel(2);
         out.try_send(Outgoing {
             text: text.to_string(),
+            channel: channel.map(str::to_string),
             reply_to: reply_to.map(str::to_string),
             delivery: Some(delivery),
         })
@@ -692,6 +745,19 @@ impl Twitch {
             Ok(Delivery::Refused(why)) => Err(format!("Twitch didn't post it: {why}")),
             _ => Ok(()),
         }
+    }
+
+    /// Whether InstantClone itself posted `msg`, read in another channel's
+    /// chat than the logged-in one's: from the bot, or from the main account
+    /// with the words just sent there.
+    pub fn is_own_post(&self, msg: &ChatMessage) -> bool {
+        let is_from = |which| {
+            let account = self.account(which);
+            account.is_some_and(|a| a.login.eq_ignore_ascii_case(&msg.user_login))
+        };
+        let is_main = is_from(Which::Main);
+        (is_main && self.own_posts.lock().take(&msg.text, Instant::now()))
+            || (!is_main && is_from(Which::Bot))
     }
 
     /// A Helix call as the main account. Blocks for up to `RENEW_WAIT` when
@@ -711,6 +777,11 @@ impl Twitch {
             || self.check_tokens_soon(),
             || self.account(Which::Main),
         )
+    }
+
+    /// The login of the channel with this id. Blocking, as every Helix call.
+    pub fn login_of(&self, user_id: &str) -> Result<String, String> {
+        self.helix_call(|a| helix::user_login(a, user_id))
     }
 
     pub fn marker(&self, description: &str) -> Result<(), String> {
@@ -855,6 +926,35 @@ impl Twitch {
     }
 }
 
+/// The channel id in a Twitch stream key, `live_<digits>_<secret>`. Keys in
+/// another shape don't say.
+pub fn key_channel(key: &str) -> Option<&str> {
+    let (id, _) = key.trim().strip_prefix("live_")?.split_once('_')?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+/// The Twitch channels, by id, that the enabled destinations stream to.
+/// Empty when one can't say (Restream, a custom server, a key in another
+/// shape), as the stream may then reach any channel.
+pub fn streamed_channels(destinations: &[crate::config::Destination]) -> Vec<String> {
+    destinations
+        .iter()
+        .filter(|d| d.enabled)
+        .filter_map(|d| match d.platform.as_str() {
+            "twitch" => Some(key_channel(&d.stream_key).map(str::to_string)),
+            "restream" | "custom" => Some(None),
+            _ => None,
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default()
+}
+
+/// Whether a stream to `channels` (`streamed_channels`) certainly leaves out
+/// `main`, the logged-in account's own channel.
+pub fn is_elsewhere(main: &str, channels: &[String]) -> bool {
+    !main.is_empty() && !channels.is_empty() && !channels.iter().any(|c| c == main)
+}
+
 /// Run `call` as `account`. Refused with "log in to Twitch again", the token
 /// most likely ran out a moment ago, as it does when the app starts after
 /// hours off and calls Twitch before its first refresh. `renew` asks the
@@ -895,6 +995,26 @@ pub fn unix_ms() -> u64 {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    /// A line InstantClone posted in another channel comes back once; the
+    /// same words typed by hand are the streamer's.
+    #[test]
+    fn own_posts_are_told_apart_from_typed_ones() {
+        let now = Instant::now();
+        let mut posts = OwnPosts::default();
+        posts.add("/me  waves at  Ana", now);
+        posts.add("The delay is 30 s", now);
+        assert!(!posts.take("the delay", now));
+        assert!(
+            !posts.take("so The delay is 30 s", now),
+            "someone quoting it"
+        );
+        assert!(posts.take("@Ana The delay is 30 s", now), "a reply");
+        assert!(!posts.take("The delay is 30 s", now), "only once");
+        assert!(posts.take("waves at Ana", now));
+        posts.add("late", now);
+        assert!(!posts.take("late", now + OwnPosts::KEEP));
+    }
 
     const REFUSED: &str = "Twitch refused to listen for it: log in to Twitch again";
 

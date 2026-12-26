@@ -7,8 +7,8 @@
 
 use super::net::{self, Request};
 use super::{Sink, Stop};
-use crate::integrations::chat_log::{push_emote, Emote};
-use crate::integrations::twitch::irc::ChatMessage;
+use crate::integrations::chat_log::{push_emote, Emote, Removed};
+use crate::integrations::twitch::irc::{ChatEvent, ChatMessage, ChatNews};
 use crate::json::{self, Value};
 use std::time::Duration;
 
@@ -63,7 +63,7 @@ pub async fn lookup(channel: &str) -> Result<Channel, String> {
     .filter(|_| live)
     .map(str::to_string);
     Ok(Channel {
-        title: html_unescape(&title),
+        title: net::html_unescape(&title),
         video,
     })
 }
@@ -180,7 +180,14 @@ async fn follow(sink: &Sink, video: &str) -> Result<(), String> {
         if first {
             sink.reading();
         } else {
-            messages(chat).into_iter().for_each(|m| sink.heard(m));
+            for (n, news) in news(chat).into_iter().enumerate() {
+                // The engine shares this thread: it empties its queue only
+                // while this waits, and a full one drops messages.
+                if n % 64 == 63 {
+                    tokio::task::yield_now().await;
+                }
+                sink.tell(news).await;
+            }
         }
         // The first answer is the chat's recent past, already read before
         // InstantClone joined: it is shown nowhere and runs nothing.
@@ -212,21 +219,120 @@ fn next_poll(chat: &Value) -> Option<(String, Duration)> {
     (!next.is_empty()).then_some((next, wait.clamp(FASTEST_POLL, SLOWEST_POLL)))
 }
 
-fn messages(chat: &Value) -> Vec<ChatMessage> {
+/// What a poll's answer says happened, in order: messages, and the ones a
+/// moderator took down.
+fn news(chat: &Value) -> Vec<ChatNews> {
     chat.get("actions")
         .and_then(Value::as_array)
         .unwrap_or(&[])
         .iter()
-        .filter_map(|a| a.path("addChatItemAction.item"))
-        .filter_map(|item| {
-            item.get("liveChatTextMessageRenderer")
-                .or_else(|| item.get("liveChatPaidMessageRenderer"))
+        .filter_map(|action| match action.path("addChatItemAction.item") {
+            Some(item) => chat_item(item),
+            None => removal(action).map(ChatNews::Removed),
         })
-        .filter_map(chat_message)
         .collect()
 }
 
+/// A message, a Super Chat, a Super Sticker, a membership or gifted ones.
+fn chat_item(item: &Value) -> Option<ChatNews> {
+    if let Some(m) = item.get("liveChatTextMessageRenderer") {
+        return chat_message(m).map(ChatNews::Said);
+    }
+    let paid = |m: &Value| ChatEvent {
+        kind: "paid",
+        amount: words(m.get("purchaseAmountText")),
+        ..ChatEvent::default()
+    };
+    if let Some(m) = item.get("liveChatPaidMessageRenderer") {
+        let msg = ChatMessage {
+            event: Some(paid(m)),
+            ..spoken(m)
+        };
+        // Money sent without a word is no message.
+        return Some(match msg.text.trim() {
+            "" => ChatNews::Happened(msg),
+            _ => ChatNews::Said(msg),
+        });
+    }
+    let (from, event) = if let Some(m) = item.get("liveChatPaidStickerRenderer") {
+        (spoken(m), paid(m))
+    } else if let Some(m) = item.get("liveChatMembershipItemRenderer") {
+        // "Member for 6 months" when they renew; a new member has none.
+        let event = ChatEvent {
+            kind: "subev",
+            count: first_number(&words(m.get("headerPrimaryText"))),
+            ..ChatEvent::default()
+        };
+        (spoken(m), event)
+    } else {
+        let m = item.get("liveChatSponsorshipsGiftPurchaseAnnouncementRenderer")?;
+        let header = m.path("header.liveChatSponsorshipsHeaderRenderer")?;
+        let event = ChatEvent {
+            kind: "gift",
+            count: first_number(&words(header.get("primaryText"))).max(1),
+            ..ChatEvent::default()
+        };
+        let from = ChatMessage {
+            id: m.str_or("id", "").to_string(),
+            user_id: m.str_or("authorExternalChannelId", "").to_string(),
+            ..spoken(header)
+        };
+        (from, event)
+    };
+    Some(ChatNews::Happened(ChatMessage {
+        event: Some(event),
+        ..from
+    }))
+}
+
+/// A YouTube text, whichever of its two shapes it comes in.
+fn words(text: Option<&Value>) -> String {
+    let Some(text) = text else {
+        return String::new();
+    };
+    match text.get("runs").and_then(Value::as_array) {
+        Some(runs) => runs.iter().map(|run| run.str_or("text", "")).collect(),
+        None => text.str_or("simpleText", "").to_string(),
+    }
+}
+
+/// The first whole number in a text, 0 when there is none.
+fn first_number(text: &str) -> u64 {
+    text.split(|c: char| !c.is_ascii_digit())
+        .find(|digits| !digits.is_empty())
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or(0)
+}
+
+fn removal(action: &Value) -> Option<Removed> {
+    let named = |keys: [&str; 2], field: &str| {
+        keys.iter()
+            .find_map(|key| action.get(key))
+            .map(|a| a.str_or(field, "").to_string())
+    };
+    named(
+        ["markChatItemAsDeletedAction", "removeChatItemAction"],
+        "targetItemId",
+    )
+    .map(Removed::Message)
+    .or_else(|| {
+        let by_author = [
+            "markChatItemsByAuthorAsDeletedAction",
+            "removeChatItemByAuthorAction",
+        ];
+        named(by_author, "externalChannelId").map(|id| Removed::From {
+            id,
+            login: String::new(),
+        })
+    })
+}
+
 fn chat_message(m: &Value) -> Option<ChatMessage> {
+    Some(spoken(m)).filter(|msg| !msg.text.trim().is_empty())
+}
+
+/// Who an item is from and what it says, if anything.
+fn spoken(m: &Value) -> ChatMessage {
     let mut emotes = Vec::new();
     let text: String = m
         .path("message.runs")
@@ -238,9 +344,6 @@ fn chat_message(m: &Value) -> Option<ChatMessage> {
             None => run.str_or("text", "").to_string(),
         })
         .collect();
-    if text.trim().is_empty() {
-        return None;
-    }
     let name = m
         .path("authorName.simpleText")
         .and_then(Value::as_str)
@@ -262,19 +365,18 @@ fn chat_message(m: &Value) -> Option<ChatMessage> {
             .is_some()
     });
     let display = name.trim_start_matches('@');
-    Some(ChatMessage {
+    ChatMessage {
         id: m.str_or("id", "").to_string(),
+        user_id: m.str_or("authorExternalChannelId", "").to_string(),
         user_login: display.to_lowercase(),
         display_name: display.to_string(),
         text,
         is_broadcaster: icon("OWNER"),
         is_mod: icon("MODERATOR"),
-        is_vip: false,
         is_sub: member,
-        from_shared_chat: false,
         emotes,
-        room: String::new(),
-    })
+        ..ChatMessage::default()
+    }
 }
 
 /// An emoji run as text: a standard emoji is its own character, and a
@@ -303,15 +405,6 @@ fn emoji_text(emoji: &Value, emotes: &mut Vec<Emote>) -> String {
     shortcut.to_string()
 }
 
-/// The few entities a channel name shows up with in a page's head.
-fn html_unescape(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,19 +417,31 @@ mod tests {
             r#"{"continuations":[{"invalidationContinuationData":{"continuation":"NEXT","timeoutMs":10000}}],
             "actions":[{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"a1",
               "message":{"runs":[{"text":"hi "},{"emoji":{"emojiId":"x","shortcuts":[":wave:"]}}]},
-              "authorName":{"simpleText":"@Miss_JMx"},
+              "authorName":{"simpleText":"@Miss_JMx"},"authorExternalChannelId":"UC1",
               "authorBadges":[{"liveChatAuthorBadgeRenderer":{"icon":{"iconType":"MODERATOR"}}},
                               {"liveChatAuthorBadgeRenderer":{"customThumbnail":{},"tooltip":"Member (2 months)"}}]}}}},
               {"addChatItemAction":{"item":{"liveChatViewerEngagementMessageRenderer":{}}}},
-              {"markChatItemAsDeletedAction":{}}]}"#,
+              {"markChatItemAsDeletedAction":{"targetItemId":"a0"}},
+              {"markChatItemsByAuthorAsDeletedAction":{"externalChannelId":"UC9"}}]}"#,
         )
         .unwrap();
-        let msgs = messages(&v);
-        assert_eq!(msgs.len(), 1);
-        assert_eq!(msgs[0].text, "hi :wave:");
-        assert_eq!(msgs[0].display_name, "Miss_JMx");
-        assert_eq!(msgs[0].user_login, "miss_jmx");
-        assert!(msgs[0].is_mod && msgs[0].is_sub && !msgs[0].is_broadcaster);
+        let news = news(&v);
+        let ChatNews::Said(msg) = &news[0] else {
+            panic!("{news:?}");
+        };
+        assert_eq!(msg.text, "hi :wave:");
+        assert_eq!(msg.display_name, "Miss_JMx");
+        assert_eq!(msg.user_login, "miss_jmx");
+        assert_eq!(msg.user_id, "UC1");
+        assert!(msg.is_mod && msg.is_sub && !msg.is_broadcaster);
+        let removed = [
+            ChatNews::Removed(Removed::Message("a0".into())),
+            ChatNews::Removed(Removed::From {
+                id: "UC9".into(),
+                login: String::new(),
+            }),
+        ];
+        assert_eq!(news[1..], removed);
         assert_eq!(next_poll(&v), Some(("NEXT".to_string(), SLOWEST_POLL)));
     }
 
@@ -372,6 +477,46 @@ mod tests {
             !holds_live_flag(b"...\"isLiveNow\":"),
             "its value is still on the way"
         );
-        assert_eq!(html_unescape("Tom &amp; Jerry"), "Tom & Jerry");
+    }
+
+    #[test]
+    fn super_chats_and_memberships_become_events() {
+        let read = |item: &str| {
+            let news = chat_item(&json::parse(item).unwrap())?;
+            let is_talk = matches!(news, ChatNews::Said(_));
+            let (ChatNews::Said(msg) | ChatNews::Happened(msg)) = news else {
+                return None;
+            };
+            let event = msg.event?;
+            Some((
+                is_talk,
+                event.kind,
+                event.count,
+                event.amount,
+                msg.display_name,
+            ))
+        };
+        let was = |is_talk, kind, count, amount: &str, user: &str| {
+            Some((is_talk, kind, count, amount.to_string(), user.to_string()))
+        };
+        let paid = |message: &str| {
+            format!(
+                r#"{{"liveChatPaidMessageRenderer":{{"id":"a","authorName":{{"simpleText":"@Ana"}},{message}"purchaseAmountText":{{"simpleText":"5,00 €"}}}}}}"#
+            )
+        };
+        let said = r#""message":{"runs":[{"text":"go"}]},"#;
+        assert_eq!(read(&paid(said)), was(true, "paid", 0, "5,00 €", "Ana"));
+        assert_eq!(read(&paid("")), was(false, "paid", 0, "5,00 €", "Ana"));
+        let member = r#"{"liveChatMembershipItemRenderer":{"id":"b","authorName":{"simpleText":"@Bo"},
+            "headerPrimaryText":{"runs":[{"text":"Member for "},{"text":"6"},{"text":" months"}]}}}"#;
+        assert_eq!(read(member), was(false, "subev", 6, "", "Bo"));
+        let gifts = r#"{"liveChatSponsorshipsGiftPurchaseAnnouncementRenderer":{"id":"c","authorExternalChannelId":"U",
+            "header":{"liveChatSponsorshipsHeaderRenderer":{"authorName":{"simpleText":"@Cy"},
+            "primaryText":{"runs":[{"text":"Sent "},{"text":"5"},{"text":" gift memberships"}]}}}}}"#;
+        assert_eq!(read(gifts), was(false, "gift", 5, "", "Cy"));
+        assert_eq!(
+            read(r#"{"liveChatViewerEngagementMessageRenderer":{}}"#),
+            None
+        );
     }
 }

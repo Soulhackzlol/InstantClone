@@ -2,6 +2,21 @@
 .sys-section{background:var(--bg-2);border:1px solid var(--line);border-radius:14px;padding:24px}
 @media (max-width:560px){.sys-section,.obs-section{padding:18px 16px}}
 .sys-language{margin-top:12px;max-width:260px}
+/* A list of settings, one per row: what it is on the left, its control on
+   the right (the OBS tab). */
+.set-list{background:var(--bg-2);border:1px solid var(--line);border-radius:14px}
+.set-row{display:flex;align-items:center;gap:20px;padding:14px 20px;min-height:62px;
+  border-top:1px solid color-mix(in oklch,var(--line) 70%,transparent)}
+.set-row:first-child{border-top:0}
+.set-row[hidden]{display:none}
+summary.set-row{border-radius:14px;transition:background .15s var(--ease-out)}
+.set-t{flex:1;min-width:0}
+.set-t>b{display:block;font-size:13.5px;font-weight:600;color:var(--fg)}
+.set-t>span{display:block;margin-top:2px;max-width:64ch;font-size:12.5px;line-height:1.45;color:var(--fg-3);text-wrap:pretty}
+@media (max-width:640px){.set-row{padding:13px 16px;gap:12px 14px}}
+/* What a row does, side by side; under its text on a narrow window. */
+.help-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+@media (max-width:640px){.set-row:has(.help-acts){flex-wrap:wrap}}
 /* Collapsible System section (e.g. legacy OBS quick launch). Native
    <details>; the summary carries the section label + a rotating caret. */
 details.sys-collapse>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;-webkit-user-select:none;user-select:none}

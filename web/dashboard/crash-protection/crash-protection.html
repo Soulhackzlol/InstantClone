@@ -1,7 +1,7 @@
   <!-- Extras: the screens viewers see when the stream can't show OBS. Two
        editors built alike, one at a time (screens.js): the reconnect screen
        of Crash protection, and the Delay transition's. -->
-  <div class="sub-pane" data-subpane="extras" hidden>
+  <div class="sub-pane" data-subpane="extras" id="s-screens" hidden>
     <nav class="sub-tabs screens-switch" role="tablist" aria-label="Extras">
       <span class="sub-tab-ind"></span>
       <button type="button" class="sub-tab on" data-screen-tab="crash" role="tab" aria-selected="true">
@@ -47,14 +47,14 @@
           </div>
           <div class="crash-field">
             <span class="crash-label">Accent</span>
-            <div class="crash-swatches" id="s-cp-swatches" role="group" aria-label="Accent colour">
-              <span class="st-color" title="Custom colour"><input type="color" id="s-cp-accent" aria-label="Custom accent colour"></span>
+            <div class="crash-swatches" id="s-cp-swatches" role="group" aria-label="Accent color">
+              <span class="st-color" title="Custom color"><input type="color" id="s-cp-accent" aria-label="Custom accent color"></span>
             </div>
           </div>
           <div class="crash-field">
             <span class="crash-label">Background</span>
             <span class="crash-inline">
-              <span class="st-color"><input type="color" id="s-cp-bg" aria-label="Background colour"></span>
+              <span class="st-color"><input type="color" id="s-cp-bg" aria-label="Background color"></span>
               <span class="crash-note" id="s-cp-bg-note">Style default</span>
               <button type="button" class="ic-btn crash-small-btn" id="s-cp-bg-reset">Use style default</button>
             </span>
@@ -155,14 +155,14 @@
           </div>
           <div class="crash-field">
             <span class="crash-label">Accent</span>
-            <div class="crash-swatches" id="s-dt-swatches" role="group" aria-label="Accent colour">
-              <span class="st-color" title="Custom colour"><input type="color" id="s-dt-accent" aria-label="Custom accent colour"></span>
+            <div class="crash-swatches" id="s-dt-swatches" role="group" aria-label="Accent color">
+              <span class="st-color" title="Custom color"><input type="color" id="s-dt-accent" aria-label="Custom accent color"></span>
             </div>
           </div>
           <div class="crash-field">
             <span class="crash-label">Background</span>
             <span class="crash-inline">
-              <span class="st-color"><input type="color" id="s-dt-bg" aria-label="Background colour"></span>
+              <span class="st-color"><input type="color" id="s-dt-bg" aria-label="Background color"></span>
               <span class="crash-note" id="s-dt-bg-note">Style default</span>
               <button type="button" class="ic-btn crash-small-btn" id="s-dt-bg-reset">Use style default</button>
             </span>
@@ -195,7 +195,7 @@
               <span class="crash-count mono" id="s-dt-cu-subline-count" aria-hidden="true"></span>
             </span>
           </div>
-          <span class="crash-note">Write {delay} to show the new delay, like 30 s. Left as they are, the words fit each change: on, up, down or off.</span>
+          <span class="crash-note">The words it comes with fit any delay. Write {delay} to show how long it is, like 30 s. A new delay then shows a plain style the first time.</span>
         </div>
       </div>
     </section>

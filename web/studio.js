@@ -176,7 +176,7 @@ const StudioGeometry = (function(){
     rest.splice(ahead ? at + 1 : at, 0, ...them);
     return rest;
   }
-  return {CANVAS, SAFE, boxAt, offsetFor, placeBox, moved, bounds, overlaps, resizeBox, cornerScale, snapLines, snap, align, distribute,
+  return {CANVAS, SAFE, axes, boxAt, offsetFor, placeBox, moved, bounds, overlaps, resizeBox, cornerScale, snapLines, snap, align, distribute,
     stepped, toEnd, beside};
 })();
 const Studio = (function(){
@@ -208,10 +208,11 @@ const Studio = (function(){
   let history=[], histIndex=-1, recordT=0, restoring=false;
   function resetHistory(){ history=[JSON.stringify(doc)]; histIndex=0; updateUndoBtns(); markClean(); }
   function recordNow(){ if(restoring) return; const s=JSON.stringify(doc); if(history[histIndex]===s) return; history=history.slice(0,histIndex+1); history.push(s); if(history.length>120) history.shift(); histIndex=history.length-1; updateUndoBtns(); updateDirty(); }
-  function recordSoon(){ if(restoring) return; clearTimeout(recordT); recordT=setTimeout(recordNow,300); }
-  // An edit still waiting to be recorded is recorded first: an undo right
-  // after a drag takes back the drag, not the step before it.
-  function recordPending(){ if(!recordT) return; clearTimeout(recordT); recordT=0; recordNow(); }
+  function recordSoon(){ if(restoring) return; clearTimeout(recordT); recordT=setTimeout(recordPending,300); }
+  // An edit still waiting to be recorded is recorded before the next press,
+  // drag or shortcut: a paste right after a drag is a step of its own, and an
+  // undo there takes back the drag, not the step before it.
+  function recordPending(){ if(!recordT) return; clearTimeout(recordT); recordT=0; if(doc) recordNow(); }
   function undo(){ recordPending(); if(histIndex>0){ histIndex--; applyHistory(); } }
   function redo(){ recordPending(); if(histIndex<history.length-1){ histIndex++; applyHistory(); } }
   function applyHistory(){ restoring=true; doc=JSON.parse(history[histIndex]); forgetGone(); $('st-name').value=doc.name||''; renderLeft(); rebake(); renderProps(); restoring=false; updateUndoBtns(); updateDirty(); }
@@ -222,8 +223,9 @@ const Studio = (function(){
   function markClean(){ savedSnapshot = doc?JSON.stringify(doc):''; updateDirty(); }
   function isDirty(){ return !!doc && JSON.stringify(doc)!==savedSnapshot; }
   function updateDirty(){ const b=$('st-save'); if(!b) return; const d=isDirty();
-    b.textContent = d?'Save ●':'Save'; b.classList.toggle('st-save-dirty',d);
-    b.title = d?'Unsaved changes. Click to overwrite this overlay':'Overwrite this overlay'; }
+    const saved=!d && !!slug;
+    b.textContent = d?'Save ●':saved?'Saved':'Save'; b.classList.toggle('st-save-dirty',d); b.disabled=saved;
+    b.title = d?'Unsaved changes. Click to overwrite this overlay':'Everything is saved'; }
   function updateUndoBtns(){ const u=$('st-undo'),r=$('st-redo'); if(u)u.disabled=histIndex<=0; if(r)r.disabled=histIndex>=history.length-1; }
   // Semantic colour per state, for the dots in the state selector.
   const STATE_DOT = { idle:'#8a8f9a', preparing:'#ffb73a', ready:'#5ac8fa', active:'#54e38e', error:'#ff5a5a' };
@@ -233,12 +235,11 @@ const Studio = (function(){
   function nextId(){ let n=1; while(doc.widgets.some(w=>w.id==='w'+n)) n++; return 'w'+n; }
   function slugify(s){ return (s||'overlay').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,64) || 'overlay'; }
   // A slug for `name` that no other saved overlay has: a second "Tourney"
-  // becomes tourney-2, where it used to be written over the first. `mine`
-  // is the slug of the overlay being renamed, which may keep its own.
+  // becomes tourney-2, where it used to be written over the first.
   // goal-... and timer-... name goals' and timers' own overlays (see
   // trackerSlug): one made here and named so is goals-... or timers-...
-  function freeSlug(name, mine){
-    const base = slugify(name).replace(/^(goal|timer)-/, '$1s-'), taken = s => s !== mine && savedList.some(o => o.slug === s);
+  function freeSlug(name){
+    const base = slugify(name).replace(/^(goal|timer)-/, '$1s-'), taken = s => savedList.some(o => o.slug === s);
     if(!taken(base)) return base;
     for(let n=2; ; n++){ const s = base.slice(0, 60) + '-' + n; if(!taken(s)) return s; }
   }
@@ -246,7 +247,6 @@ const Studio = (function(){
   // ---- views: gallery (browse + preview) vs studio (editor) ----
   let gsel = null;          // selected overlay slug (everything is an overlay now)
   let gpicked = false;      // gsel is the user's pick (else a page may lead with its own)
-  let autohideOff = false;  // quick "stays up" override for the selection (?autohide=off)
   let previewState = 'auto'; // 'auto' = run the delay-lifecycle simulation
   let gallerySim = null, studioSim = null, playing = false;
   const ARMED_MS = 15000;
@@ -305,10 +305,17 @@ const Studio = (function(){
   // In the page's language: the overlay page itself has no translations.
   const saidAlert = a => Object.assign({}, a, {title:tr(a.title), text:tr(a.text), message:a.message ? tr(a.message) : a.message});
   // What a preview's alert layers show until an alert plays.
-  const PREVIEW_SAMPLE = () => saidAlert({title:'New follower', text:'Nat', message:'First time here, love the stream!'});
+  const PREVIEW_SAMPLE = () => Object.assign(saidAlert({title:'New follower', text:'Nat', message:'First time here, love the stream!'}), {chat:SAMPLE_WORDS.map(tr)});
+  // The sample chat's words, in the order the overlay page says them: its
+  // lines (SAMPLE_CHAT), the picked message and the vote's question.
+  const SAMPLE_WORDS = ['That clutch was unreal', 'gg', 'What sens do you play on?', '@Rhen 0.35 at 800 dpi', 'First time here, this is so good',
+    'Buy followers at spam.example', 'One more map!', 'Chat, that is a new personal best', 'Who do I play next?'];
   let sampleTurn = 0;
-  function postSampleAlert(frame){
-    const a = saidAlert(SAMPLE_ALERTS[sampleTurn++ % SAMPLE_ALERTS.length]);
+  // Without a picture, as an alert comes until it is given one: an empty
+  // `image` says so, where none said leaves a preview its sample picture.
+  const BARE_ALERTS = SAMPLE_ALERTS.map(a => Object.assign({image:''}, a));
+  function postSampleAlert(frame, from = SAMPLE_ALERTS.map(saidAlert)){
+    const a = from[sampleTurn++ % from.length];
     measureAgain();
     if(frame && frame.contentWindow) frame.contentWindow.postMessage({__ic_alert:Object.assign({ms:ALERT_DEMO_MS}, a)}, '*');
   }
@@ -320,13 +327,15 @@ const Studio = (function(){
     alertDemoT = setTimeout(studioDrive, ALERT_DEMO_MS + 900);
   }
   // In the gallery, over and over, as on stream: it comes in, stays, goes,
-  // and a moment later plays again. (Told once that it is a preview, so the
-  // sample has its picture.)
+  // and a moment later plays again. The alerts that play this design, with
+  // their own words and pictures; samples when none does.
   const ALERT_REST_MS = 1600;
   function alertLoop(frame){
     let t = 0;
     if(frame.contentWindow) frame.contentWindow.postMessage({__ic_sim:true, forceState:'idle', state:simFrame('idle', 0), noHide:true, sample:PREVIEW_SAMPLE()}, '*');
-    const play = ()=>{ postSampleAlert(frame); t = setTimeout(play, ALERT_DEMO_MS + ALERT_REST_MS); };
+    const play = ()=>{
+      const own = Integrations.alertsOf(gsel);
+      postSampleAlert(frame, own.length ? own : BARE_ALERTS.map(saidAlert)); t = setTimeout(play, ALERT_DEMO_MS + ALERT_REST_MS); };
     t = setTimeout(play, 300);
     return { stop(){ clearTimeout(t); } };
   }
@@ -350,7 +359,9 @@ const Studio = (function(){
   }
   // Delay lifecycle for the 'Auto' simulation. Arming ramps; rest hold.
   // Active is long so the auto-hide ("show then disappear") is visible in preview.
-  const LIFECYCLE = [['idle',1300],['preparing',3400],['ready',1500],['active',13000]];
+  // It starts there too: an overlay that only shows on the delay is never
+  // blank when its preview opens.
+  const LIFECYCLE = [['active',13000],['idle',1300],['preparing',3400],['ready',1500]];
   // makeSim(iframe, mode, onTick, noHide): mode 'auto' runs the lifecycle; a
   // state key pins it (arming keeps animating its fill). noHide keeps auto-hide
   // widgets visible (used while editing). onTick drives the live caption.
@@ -392,29 +403,37 @@ const Studio = (function(){
   function phaseInfo(st, p){
     if(st==='preparing') return { t:'Arming '+Math.round((p||0)*100)+'%', c:STATE_DOT.preparing };
     if(st==='ready') return { t:'Armed', c:STATE_DOT.ready };
-    if(st==='active') return { t:`On delay ${(ARMED_MS/1000).toFixed(1)}s`, c:STATE_DOT.active };
+    if(st==='active') return { t:`Active ${(ARMED_MS/1000).toFixed(1)}s`, c:STATE_DOT.active };
     if(st==='error') return { t:'Signal lost', c:STATE_DOT.error };
-    return { t:'Idle, no delay', c:STATE_DOT.idle };
+    return { t:'Live, no delay', c:STATE_DOT.idle };
   }
   function setCaption(elId, st, p){
     const el=$(elId); if(!el) return;
-    const inf=phaseInfo(st,p);
+    const inf=phaseInfo(st,p), said=inf.t+inf.c;
+    if(el._said===said) return;   // asked eleven times a second
+    el._said=said;
     el.innerHTML='<span class="ph-dot" style="background:'+inf.c+'"></span>'+inf.t;
   }
+  let arrivedSlug = null;   // an overlay just made or brought back, animated into the list once
   let pendingSelect = null; // slug to auto-select in the gallery after a save
 
   // The studio is a floating modal; the gallery stays mounted behind it.
-  function setView(name){ $('ov-studio').hidden = name!=='studio'; }
+  function setView(name){ $('ov-studio').hidden = name!=='studio'; blockPage(); }
 
   // Entry point from the tab switch. Default to the gallery; the studio
   // editor is only mounted when the user opens it.
-  // The Overlay tab page the browser is on: 'delay', 'alerts' or 'custom'.
+  // The Overlay tab page the browser is on: 'delay', 'alerts', 'chat' or
+  // 'custom'. `picked`: the overlay to have chosen there.
   // One browser serves them all, moved into the page that shows.
   let page = 'delay';
-  function show(which){
+  function show(which, picked){
     if(!window.ICOverlay) return;
     if(which && which!==page) gpicked = false;
     if(which) page = which;
+    if(picked){
+      if(!savedList.some(o=>o.slug===picked)) arrivedSlug = picked;
+      pendingSelect = picked;
+    }
     const pane = document.querySelector('.sub-pane[data-subpane="'+page+'"]'), browser = $('ovg-browser');
     if(pane && browser.parentElement!==pane) pane.appendChild(browser);
     $$('#ovg-browser [data-only]').forEach(el=>{ el.hidden = el.dataset.only!==page; });
@@ -447,7 +466,7 @@ const Studio = (function(){
   }
   // The Overlay page the Studio was opened from, when not the gallery.
   let origin = null;
-  function openStudio(slugId, from){
+  async function openStudio(slugId, from){
     origin = from || null;
     stopGallerySim(); setView('studio'); ensureStudio(); loadTracked();
     if(slugId) openSaved({slug:slugId, studio:true});
@@ -462,25 +481,84 @@ const Studio = (function(){
     $('st-name').value = doc.name;
     enterMode(); renderLeft(); rebake(); renderProps(); resetHistory(); updateUrlLabel();
   }
+  // The copy is saved at once, and arrives in the list with its name ready
+  // to type.
   async function duplicateOverlay(slugId){
-    origin = null;
-    stopGallerySim(); setView('studio'); ensureStudio();
-    await openSaved({slug:slugId, studio:true});
-    // It didn't open (unreadable, or hand-written): nothing to copy, and
-    // whatever was open before must not be renamed "copy" in its place.
-    if(slug!==slugId) return;
-    slug=null; doc.name=(doc.name||'Overlay')+' copy'; $('st-name').value=doc.name;
-    updateUrlLabel(); resetHistory();
-    toast('Duplicated - "Save as new" to write it','info');
+    if(page==='chat'){
+      const html=await readFile(slugId), name=freeName(curOverlay().name.replace(/ \d+$/, ''));
+      if(html) await writeNew(name, titled(html, name)); else toast('Could not copy that overlay','err');
+      return;
+    }
+    const copy=await readSaved(slugId);
+    if(!copy){ toast('Could not copy that overlay','err'); return; }
+    copy.name=freeName((copy.name||'Overlay')+' copy');
+    if(!copy.purpose) copy.purpose=page;
+    await writeNew(copy.name, IC().bake(copy));
   }
-  function backToGallery(){
-    if(isDirty() && !confirm('You have unsaved changes to this overlay. Discard them and go back to the gallery?')) return;
+  // A saved overlay's file as it is on disk, or ''.
+  const readFile = slugId => fetch('/overlay/'+encodeURIComponent(slugId)+'.html?look=1').then(r=>r.ok?r.text():'', ()=>'');
+  // A chat overlay's file under another name: its look is not a Studio document (chat-editor/files.js).
+  const titled = (html, name) => html.replace(/<title>[^<]*<\/title>/, ()=>'<title>'+escapeHtml(name)+'</title>');
+  // A saved overlay's document as this Studio knows it, or null.
+  async function readSaved(slugId){
+    const html=await readFile(slugId);
+    const d=html && IC().readDoc(html);
+    return d ? IC().upgradeDoc(d) : null;
+  }
+  // `name`, or "name 2" when an overlay has it already.
+  function freeName(name){
+    const taken=n=>savedList.some(o=>o.name===n);
+    let n=2, free=name;
+    while(taken(free)) free=name+' '+n++;
+    return free;
+  }
+  async function writeNew(name, html){
+    const at=freeSlug(name), r=await postAction('/overlays/'+encodeURIComponent(at), html);
+    if(!r.ok){ toastFailure('Could not save the overlay', r); return; }
+    pendingSelect=at; arrivedSlug=at;
+    await loadSaved(); renderGallery(); editName();
+  }
+  // Made here: in the Studio, or in the chat editor.
+  const editable = o => o.studio || o.kind==='chat';
+  // ---- the chosen overlay's name, typed where it reads ----
+  // Its address stays: OBS keeps finding it.
+  const renamable = o => !!o && editable(o) && !o.unsaved && !builtIn(o.slug) && !readyTheme(o.slug);
+  function editName(){
+    const el=$('ovg-name'); if(el.contentEditable==='false') return;
+    el.focus(); getSelection().selectAllChildren(el);
+  }
+  async function saveName(){
+    const el=$('ovg-name'), o=curOverlay(), name=el.textContent.replace(/\s+/g,' ').trim().slice(0, 80);
+    el.scrollLeft=0; getSelection().removeAllRanges();
+    if(!o || !renamable(o) || !name || name===o.name){ el.textContent=o ? o.name||o.slug : ''; return; }
+    let html;
+    if(o.kind==='chat') html=titled(await readFile(o.slug), name);
+    else { const d=await readSaved(o.slug); if(d){ d.name=name; html=IC().bake(d); } }
+    if(html && (await postAction('/overlays/'+encodeURIComponent(o.slug), html)).ok) o.name=name;   // shown at once; the list follows
+    else toast('Could not rename it','err');
+    await loadSaved(); renderGallery(true);
+  }
+  $('ovg-name').addEventListener('blur', saveName);
+  $('ovg-name').addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ e.preventDefault(); e.target.blur(); }
+    if(e.key==='Escape'){ e.preventDefault(); const o=curOverlay(); e.target.textContent=o ? o.name||o.slug : ''; e.target.blur(); }
+  });
+  // Whether what is open here can be left: unsaved changes ask first.
+  async function canLeave(){
+    if(!isDirty()) return true;
+    const said=await askFirst({title:'Save your changes?', text:'This overlay has changes that are not saved yet.', yes:'Save', other:'Leave without saving', danger:false});
+    if(said==='other'){ markClean(); return true; }
+    if(said) await save();
+    return !isDirty();
+  }
+  async function backToGallery(){
+    if(!await canLeave()) return;
     stopPlay(); stopGoalAuto(); clearTimeout(alertDemoT);
     setView('gallery');
     // Back to where it was opened from, or to the page it is on now (a
     // save may have moved it there, and selects it).
     const from = origin; origin = null;
-    const home = doc ? ({custom:'custom', alerts:'alerts', goals:'goals'}[IC().docPurpose(doc)] || 'delay') : page;
+    const home = doc ? IC().docPurpose(doc) : page;
     showSubTab('overlay', from || home);
   }
 
@@ -562,8 +640,8 @@ const Studio = (function(){
       if(closer > fit * 1.15){ scale = closer; tx = w / 2 - (b.x0 + b.x1) / 2 * scale; ty = h / 2 - (b.y0 + b.y1) / 2 * scale; }
     }
     $('ovg-scale').style.transform = 'translate('+tx+'px,'+ty+'px) scale('+scale+')';
-    const btn = $('ovg-zoom'), zoomable = !!drawnBox && (wholeCanvas || scale > fit);
-    if(btn){ btn.hidden = !zoomable; btn.textContent = wholeCanvas ? 'Zoom in' : 'Whole canvas'; }
+    const btn = $('ovg-zoom');
+    if(btn){ setHidden(btn, !drawnBox || !(wholeCanvas || scale > fit)); setText(btn, wholeCanvas ? 'Zoom in' : 'Whole canvas'); }
   }
   function toggleWholeCanvas(){ wholeCanvas = !wholeCanvas; fitPreview(); }
   // A saved overlay is sandboxed: it says what it draws when asked
@@ -600,7 +678,7 @@ const Studio = (function(){
 
   // ---- gallery: one list of overlays, each with a copyable URL ----
   function curOverlay(){ return galleryItems().find(o=>o.slug===gsel)||null; }
-  function selUrl(){ return location.origin+'/overlay/'+encodeURIComponent(gsel)+'.html'+(autohideOff?'?autohide=off':''); }
+  function selUrl(){ return location.origin+'/overlay/'+encodeURIComponent(gsel)+'.html'; }
   // How an overlay shows in the browser: its group on its page (yours
   // before the built-in ones), what it is, its icon and colour. The page it
   // is on is the list's `kind` (web.rs overlay_kind); a goal's or a timer's
@@ -614,6 +692,10 @@ const Studio = (function(){
         '<div class="og-row"><button class="ic-btn ic-btn-primary st-withic"'+on('newOverlay','delay')+'>'+stIcon(UI_ICON.plus)+'New delay overlay</button>'+
         '<button class="ic-btn ic-btn-ghost"'+on('restoreDefaults')+'>Restore built-ins</button></div>' },
     alerts: { label:'Alert designs', groups:['Yours', 'Ready-made'], states:false, alerts:true, blank:()=>'' },
+    chat: { label:'Chat overlays', groups:[''], states:false,
+      blank:()=>'<div class="ovc-invite"><b>Put your chat on stream</b><span>Twitch, Kick, YouTube and TikTok in one overlay. Pick a style, say where it goes and what it shows.</span>'+
+        '<button class="ic-btn ic-btn-primary st-withic"'+on('newChat')+'>'+stIcon(UI_ICON.plus)+'New chat overlay</button></div>'+
+        '<div class="ovg-stage ovc-parade" aria-hidden="true"><iframe src="/chat-editor?show=" tabindex="-1"></iframe></div>' },
     custom: { label:'Custom overlays', groups:['Made in the Studio', 'Hand-written'], states:false,
       blank:()=>'<b>Anything else viewers should see</b><span>A starting-soon screen, your socials, a logo, your own HTML: made in the Studio, or .html files you drop in the overlays folder.</span>'+
         '<div class="og-row"><button class="ic-btn ic-btn-primary st-withic"'+on('newOverlay','custom')+'>'+stIcon(UI_ICON.plus)+'New overlay</button>'+
@@ -626,7 +708,7 @@ const Studio = (function(){
   // designs not saved yet (the themes' cards): one is written the first
   // time it is edited, copied or used.
   function galleryItems(){
-    const mine = savedList.filter(o=>o.kind===page);
+    const mine = savedList.filter(o=>o.kind===page && !isDeleting('overlay:'+o.slug));
     if(page!=='alerts') return mine;
     const ready = IC().ALERT_THEMES.map(t=>({slug:'alert-'+t, name:Integrations.alertKit.themes[t].name, kind:'alerts', studio:true, unsaved:true}));
     return mine.concat(ready.filter(r=>!mine.some(o=>o.slug===r.slug)));
@@ -637,6 +719,7 @@ const Studio = (function(){
       return theme ? {group:'Ready-made', label:'Ready-made alert design', icon:KIND_ICON.AlertCard, color:'var(--warn)', theme}
         : {group:'Yours', label:'Your alert design', icon:KIND_ICON.AlertCard, color:'var(--warn)', theme:''};
     }
+    if(o.kind==='chat') return {group:'', label:'Chat overlay', icon:KIND_ICON.Chat, color:'var(--accent)'};
     if(o.kind==='custom'){
       return o.studio ? {group:'Made in the Studio', label:'Custom overlay', icon:UI_ICON.shapes, color:'var(--live)'}
         : {group:'Hand-written', label:'Hand-written: edit its .html file', icon:KIND_ICON.CustomHTML, color:'var(--fg-3)'};
@@ -647,37 +730,55 @@ const Studio = (function(){
   // `keepPreview`: the choice the same, its preview plays on as it is.
   function renderGallery(keepPreview){
     const c = $('ovg-list'); if(!c) return;
-    c.innerHTML='';
     if(pendingSelect && savedList.some(o=>o.slug===pendingSelect)){ gsel=pendingSelect; pendingSelect=null; gpicked=true; }
     const mine = galleryItems();
     $('ovg-count').textContent = mine.length || '';
     $('ovg-top').hidden = !mine.length; $('ovg-blank').hidden = !!mine.length;
-    if(!mine.length){ $('ovg-blank').innerHTML=PAGES[page].blank(); stopGallerySim(); gsel=null; return; }
-    // By group, then by name.
-    PAGES[page].groups.forEach(group=>{
-      const list = mine.filter(o=>overlayLook(o).group===group).sort((a,b)=>(a.name||a.slug).localeCompare(b.name||b.slug));
-      if(!list.length) return;
-      const head=document.createElement('div'); head.className='ovg-group'; head.textContent=group; c.appendChild(head);
-      list.forEach(o=>{
-        const k=overlayLook(o), tile=document.createElement('button');
-        tile.className='ovg-tile'; tile.dataset.gid=o.slug; tile.style.setProperty('--tc', k.color);
-        const alerts = page==='alerts';
-        tile.innerHTML=(alerts ? Integrations.designIcon(k.theme) : '<span class="ovg-tile-ic">'+stIcon(k.icon)+'</span>')+
-          '<span class="ovg-tile-txt"><span class="ovg-tile-name"></span>'+(alerts?'<span class="ovg-tile-path"></span>':'')+'</span>';
-        // A name someone typed stays as typed; the ready-made alert designs have Spanish.
-        tile.querySelector('.ovg-tile-name').translate=alerts;
-        tile.querySelector('.ovg-tile-name').textContent=o.name||o.slug;
-        if(alerts) tile.querySelector('.ovg-tile-path').textContent=designNote(o, k);
-        else tile.title='/overlay/'+o.slug+'.html';
-        tile.onclick=()=>{ gpicked=true; selectGallery(o.slug); };
-        c.appendChild(tile);
-      });
-    });
+    // (An empty page offers the header's buttons itself.)
+    $('ov-gallery').classList.toggle('blank', !mine.length);
+    c.classList.toggle('slims', page!=='alerts');
+    if(!mine.length){ c.innerHTML=''; drawBlank(); stopGallerySim(); $('ov-preview').removeAttribute('src'); gsel=null; return; }
+    glideList(c, ()=>drawTiles(c, mine));
     const cur = gsel && c.querySelector('.ovg-tile[data-gid="'+CSS.escape(gsel)+'"]');
     // Nothing picked yet: on Alerts, the design alerts play by default.
     const lead = !gpicked && page==='alerts' && mine.find(o=>(Integrations.designUse(o.slug)||{}).isDefault);
     const pick = lead ? lead.slug : cur ? gsel : c.querySelector('.ovg-tile').dataset.gid;
     selectGallery(pick, keepPreview && !!cur && pick===gsel);
+  }
+  // Drawn once a page: what plays in it goes on.
+  function drawBlank(){
+    const blank=$('ovg-blank');
+    if(blank.dataset.for===page) return;
+    blank.dataset.for=page; blank.innerHTML=PAGES[page].blank();
+  }
+  // The tiles of `mine`, by group, then by name.
+  function drawTiles(c, mine){
+    c.innerHTML='';
+    PAGES[page].groups.forEach(group=>{
+      const list = mine.filter(o=>overlayLook(o).group===group).sort((a,b)=>(a.name||a.slug).localeCompare(b.name||b.slug));
+      if(!list.length) return;
+      if(group){ const head=document.createElement('div'); head.className='ovg-group'; head.dataset.key='group '+group; head.textContent=group; c.appendChild(head); }
+      list.forEach(o=>{
+        const k=overlayLook(o), tile=document.createElement('button');
+        tile.className='ovg-tile'; tile.dataset.gid=o.slug; tile.dataset.key=o.slug; tile.style.setProperty('--tc', k.color);
+        if(o.slug===arrivedSlug){ arrivedSlug=null; tile.classList.add('arrived'); }
+        const alerts = page==='alerts';
+        tile.classList.toggle('slim', !alerts);
+        tile.innerHTML=(alerts ? Integrations.designIcon(k.theme) : '<span class="ovg-tile-ic">'+stIcon(k.icon)+'</span>')+
+          '<span class="ovg-tile-txt"><span class="ovg-tile-name"></span>'+(alerts?'<span class="ovg-tile-path"></span>':'')+'</span>';
+        // A name someone typed stays as typed; the ready-made alert designs have Spanish.
+        tile.querySelector('.ovg-tile-name').translate=alerts;
+        tile.querySelector('.ovg-tile-name').textContent=o.name||o.slug;
+        if(page==='chat' && ChatPage.unsaved()===o.slug) tile.insertAdjacentHTML('beforeend','<span class="ovg-tile-todo">Not saved</span>');
+        if(alerts) tile.querySelector('.ovg-tile-path').textContent=designNote(o, k);
+        else tile.title='/overlay/'+o.slug+'.html';
+        // The one picked already is shaped as it is: picking it again
+        // would only start its preview over. Twice: its name.
+        tile.onclick=()=>{ gpicked=true; if(o.slug!==gsel) selectGallery(o.slug); };
+        tile.ondblclick=()=>editName();
+        c.appendChild(tile);
+      });
+    });
   }
   // Under an alert design's name: how many alerts play it, or what it is.
   function designNote(o, k){
@@ -687,24 +788,33 @@ const Studio = (function(){
   }
 
   function selectGallery(slugId, keepPreview){
-    gsel=slugId; autohideOff=false;
+    gsel=slugId;
     $$('#ovg-list .ovg-tile').forEach(el=>el.classList.toggle('sel', el.dataset.gid===slugId));
     if(!keepPreview) updatePreview();
     updateGalleryMeta();
   }
   function stopGallerySim(){ if(gallerySim){ gallerySim.stop(); gallerySim=null; } }
-  // Quick "keep it up" toggle: off appends ?autohide=off to the copied/preview
-  // URL (the runtime honours it). No re-bake - the baked default is unchanged.
-  function toggleAutohide(on){ autohideOff=!on; updatePreview(); showUrl(); }
+  // "Auto-hide when live", saved in the overlay: it changes in OBS at once,
+  // and its own hide times are kept for when it is turned back on.
+  async function toggleAutohide(on, box){
+    const slugId=gsel;
+    box.disabled=true;
+    const d=await readSaved(slugId);
+    if(d){ if(on) delete d.stays_up; else d.stays_up=true; }
+    if(d && (await postAction('/overlays/'+encodeURIComponent(slugId), IC().bake(d))).ok) toast(on ? 'It hides by itself again' : 'It stays on screen now','ok');
+    else toast('Could not change it','err');
+    await loadSaved(); renderGallery(true);
+  }
   function updatePreview(){
-    const prev=$('ov-preview'); if(!prev||!gsel) return;
+    const prev=$('ov-preview'), o=curOverlay(); if(!prev||!gsel) return;
     stopGallerySim();
     prev.onload=()=>{ applyPreviewState(); watchDrawn(); };
     // A ready-made alert design not saved yet: as it would be written.
-    const o=curOverlay();
     if(o && o.unsaved){ prev.removeAttribute('src'); prev.srcdoc=IC().bake(IC().alertPreset(readyTheme(o.slug))); return; }
     prev.removeAttribute('srcdoc');
-    prev.src='/overlay/'+encodeURIComponent(gsel)+'.html'+(autohideOff?'?autohide=off':'');
+    // A chat overlay, on the editor's sample chat.
+    if(page==='chat'){ prev.src='/chat-editor?show='+encodeURIComponent(gsel); return; }
+    prev.src='/overlay/'+encodeURIComponent(gsel)+'.html';
   }
   // Drive the preview: 'auto' runs the delay-lifecycle simulation, 'live'
   // shows the real OBS state, anything else pins one state.
@@ -713,8 +823,10 @@ const Studio = (function(){
     const prev=$('ov-preview'); if(!prev) return;
     stopGallerySim();
     const cap=$('ovg-phase');
-    if(PAGES[page].alerts){ if(cap) cap.innerHTML='<span class="ph-dot" style="background:var(--warn)"></span>A sample alert'; gallerySim=alertLoop(prev); return; }
-    if(!PAGES[page].states){ if(cap) cap.innerHTML=''; gallerySim=makeSim(prev, 'active', null, true); return; }
+    if(PAGES[page].alerts){ if(cap) cap.textContent=''; gallerySim=alertLoop(prev); return; }
+    if(cap) cap._said='';   // written past setCaption from here on
+    if(page==='chat'){ if(cap) cap.textContent=''; return; }   // plays by itself
+    if(!PAGES[page].states){ if(cap) cap.textContent=''; gallerySim=makeSim(prev, 'active', null, true); return; }
     if(previewState==='live'){ if(prev.contentWindow) prev.contentWindow.postMessage({__ic_sim:true,forceState:null,state:simFrame('idle',0)},'*'); if(cap) cap.innerHTML='<span class="ph-dot" style="background:#8a8f9a"></span>Live: real OBS state'; return; }
     // Always keep the widget on screen in the gallery preview (noHide=true) -
     // the preview is to SHOW the overlay, not to demo its auto-hide, which
@@ -734,19 +846,25 @@ const Studio = (function(){
       return;
     }
     const k=overlayLook(o);
-    $('ovg-name').translate=page==='alerts';
-    $('ovg-name').textContent=o.name||o.slug;
+    const name=$('ovg-name'), typed=renamable(o);
+    name.translate=page==='alerts' && !typed;
+    if(document.activeElement!==name) setText(name, o.name||o.slug);
+    name.contentEditable=typed ? 'plaintext-only' : 'false';
+    name.title=typed ? 'Rename' : '';
+    if(typed){ name.setAttribute('role','textbox'); name.setAttribute('aria-label','Overlay name'); }
+    else { name.removeAttribute('role'); name.removeAttribute('aria-label'); }
     $('ovg-kind').textContent=k.label;
     $('ovg-ic').style.setProperty('--tc', k.color); $('ovg-ic').innerHTML=stIcon(k.icon);
     if(page==='alerts'){ designMeta(o); return; }
     showUrl();
     // On stream in one click; then changing how it looks.
     $('ovg-primary').innerHTML='<button class="ic-btn ic-btn-primary st-withic"'+on('addGalleryToObs')+'>'+stIcon(UI_ICON.plus)+'Add to OBS</button>'+
-      (o.studio ? '<button class="ic-btn ic-btn-ghost st-withic"'+on('openStudio',o.slug)+'>'+stIcon(UI_ICON.pen)+'Edit in Studio</button>' : '');
+      (o.kind==='chat' ? '<button class="ic-btn ic-btn-ghost st-withic"'+on('editChat',o.slug)+'>'+stIcon(UI_ICON.pen)+'Edit</button>'
+        : o.studio ? '<button class="ic-btn ic-btn-ghost st-withic"'+on('openStudio',o.slug)+'>'+stIcon(UI_ICON.pen)+'Edit in Studio</button>' : '');
     let h='';
     // Quick auto-hide toggle (only meaningful when the file bakes one).
-    if(o.autohide) h+='<label class="ovg-switch" title="Off appends ?autohide=off so the overlay stays up"><input type="checkbox"'+(autohideOff?'':' checked')+on('toggleAutohide')+'><span>Auto-hide when live</span></label>';
-    if(o.studio) h+='<button class="ic-btn ic-btn-ghost st-mini"'+on('duplicateOverlay',o.slug)+'>Duplicate</button>';
+    if(o.autohide && o.studio) h+='<label class="ovg-switch" title="Off keeps it on screen the whole time. Changes in OBS at once."><input type="checkbox"'+(o.stays?'':' checked')+on('toggleAutohide')+'><span>Auto-hide when live</span></label>';
+    if(editable(o)) h+='<button class="ic-btn ic-btn-ghost st-mini"'+on('duplicateOverlay',o.slug)+'>Duplicate</button>';
     h+='<button class="ic-btn ic-btn-ghost st-mini st-danger"'+on('deleteFromGallery',o.slug)+'>Delete</button>';
     $('ovg-actions').innerHTML=h;
   }
@@ -775,7 +893,7 @@ const Studio = (function(){
   async function useDesign(slugId, btn){
     // Alerts given a design of their own in Integrations lose it: say so.
     const u=Integrations.designUse(slugId);
-    if(u && u.own && !confirm((u.own===1 ? '1 alert has a design of its own' : u.own+' alerts have a design of their own')+', picked in Integrations. Play this one on every alert instead?')) return;
+    if(u && u.own && !(await askFirst({title:'Use it for every alert?', text:(u.own===1 ? '1 alert has a design of its own' : u.own+' alerts have a design of their own')+', picked in Integrations. They play this one instead.', yes:'Use for every alert', danger:false}))) return;
     btn.disabled=true;
     if(!(await Integrations.useDesignEverywhere(slugId))){ btn.disabled=false; return; }
     await loadSaved(); renderGallery(true);
@@ -784,7 +902,7 @@ const Studio = (function(){
   // that play it keep playing it.
   async function resetDesign(slugId){
     const o=curOverlay();
-    if(!confirm('Put "'+((o&&o.name)||slugId)+'" back as it came? Your changes to it are lost.')) return;
+    if(!(await askFirst({title:`Reset ${(o&&o.name)||slugId}?`, text:'It goes back as it came. Your changes to it are lost.', yes:'Reset'}))) return;
     const r=await fetch('/overlays/'+encodeURIComponent(slugId),{method:'POST',headers:{'Content-Type':'text/html'},body:IC().bake(IC().alertPreset(readyTheme(slugId)))}).then(x=>x.json(),()=>null);
     if(!r || !r.ok){ toast('Could not reset it'+(r && r.error ? ': '+r.error : ''),'err'); return; }
     await loadSaved(); renderGallery();
@@ -816,25 +934,58 @@ const Studio = (function(){
   // Restore built-ins: each built-in delay overlay written again as it came
   // (back if deleted). Nothing else is touched.
   async function restoreDefaults(){
-    if(!confirm('Put the '+IC().PRESETS.length+' built-in delay overlays back as they came?\n\nAny you changed are reset and any you deleted come back. Your own overlays, goals and timers are kept.')) return;
+    if(!(await askFirst({title:'Put the built-in overlays back?', text:'Any you changed are reset and any you deleted come back. Your own overlays, goals and timers are kept.', yes:'Put them back'}))) return;
     const saved=await Promise.all(IC().PRESETS.map(p=>savePreset(p).then(r=>r.ok, ()=>false)));
     const failed=saved.filter(ok=>!ok).length;
     await loadSaved(); renderGallery();
     toast(failed ? 'Could not restore '+failed+' of them' : 'The built-in delay overlays are back', failed ? 'err' : 'ok');
+  }
+  // Your own chat styles are kept in the chat overlays themselves: whether
+  // this one is the last that has them.
+  async function isLastWithStyles(slugId){
+    if(savedList.some(x=>x.kind==='chat' && x.slug!==slugId && !isDeleting('overlay:'+x.slug))) return false;
+    return (await Integrations.chatStylesOf(slugId)).length>0;
   }
   async function deleteFromGallery(slugId){
     const o=savedList.find(x=>x.slug===slugId);
     // An alert design's alerts play another: say which.
     const u=o && o.kind==='alerts' ? Integrations.designUse(slugId) : null, n=u ? u.names.length : 0;
     const instead=u ? (u.isDefault ? 'the ready-made Island' : u.defaultName) : '';
-    const after=!n ? '' : n===1 ? `\n\n1 alert plays it: it will play ${instead} instead.` : `\n\n${n} alerts play it: they will play ${instead} instead.`;
-    if(!confirm(`Delete overlay "${(o&&o.name)||slugId}"? This removes its file from the overlays folder.`+after)) return;
-    const r = await postAction('/overlays/'+encodeURIComponent(slugId)+'/delete');
-    if(!r.ok){ toast(`Could not delete the overlay: ${r.error}`,'err'); return; }
-    if(o && o.kind==='alerts') await Integrations.designGone(slugId);
-    toast('Deleted','info');
-    gsel=null;
-    await loadSaved(); renderGallery();
+    const after=!n ? 'A browser source that shows it in OBS goes blank.' : n===1 ? `1 alert plays it: it will play ${instead} instead.` : `${n} alerts play it: they will play ${instead} instead.`;
+    const loses=o && o.kind==='chat' && await isLastWithStyles(slugId);
+    const text=loses ? 'A browser source that shows it in OBS goes blank. Your own styles go too. To keep them, make another chat overlay first.' : after;
+    if(!(await askFirst({title:`Delete ${(o&&o.name)||slugId}?`, text, yes:'Delete'}))) return;
+    const remove=async ()=>{
+      const r=await postAction('/overlays/'+encodeURIComponent(slugId)+'/delete', undefined, true);
+      if(!r.ok) toast(`Could not delete the overlay: ${r.error}`,'err');
+      else if(o && o.kind==='alerts') await Integrations.designGone(slugId);
+      await loadSaved(); if($('ovg-browser').offsetParent) renderGallery(true);
+    };
+    // (Undo would bring it back, but not what its alerts played.)
+    if(n){ gsel=null; await remove(); toast('Deleted','info'); return; }
+    // The next in the list takes its place.
+    const tiles=$$('#ovg-list .ovg-tile'), at=[...tiles].findIndex(t=>t.dataset.gid===slugId), next=tiles[at+1]||tiles[at-1];
+    deleteWithUndo('overlay:'+slugId, `${(o&&o.name)||slugId} deleted`, remove, ()=>{
+      pendingSelect=slugId; arrivedSlug=slugId;
+      if($('ovg-browser').offsetParent) renderGallery();
+    });
+    if(gsel===slugId) gsel=next ? next.dataset.gid : null;
+    renderGallery();
+  }
+  // Right-click on an overlay in the list (page/context-menu.js): what its
+  // buttons do.
+  function menuFor(slugId){
+    const o=galleryItems().find(x=>x.slug===slugId); if(!o) return null;
+    const alerts=o.kind==='alerts', chat=o.kind==='chat', pickIt=()=>{ gpicked=true; if(gsel!==slugId) selectGallery(slugId); };
+    return [
+      chat && {label:'Edit', icon:'gear', run(){ pickIt(); ChatPage.open(slugId); }},
+      o.studio && {label:'Edit in Studio', icon:'gear', run(){ pickIt(); if(alerts) editDesign(slugId); else openStudio(slugId); }},
+      renamable(o) && {label:'Rename', icon:'edit', run(){ pickIt(); editName(); }},
+      editable(o) && {label:'Duplicate', icon:'copy', run(){ pickIt(); if(alerts) duplicateDesign(slugId); else duplicateOverlay(slugId); }},
+      !alerts && {label:'Copy URL', icon:'link', run(){ pickIt(); copyGallery($('ovg-copy')); }},
+      {sep:true},
+      !o.unsaved && !readyTheme(slugId) && {label:'Delete', icon:'bin', danger:true, run:()=>deleteFromGallery(slugId)},
+    ];
   }
 
   // ---- canvas ----
@@ -915,18 +1066,23 @@ const Studio = (function(){
     });
     cdoc.querySelectorAll('.icw').forEach(el=>layoutWatch.observe(el));
   }
-  // The sides and corners a picked layer is resized by. One sized by its
-  // font (a readout, a label) grows from its corner, and words kept to a
-  // width have their sides too.
+  // The sides and corners a picked layer is resized by: the ones that change
+  // something in it (the runtime's sizing). One sized by its font (a readout,
+  // a label) grows from its corner, and words kept to a box have its sides too.
   const HANDLES = ['nw','n','ne','e','se','s','sw','w'];
   // The least a layer measures on screen, across or down, to have handles
   // in the middle of its sides that way.
   const SIDE_HANDLE_PX = 48;
-  const fontSized = w => (kindOf(w).fields||[]).includes('font');
+  const CORNERS = ['nw','ne','se','sw'];
+  // (A ring has words in it, but it is the ring that is resized.)
+  const fontSized = w => (kindOf(w).fields||[]).includes('font') && w.kind!=='BufferRing';
   function handlesOf(w){
     if(kindOf(w).full || w.locked) return [];
-    if(!fontSized(w)) return HANDLES;
-    return w.kind==='Text' && (w.fit || w.wrap) ? ['w','e','se'] : ['se'];
+    const by = IC().sizing(w), words = fontSized(w);
+    if(by==='square') return CORNERS;
+    if(by==='box') return words ? ['n','e','s','w','se'] : HANDLES;
+    if(by==='width') return words ? ['w','e','se'] : CORNERS.concat('w','e');
+    return words ? ['se'] : [];
   }
   // The picked layers marked, on the canvas and in Layers: one with its
   // handles, several with a box around them all.
@@ -995,6 +1151,7 @@ const Studio = (function(){
   }
   function onCanvasDown(e){
     if(gesture || !doc) return;
+    recordPending();
     if(e.button===1 || (e.button===0 && spaceHeld)){ e.preventDefault(); startPan(e); return; }
     if(e.button!==0) return;
     e.preventDefault();
@@ -1077,14 +1234,14 @@ const Studio = (function(){
   function startResize(e, handle){
     const w = widget(sel), from = boxes.get(sel); if(!w || !from) return;
     const off0 = clone(offsetOf(w)), size0 = clone(w.size), font0 = w.font_px || 34;
-    const byFont = fontSized(w) && handle.length===2;
+    const byFont = fontSized(w) && handle.length===2, by = IC().sizing(w);
     follow(e, {
       move(dx, dy, ev){
         if(byFont){
-          // Words kept to a width scale with it, or they couldn't grow.
-          const k = G.cornerScale(from, dx, dy);
-          w.font_px = Math.max(8, Math.round(font0 * k));
-          if(w.fit || w.wrap) w.size = {...size0, w:Math.max(8, Math.round(size0.w * k))};
+          // The box words are kept to scales with them, or they couldn't grow.
+          const k = G.cornerScale(from, dx, dy), scaled = px => Math.max(8, Math.round(px * k));
+          w.font_px = scaled(font0);
+          if(by) w.size = {w:scaled(size0.w), h:by==='box' ? scaled(size0.h) : size0.h};
           placeNow();
           // Its top-left stays where it was, whatever it is anchored to
           // (anchored top-left, it already has).
@@ -1095,8 +1252,9 @@ const Studio = (function(){
           placeNow();
           return;
         }
-        const to = G.resizeBox(from, handle, dx, dy, ev.shiftKey);
+        const to = G.resizeBox(from, handle, dx, dy, ev.shiftKey || by!=='box');
         w.size = {w:Math.max(8, size0.w + to.width - from.width), h:Math.max(8, size0.h + to.height - from.height)};
+        if(by==='square') w.size = {w:to.width, h:to.width};
         Object.assign(offsetOf(w), G.placeBox(w.anchor, off0, from, to));
         placeNow();
       },
@@ -1139,7 +1297,7 @@ const Studio = (function(){
   function showPlace(){
     const w = picked.length===1 ? widget(sel) : null; if(!w) return;
     const sp = !w.always && w.states && w.states[editState], here = (sp && sp.offset) || w.offset;
-    const shown = {'offset.x':w.offset.x, 'offset.y':w.offset.y, 'size.w':w.size.w, 'size.h':w.size.h, font_px:w.font_px||34};
+    const shown = {'offset.x':w.offset.x, 'offset.y':w.offset.y, 'size.w':w.size.w, 'size.h':w.size.h, size:squareSize(w), font_px:w.font_px||34};
     $('st-props').querySelectorAll('[data-st="setNum"],[data-st="setStateOffset"]').forEach(el=>{
       let key; try{ key = JSON.parse(el.dataset.stArgs)[0]; }catch(_){ return; }
       const v = el.dataset.st==='setStateOffset' ? here[key] : shown[key];
@@ -1210,6 +1368,8 @@ const Studio = (function(){
     DestinationStatus:'M5 12h.01M12 12h.01M19 12h.01', CutCounter:'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
     SessionElapsed:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 7v5h4', Goal:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
     Timer:'M6 2h12M6 22h12M7 2v4a5 5 0 0 0 10 0V2M7 22v-4a5 5 0 0 1 10 0v4', Text:'M4 7V4h16v3M9 20h6M12 4v16',
+    Pins:'M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.7l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
+    Chat:'M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5zM9 10h7M9 14h4', ChatFeature:'M4 5h16v11H11l-4 4v-4H4zM12 7.5l.9 1.9 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z', Vote:'M4 5h9M4 12h16M4 19h6',
     Icon:'M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z', Shape:'M4 4h16v16H4z', Divider:'M3 12h18',
     CornerFrame:'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', PulsingDot:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 20a8 8 0 1 0 0-16',
     Heartbeat:'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21.2l8.8-8.8a5.5 5.5 0 0 0 0-7.8z',
@@ -1252,7 +1412,7 @@ const Studio = (function(){
   function renderLeft(){
     const c = $('st-left-body'); c.innerHTML='';
     if(left==='add'){
-      const groups={alert:'The alert',data:'Delay',stream:'Goals and timers',ambient:'Ambient',deco:'Decoration',media:'Media',power:'Power user'};
+      const groups={alert:'The alert',data:'Delay',stream:'Goals, chat and pins',ambient:'Ambient',deco:'Decoration',media:'Media',power:'Power user'};
       // A tile per widget, in groups. Goals and timers add a ready text of
       // their numbers too, since that is what a goal's words usually say.
       const tile=(icon,label,cost,act)=>{
@@ -1281,14 +1441,14 @@ const Studio = (function(){
       });
     } else if(left==='theme'){
       const t=ensureTheme();
-      const head=document.createElement('div'); head.className='st-sec'; head.textContent='Theme colours'; c.appendChild(head);
+      const head=document.createElement('div'); head.className='st-sec'; head.textContent='Theme colors'; c.appendChild(head);
       [['accent','Accent'],['live','Live'],['warn','Arming'],['error','Error'],['ink','Text / ink'],['grey','Idle / grey']].forEach(k=>{
         const row=document.createElement('div'); row.className='st-field';
         row.innerHTML='<label>'+k[1]+'</label><div class="st-color"><input type="color" value="'+escapeAttr(t[k[0]])+'"'+on('setTheme',k[0])+'><input class="ic-input mono" value="'+escapeAttr(t[k[0]])+'"'+on('setTheme',k[0])+'></div>';
         c.appendChild(row);
       });
       const hint=document.createElement('div'); hint.className='st-hint'; hint.style.padding='10px 2px';
-      hint.textContent='Pick a theme colour from the swatches under any widget colour. Those widgets recolour instantly when you change the theme here.';
+      hint.textContent='Pick a theme color from the swatches under any widget color. Those widgets recolor instantly when you change the theme here.';
       c.appendChild(hint);
       // An alert design's own sound: what its alerts set to "The design's
       // sound" play (an upload or a link carried over from a look stays).
@@ -1363,7 +1523,7 @@ const Studio = (function(){
   // overlay shows in every state too, as it did where it was.
   function suitLayer(w, from){
     const purpose = IC().docPurpose(doc);
-    if(purpose==='custom'){ w.always=true; w.states={}; }
+    if(purpose==='custom' || purpose==='chat'){ w.always=true; w.states={}; }
     else if(purpose==='alerts'){ if(w.kind!=='AlertCard'){ w.always=true; w.states={idle:{visible:false}}; } }
     else if(from && from!==purpose){ w.always=true; w.states={}; }
   }
@@ -1453,7 +1613,7 @@ const Studio = (function(){
     fillRange(el);
     const out=el.nextElementSibling; if(out && out.tagName==='OUTPUT') out.textContent=rangeText(el)+(out.dataset.unit||'');
   }
-  document.addEventListener('input', e=>{ if(e.target.matches && e.target.matches('#ov-studio input[type=range]')) fillStRange(e.target); });
+  document.addEventListener('input', e=>{ if(e.target.matches && e.target.matches('.st-range input, #ov-studio input[type=range]')) fillStRange(e.target); });
   // Panel groups fold away by their heading, and stay as left.
   let foldedGroups = new Set();
   try{ foldedGroups = new Set(JSON.parse(localStorage.getItem('ic-st-folded')||'[]')); }catch(_){}
@@ -1488,9 +1648,59 @@ const Studio = (function(){
     return field(label,'<div class="st-color"><input type="color" value="'+escapeAttr(themeHex(val))+'"'+call+'><input class="ic-input mono" value="'+escapeAttr(val)+'"'+call+'></div>'+
       (swatches ? '<div class="st-swatches">'+THEME_KEYS.map(k=>'<button class="st-sw" style="background:'+escapeAttr(themeHex('@'+k))+'" title="theme '+k+'"'+on('swatch',fn,args,'@'+k)+'></button>').join('')+'</div>' : ''));
   }
+  // One of a few: a choice that shows or hides other controls redraws them.
+  function pickF(label, key, list, current){
+    return field(label,'<select class="ic-input"'+on('choose',key)+'>'+list.map(o=>'<option value="'+escapeAttr(o.key)+'"'+(o.key===current?' selected':'')+'>'+escapeHtml(o.label)+'</option>').join('')+'</select>');
+  }
+  // A checkbox for a widget's flag; `not` when the flag says it is off.
+  function flagF(label, key, w, not){
+    return '<label class="st-check"><input type="checkbox"'+(!!w[key]!==!!not?' checked':'')+on('chatFlag',key)+(not?' data-st-not':'')+'> '+label+'</label>';
+  }
+  const NAME_COLORS = [{key:'own',label:'The one each viewer chose'},{key:'platform',label:'Their platform\'s'},{key:'one',label:'One color (Color, below)'}];
+  // Drawn as what they do (ChatChoices), each button a choice.
+  const choice = (key, value) => on('choose', key, value);
+  const chatMotion = w => field('Comes in',ChatChoices.motions('comes',IC().CHAT_IN,w.comes||'up',choice))+field('Goes out',ChatChoices.motions('goes',IC().CHAT_OUT,w.goes||'fade',choice));
+  const chatCard = (w, opacity) => colorF('Card color','set',['track'],w.track||'#0a0c10',true)+rangeF('Card opacity','setNum','trackOpacity',w.trackOpacity!=null?w.trackOpacity:opacity,0,1,0.05);
+  // The Chat layer's settings: its look, what shows, how it moves, and what
+  // happens to a message a moderator takes down.
+  function chatProps(w){
+    const group = name => '</div><div class="st-pgroup"><div class="st-pgroup-h">'+name+'</div>';
+    const look = w.look||'clean', deleted = w.deleted||'vanish';
+    let h = group('Chat look')+'<div class="st-hint">Every chat of yours that InstantClone reads, in one box. The canvas shows samples. Width and Height are the box.</div>'
+      + field('Look',ChatChoices.looks(look,choice))
+      + (look==='clean' ? '' : chatCard(w,0.72))
+      + pickF('Name colors','names',NAME_COLORS,w.names||'own')
+      + colorF('Words','set',['ink'],w.ink||'@ink',true)
+      + rangeF('Space between messages','setNum','gap',w.gap!=null?w.gap:(look==='cards'?0.35:0.28),0,1.2,0.05)
+      + flagF('Platform icons','nomarks',w,true)+flagF('Mod, VIP and sub icons','nobadges',w,true)
+      + flagF('Name above the message','stacked',w)+flagF('Against the right edge','align_right',w)+flagF('Newest at the top','from_top',w);
+    h += group('What shows')+field('Messages from',ChatChoices.platforms(w,key=>on('choose',key,!w[key])))
+      + flagF('Who a reply answers','noreplies',w,true)+flagF('Commands like !rank','show_commands',w)+flagF('Bots like Nightbot','show_bots',w);
+    h += group('Motion')+chatMotion(w)+rangeF('Leaves after','setNum','stay',w.stay||0,0,120,5,' s')
+      + '<div class="st-hint" style="margin-top:-4px">0 = it stays until newer ones push it out.</div>';
+    h += group('Deleted messages')+pickF('When a mod deletes one','deleted',[{key:'vanish',label:'Remove it'},{key:'note',label:'Say it was deleted'},{key:'cover',label:'Cover its words'}],deleted)
+      + (deleted==='note' ? field('It says','<input class="ic-input" maxlength="60" value="'+escapeAttr(w.gone_text||'')+'"'+on('set','gone_text')+'>') : '')
+      + flagF('Mod shield','shield',w)
+      + '<div class="st-hint" style="margin-top:-4px">Holds each message a few seconds before it shows. One your mods delete in that time never reaches the stream.'
+        + (window.Integrations && Integrations.readsTiktok() ? ' <span>TikTok\'s stay: it doesn\'t tell InstantClone.</span>' : '')+'</div>'
+      + (w.shield ? rangeF('Hold for','setNum','shield_secs',w.shield_secs||4,1,15,1,' s') : '');
+    return h;
+  }
+  // The message picked, and the vote: a card each.
+  function chatCardProps(w){
+    const vote = w.kind==='Vote';
+    let h = '</div><div class="st-pgroup"><div class="st-pgroup-h">'+(vote?'Chat vote':'Featured message')+'</div>'
+      + '<div class="st-hint">'+(vote ? 'Shows what a <b>Chat vote</b> step asks, the votes as they come in and what won. The canvas shows a sample.'
+        : 'Shows the message you pick for 20 seconds: tap one in the chat dock or on the phone deck. The canvas shows a sample.')+'</div>'
+      + chatCard(w, vote?0.8:0.82)+colorF('Words','set',['ink'],w.ink||'@ink',true);
+    if(vote) h += colorF('The winner','set',['win_color'],w.win_color||'@live',true)
+      + field('Count',ChatChoices.words('count',CHAT_COUNTS,w.count||'percent',choice));
+    else h += pickF('Name colors','names',NAME_COLORS,w.names||'own')+flagF('Platform icons','nomarks',w,true)+flagF('Mod, VIP and sub icons','nobadges',w,true);
+    return h+chatMotion(w);
+  }
   function swatch(fn, args, value){ ACTIONS[fn](...args, value); renderProps(); }
   // The layers whose words have a font, a weight and spacing.
-  const TYPE_KINDS = ['DelayReadout','StatePill','Text','CutCounter','SessionElapsed','Banner','Timer'];
+  const TYPE_KINDS = ['DelayReadout','StatePill','Text','CutCounter','SessionElapsed','Banner','Timer','Pins','Chat','ChatFeature','Vote'];
   function fontOptions(current){
     const sys=IC().SYSTEM_FONT;
     return '<option value="">Default (Inter)</option>'+IC().FONTS.map(n=>'<option'+(current===n?' selected':'')+'>'+escapeHtml(n)+'</option>').join('')+
@@ -1520,15 +1730,20 @@ const Studio = (function(){
     h += '<div class="st-pgroup"><div class="st-pgroup-h">Position &amp; size</div>';
     if(w.locked) h += '<div class="st-hint">Locked, so the canvas picks what is under it. Unlock it in Layers to move it there.</div>';
     h += field('Name','<input class="ic-input" value="'+escapeAttr(w.name||'')+'" placeholder="'+escapeAttr(layerName(Object.assign({},w,{name:''}),k))+'" maxlength="40"'+on('setName')+'>');
-    const anchorOpts = IC().ANCHORS.map(a=>'<option value="'+a+'"'+(w.anchor===a?' selected':'')+'>'+a+'</option>').join('');
-    h += field('Anchor','<select class="ic-input" title="What it is placed from. Changing it leaves it where it is."'+on('setAnchor')+'>'+anchorOpts+'</select>');
-    h += '<div class="st-field-row">'+numF('Offset X','offset.x',w.offset.x)+numF('Offset Y','offset.y',w.offset.y)+'</div>';
-    if(!k.full){ h += '<div class="st-field"><label>Align</label><div class="st-align">'+
-      [['tl','Top left','start','start'],['top','Top','center','start'],['tr','Top right','end','start'],['left','Left','start','center'],['center','Centre','center','center'],['right','Right','end','center'],['bl','Bottom left','start','end'],['bottom','Bottom','center','end'],['br','Bottom right','end','end']].map(a=>'<button class="st-alignb" title="'+a[1]+'" aria-label="Align '+a[1].toLowerCase()+'" style="justify-content:'+a[2]+';align-items:'+a[3]+'"'+on('align',a[0])+'><i></i></button>').join('')+'</div></div>'; }
+    if(!k.full){
+      const anchorOpts = IC().ANCHORS.map(a=>'<option value="'+a+'"'+(w.anchor===a?' selected':'')+'>'+a+'</option>').join('');
+      h += field('Anchor','<select class="ic-input" title="What it is placed from. Changing it leaves it where it is."'+on('setAnchor')+'>'+anchorOpts+'</select>');
+      h += '<div class="st-field-row">'+numF('Offset X','offset.x',w.offset.x)+numF('Offset Y','offset.y',w.offset.y)+'</div>';
+      h += '<div class="st-field"><label>Align</label><div class="st-align">'+
+        [['tl','Top left','start','start'],['top','Top','center','start'],['tr','Top right','end','start'],['left','Left','start','center'],['center','Centre','center','center'],['right','Right','end','center'],['bl','Bottom left','start','end'],['bottom','Bottom','center','end'],['br','Bottom right','end','end']].map(a=>'<button class="st-alignb" title="'+a[1]+'" aria-label="Align '+a[1].toLowerCase()+'" style="justify-content:'+a[2]+';align-items:'+a[3]+'"'+on('align',a[0])+'><i></i></button>').join('')+'</div></div>'; }
     if(f.indexOf('font')>=0) h += numF('Font size','font_px',w.font_px||34);
-    if(!(k.full)) h += '<div class="st-field-row">'+numF('Width','size.w',w.size.w)+numF('Height','size.h',w.size.h)+'</div>';
+    // The sizes that change something in it, no others.
+    const by = IC().sizing(w);
+    if(by==='box') h += '<div class="st-field-row">'+numF('Width','size.w',w.size.w)+numF('Height','size.h',w.size.h)+'</div>';
+    else if(by==='width') h += numF('Width','size.w',w.size.w);
+    else if(by==='square') h += numF('Size','size',squareSize(w));
     // On an alert design: where it goes when the alert has no picture.
-    if(mode().sim==='alert' && w.kind!=='Image') h += numF('With no picture, move left (px)','nopic',w.nopic||0);
+    if(mode().sim==='alert' && w.kind!=='Image' && !k.full) h += numF('With no picture, move left (px)','nopic',w.nopic||0);
     if(mode().sim==='alert') h += '<label class="st-check"><input type="checkbox"'+(w.with_message?' checked':'')+on('setFlag','with_message')+'> Only when the alert has a message (a cheer\'s, a resub\'s)</label>';
     if(f.indexOf('bind')>=0){
       const bo=Object.keys(IC().BINDINGS).map(b=>'<option value="'+b+'"'+(w.bind===b?' selected':'')+'>'+IC().BINDINGS[b].label+'</option>').join('');
@@ -1547,13 +1762,20 @@ const Studio = (function(){
         h += '<div class="st-hint">Width and Height size the bar. Its name and numbers are Text layers of their own: add one and pick from the chips under its text.</div>';
         h += rangeF('Fill speed','setNum','smooth',(w.smooth!=null?w.smooth:0.7),0,2,0.1);
         h += '<div class="st-hint" style="margin-top:-4px">How long the bar takes to reach a new count (seconds).</div>';
-        h += colorF('Track colour','set',['track'],w.track||'#0a0c10',true)+rangeF('Track opacity','setNum','trackOpacity',w.trackOpacity!=null?w.trackOpacity:0.6,0,1,0.05);
+        h += colorF('Track color','set',['track'],w.track||'#0a0c10',true)+rangeF('Track opacity','setNum','trackOpacity',w.trackOpacity!=null?w.trackOpacity:0.6,0,1,0.05);
         h += rangeF('Bar roundness','setNum','radius',w.radius!=null?w.radius:20,0,20,1);
       } else {
         h += field('When it runs out, show','<input class="ic-input" value="'+escapeAttr(w.end||'')+'" placeholder="0:00"'+on('set','end')+'>');
         h += '<div class="st-hint">Its name is a Text layer of its own. For a box behind it, add a Shape layer under it.</div>';
       }
     }
+    if(w.kind==='Pins'){
+      h += '</div><div class="st-pgroup"><div class="st-pgroup-h">Pins</div>'
+        + '<div class="st-hint">Shows what a <b>Pin</b> step puts up, like a challenge a viewer paid for, until its time is up or you mark it done. The canvas shows two samples.</div>'
+        + colorF('Card color','set',['track'],w.track||'#0a0c10',true)+rangeF('Card opacity','setNum','trackOpacity',w.trackOpacity!=null?w.trackOpacity:0.72,0,1,0.05);
+    }
+    if(w.kind==='Chat') h += chatProps(w);
+    if(w.kind==='ChatFeature'||w.kind==='Vote') h += chatCardProps(w);
     // An alert card: a theme's card, with what can be changed in it. Its
     // words, picture and colour are the alert's.
     if(w.kind==='AlertCard'){
@@ -1572,7 +1794,7 @@ const Studio = (function(){
       h += rangeF('Card opacity','setCardNum','opacity',c.opacity!=null?c.opacity:own.op,0,100,5);
       h += rangeF('Roundness','setCardNum','radius',c.radius!=null?c.radius:own.r,0,48,1);
       h += '<div class="st-rowbtns"><button class="ic-btn ic-btn-ghost st-mini"'+on('resetCard')+'>Back to '+escapeHtml(own.name)+' as it comes</button></div>';
-      h += '<div class="st-hint">Its words, picture and colour are the alert\'s. Width and Height are its box: the card sits at the bottom of it, as wide as its words.</div>';
+      h += '<div class="st-hint">Its words, picture and color are the alert\'s. Width and Height are its box: the card sits at the bottom of it, as wide as its words.</div>';
     }
     if(w.kind==='BitrateMeter'){
       const sm=w.smooth!=null?w.smooth:0.6;
@@ -1607,9 +1829,6 @@ const Studio = (function(){
       h += rangeF('Border thickness','setNum','edgeWidth',(w.edgeWidth!=null?w.edgeWidth:3),1,14,1);
       h += rangeF('Glow reach','setNum','glow',(w.glow!=null?w.glow:38),0,120,4);
     }
-    if(w.kind==='BackgroundTint'){
-      h += rangeF('Intensity','setNum','intensity',(w.intensity!=null?w.intensity:0.22),0,0.7,0.02);
-    }
     if(w.kind==='CornerFrame'){
       h += rangeF('Corner size','setNum','frameSize',(w.frameSize!=null?w.frameSize:46),20,140,4);
       h += rangeF('Thickness','setNum','frameWidth',(w.frameWidth!=null?w.frameWidth:3),1,12,1);
@@ -1626,10 +1845,12 @@ const Studio = (function(){
       const ownR={rect:6,card:18,line:2,pill:160,circle:160}[w.shape]||0;
       h += rangeF('Corners','setNum','radius',w.radius!=null?w.radius:(w.kind==='Shape'?ownR:0),0,160,1);
       h += rangeF('Border','setNum','border',w.border||0,0,16,1);
-      h += colorF('Border colour','set',['border_color'],w.border_color||'@ink',true);
+      h += colorF('Border color','set',['border_color'],w.border_color||'@ink',true);
       h += '<label class="st-check"><input type="checkbox"'+(w.shadow?' checked':'')+on('setFlag','shadow')+'> Drop shadow</label>';
     }
-    if(f.indexOf('text')>=0){ h += field('Default text','<input class="ic-input" id="st-text" value="'+escapeAttr(w.base.text||'')+'"'+on('setBase','text')+'>');
+    if(w.kind==='CutCounter') h += field('Words around the number','<input class="ic-input" value="'+escapeAttr(w.base.text||'')+'" placeholder="{n}"'+on('setBase','text')+'>')
+      + '<div class="st-hint"><code>{n}</code> is how many times you cut to live, so <code>Cuts: {n}</code> shows as Cuts: 3.</div>';
+    else if(f.indexOf('text')>=0){ h += field('Default text','<input class="ic-input" id="st-text" value="'+escapeAttr(w.base.text||'')+'"'+on('setBase','text')+'>');
       const chip=(v,l)=>'<button class="st-chip" title="{{'+escapeAttr(v)+'}}"'+on('insertVar','#st-text','{{'+v+'}}')+'>'+l+'</button>';
       // An alert design's words are the alert's: one click each.
       if(mode().sim==='alert') h += '<div class="st-say"><div class="st-say-h">What the alert says</div><div class="st-say-row"><span>The alert</span><div>'+
@@ -1657,7 +1878,8 @@ const Studio = (function(){
       h += '<div class="st-field-row">'+field('Weight','<select class="ic-input"'+on('set','font_weight')+'>'+wo+'</select>')+
         field('Letter spacing','<input class="ic-input mono" type="number" step="0.5" value="'+escapeAttr(w.letter_spacing!=null?w.letter_spacing:'')+'" placeholder="default" data-st-empty'+on('setLS')+'>')+'</div>';
       h += field('Font','<select class="ic-input"'+on('set','font_family')+'>'+fontOptions(w.font_family)+'</select>');
-      h += '<label class="st-check" style="margin-top:2px"><input type="checkbox"'+(w.uppercase?' checked':'')+on('set','uppercase')+'> Uppercase</label>';
+      // (A clock has no letters; a state pill is in capitals unless told not to be.)
+      if(w.kind!=='SessionElapsed') h += '<label class="st-check" style="margin-top:2px"><input type="checkbox"'+(w.uppercase||(w.kind==='StatePill'&&w.uppercase!==false)?' checked':'')+on('set','uppercase')+'> Uppercase</label>';
       // Words that must stay inside a card: as wide as Width, and smaller
       // when they're longer (an alert's words, a viewer's name), or wrapped
       // onto more lines (a viewer's message).
@@ -1701,44 +1923,51 @@ const Studio = (function(){
     if(!vis){
       h += '<div class="st-empty-hint" style="padding:8px 2px">Hidden in '+escapeHtml(stLabel)+'. Toggle it in <b>Show in</b> above to style it here.</div>';
     } else {
-      const col = sp.color || w.base.color || '#5ac8fa';
-      h += colorF('Colour '+(one?'':'<button class="st-allbtn"'+on('applyColorAll')+'>apply to all states</button>'),'setState',['color'],col,true);
+      // What this state shows: its own, or the layer's.
+      const shows = key => sp[key]!=null ? sp[key] : w.base[key];
+      const col = shows('color') || '#5ac8fa';
+      // A picture, a card and your own page have their own colors: this one
+      // is only the glow's, beside it.
+      const glowOnly = ['Image','AlertCard','CustomHTML'].includes(w.kind);
+      if(!glowOnly) h += colorF('Color '+(one?'':'<button class="st-allbtn"'+on('applyColorAll')+'>apply to all states</button>'),'setState',['color'],col,true);
       // Gradient only applies to text glyphs and solid-fill widgets.
       if(['DelayReadout','StatePill','Text','CutCounter','SessionElapsed','Banner','Shape','Divider','Goal','Timer'].indexOf(w.kind)>=0){
-        const hasG=sp.grad!=null;
+        const hasG=!!shows('grad');
         h += '<label class="st-check" style="margin-top:2px"><input type="checkbox"'+(hasG?' checked':'')+on('toggleGrad')+'> Gradient fill</label>';
         if(hasG){
-          h += colorF('Gradient colour','setGrad',[],sp.grad,false);
-          const mo = sp.grad_anim===true ? 'flow' : (sp.grad_anim||'');
+          h += colorF('Gradient color','setGrad',[],shows('grad'),false);
+          const mo = shows('grad_anim')===true ? 'flow' : (shows('grad_anim')||'');
           h += field('Motion','<select class="ic-input"'+on('setGradAnim')+'>'+[['','None'],['flow','Flow: slides across, on a loop'],['wave','Wave: sways back and forth'],['shine','Shine: a light sweeps across']]
             .map(o=>'<option value="'+o[0]+'"'+(mo===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>');
-          if(mo) h += rangeF('Speed (seconds a pass)','setStateNum','grad_speed',(sp.grad_speed!=null?sp.grad_speed:3.5),0.5,10,0.5);
-          h += rangeF('Angle','setStateNum','grad_angle',(sp.grad_angle!=null?sp.grad_angle:135),0,360,15);
-          if(mo==='flow'||mo==='wave') h += '<div class="st-hint">With a glow, the glow follows the colours as they move.</div>';
+          if(mo) h += rangeF('Speed (seconds a pass)','setStateNum','grad_speed',(shows('grad_speed')!=null?shows('grad_speed'):3.5),0.5,10,0.5);
+          h += rangeF('Angle','setStateNum','grad_angle',(shows('grad_angle')!=null?shows('grad_angle'):135),0,360,15);
+          if(mo==='flow'||mo==='wave') h += '<div class="st-hint">With a glow, the glow follows the colors as they move.</div>';
         }
       }
-      const op = sp.opacity!=null?sp.opacity:(w.base.opacity!=null?w.base.opacity:1);
+      const op = shows('opacity')!=null?shows('opacity'):1;
       h += rangeF('Opacity','setStateNum','opacity',op,0,1,0.05);
-      const gl = sp.glow!=null?sp.glow:(w.base.glow||0);
-      h += rangeF('Glow','setStateNum','glow',gl,0,40,1);
-      if(f.indexOf('text')>=0 && !one) h += field('Text override','<input class="ic-input" value="'+escapeAttr(sp.text!=null?sp.text:'')+'" placeholder="(uses default text)"'+on('setStateText')+'>');
+      h += rangeF('Glow','setStateNum','glow',shows('glow')||0,0,40,1);
+      if(glowOnly) h += colorF('Glow color '+(one?'':'<button class="st-allbtn"'+on('applyColorAll')+'>apply to all states</button>'),'setState',['color'],col,true);
+      if(f.indexOf('text')>=0 && w.kind!=='CutCounter' && !one) h += field('Text override','<input class="ic-input" value="'+escapeAttr(sp.text!=null?sp.text:'')+'" placeholder="(uses default text)"'+on('setStateText')+'>');
       // Multiple animations can run together (a pipeline via per-anim delay).
       h += '<div class="st-field"><label style="display:flex;justify-content:space-between;align-items:center">Animations '+(one?'':'<button class="st-allbtn"'+on('applyAnimAll')+'>apply to all states</button>')+'</label></div>';
       animsDisplay(sp,w).forEach((a,i)=>{
         const ao=IC().animsFor(w.kind).map(x=>'<option value="'+x.key+'"'+(a.style===x.key?' selected':'')+'>'+x.label+(x.loop?' (loop)':'')+'</option>').join('');
         const eo=IC().EASINGS.map(x=>'<option value="'+x.key+'"'+((a.easing||'ease-out')===x.key?' selected':'')+'>'+x.key+'</option>').join('');
         const amp=(a.amount!=null?+a.amount:1);
-        // Intensity scales the motion (slide distance, pulse depth, etc). Fade
-        // has no magnitude to scale, so the slider is hidden for it.
-        const ampRow=(a.style==='fade'||a.style==='instant')?'':
+        // Intensity scales the motion (slide distance, pulse depth, etc). One
+        // with nothing to scale has no slider, words that decode or type
+        // themselves in have no easing, and None has nothing to set.
+        const meta=IC().ANIMS.find(x=>x.key===a.style)||{};
+        const ampRow=meta.plain?'':
           '<div class="st-amprow"><span>Intensity</span>'+
           '<input type="range" class="st-amp" min="0.2" max="2.5" step="0.1" value="'+escapeAttr(amp)+'"'+on('animSet',i,'amount')+'>'+
           '<output data-unit="x"></output></div>';
         h += '<div class="st-animrow"><div class="st-animrow-top"><select class="ic-input"'+on('animSet',i,'style')+'>'+ao+'</select>'+
           '<button class="st-layer-btn" title="Remove" aria-label="Remove this animation"'+on('animDel',i)+'>'+stIcon(UI_ICON.x)+'</button></div>'+
-          '<div class="st-animrow-bot"><label><span>Length (ms)</span><input class="ic-input mono" type="number" value="'+escapeAttr(a.duration_ms||400)+'"'+on('animSet',i,'duration_ms')+'></label>'+
+          (a.style==='instant' ? '' : '<div class="st-animrow-bot"><label><span>Length (ms)</span><input class="ic-input mono" type="number" value="'+escapeAttr(a.duration_ms||400)+'"'+on('animSet',i,'duration_ms')+'></label>'+
           '<label><span>Delay (ms)</span><input class="ic-input mono" type="number" value="'+escapeAttr(a.delay_ms||0)+'"'+on('animSet',i,'delay_ms')+'></label>'+
-          '<label><span>Easing</span><select class="ic-input"'+on('animSet',i,'easing')+'>'+eo+'</select></label></div>'+ampRow+'</div>';
+          (meta.words ? '' : '<label><span>Easing</span><select class="ic-input"'+on('animSet',i,'easing')+'>'+eo+'</select></label>')+'</div>'+ampRow)+'</div>';
       });
       h += '<button class="ic-btn ic-btn-ghost" style="width:100%;margin-top:4px"'+on('animAdd')+'>+ Add animation</button>';
       const ah = sp.hide_after_ms ? (sp.hide_after_ms/1000) : 0;
@@ -1752,7 +1981,7 @@ const Studio = (function(){
       }
       // Per-state position: move the widget in this phase (it glides there).
       const eff = sp.offset || w.offset;
-      h += '<div class="st-field"><label style="display:flex;justify-content:space-between;align-items:center">Move in '+escapeHtml(stLabel)+
+      if(!k.full) h += '<div class="st-field"><label style="display:flex;justify-content:space-between;align-items:center">Move in '+escapeHtml(stLabel)+
         (sp.offset?' <button class="st-allbtn"'+on('resetStateOffset')+'>reset to base</button>':'')+'</label>'+
         '<div class="st-field-row"><input class="ic-input mono" type="number" value="'+escapeAttr(eff.x)+'" placeholder="X"'+on('setStateOffset','x')+'>'+
         '<input class="ic-input mono" type="number" value="'+escapeAttr(eff.y)+'" placeholder="Y"'+on('setStateOffset','y')+'></div></div>';
@@ -1784,7 +2013,7 @@ const Studio = (function(){
     if(ws.length>=3) h += '<div class="st-lineup st-spread">'+SPREAD.map(btn).join('')+'</div>';
     h += '<div class="st-hint">Drag any of them to move them all, or nudge them with the arrow keys (Shift: 10 px).</div></div>';
     h += '<div class="st-pgroup"><div class="st-pgroup-h">Look</div>';
-    h += colorF('Colour','setManyLook',['color'],sp.color||w.base.color||'#5ac8fa',true);
+    h += colorF('Color','setManyLook',['color'],sp.color||w.base.color||'#5ac8fa',true);
     h += rangeF('Opacity','setManyLook','opacity',sp.opacity!=null?sp.opacity:(w.base.opacity!=null?w.base.opacity:1),0,1,0.05);
     if(ws.some(x=>TYPE_KINDS.includes(x.kind))) h += field('Font','<select class="ic-input"'+on('setFont')+'>'+fontOptions(w.font_family)+'</select>');
     h += '</div>';
@@ -1837,25 +2066,43 @@ const Studio = (function(){
   // state's own) worked out again from where it sits.
   function setAnchor(v){
     const w=widget(sel); if(!w || v===w.anchor) return;
-    const b=boxes.get(w.id), size=b ? {width:b.width, height:b.height} : {width:(w.size||{}).w||0, height:(w.size||{}).h||0};
-    const again=off=>G.offsetFor(v, G.boxAt(w.anchor, off, size));
+    reanchor(w, v);
+    placeNow(); renderProps();
+  }
+  // How big a layer is on the canvas (its set size while it isn't showing).
+  function sizeOf(w){ const b=boxes.get(w.id); return b ? {width:b.width, height:b.height} : {width:(w.size||{}).w||0, height:(w.size||{}).h||0}; }
+  function reanchor(w, v){
+    const size=sizeOf(w), again=off=>G.offsetFor(v, G.boxAt(w.anchor, off, size));
     w.offset=again(w.offset);
     Object.values(w.states||{}).forEach(st=>{ if(st && st.offset) st.offset=again(st.offset); });
     w.anchor=v;
-    placeNow(); renderProps();
   }
   // One look for every state: the edited state's becomes the widget's own,
   // and what the states held for themselves goes (only showing stays).
   function setAlways(on){ const w=widget(sel); if(!w) return;
-    if(on) IC().oneLook(w, editState); else w.always=false;
+    if(on) IC().oneLook(w, editState); else IC().ownLooks(w);
     rebake(); renderProps(); }
   function set(k,v){ const w=widget(sel); w[k]=v; if(k==='unit'||k==='icon'||k==='shape'||k==='src'||k==='font_family'){ rebake(); } else softRebake(); }
-  function setNum(path,v){ const w=widget(sel); const n=parseFloat(v)||0; if(path.indexOf('.')>=0){const[a,b]=path.split('.'); w[a][b]=n;} else w[path]=n; softRebake(); }
+  // A square layer's one size. (A dot has always been drawn by its height.)
+  const squareSize = w => w.kind==='PulsingDot' ? w.size.h : w.size.w;
+  function setNum(path,v){ const w=widget(sel); const n=parseFloat(v)||0; if(path==='size') w.size={w:n,h:n}; else if(path.indexOf('.')>=0){const[a,b]=path.split('.'); w[a][b]=n;} else w[path]=n; softRebake(); }
   // LiquidFill: switch between buffer-following and a fixed level (number).
   function setLiquidLevel(v){ const w=widget(sel); w.level = (v==='buffer') ? 'buffer' : (typeof w.level==='number'?w.level:60); softRebake(); renderProps(); }
   // Boolean widget flag that changes structure (e.g. BufferRing centre text) -
   // needs a full rebake since liveStyle only diffs attributes.
   function setFlag(k,on){ const w=widget(sel); if(on) w[k]=true; else delete w[k]; rebake(); }
+  // A chat layer's choices and flags: its page takes them as it runs, so
+  // the sample chat goes on instead of starting over.
+  function choose(k,v){
+    const w=widget(sel);
+    // Said on stream, so it starts in the dashboard's language.
+    if(k==='deleted' && v==='note' && !w.gone_text) w.gone_text=tr('message deleted');
+    set(k,v); renderProps();
+    // The panel is drawn again: the keyboard stays on the choice it made.
+    const again=[...document.querySelectorAll('#st-props [data-key]')].find(b=>b.dataset.key===k && b.dataset.value===v);
+    if(again) again.focus({preventScroll:true});
+  }
+  function chatFlag(k,on){ const w=widget(sel); if(on) w[k]=true; else delete w[k]; softRebake(); if(k==='shield') renderProps(); }
   // What a Text layer does with words longer than its width: run past it,
   // shrink to fit, or wrap.
   function setLong(v){
@@ -1864,7 +2111,8 @@ const Studio = (function(){
     if(v==='fit' || v==='wrap') w[v]=true;
     rebake(); renderProps();
   }
-  function setBase(k,v){ widget(sel).base[k]=v; if(k==='text'&&left==='layers') renderLeft(); softRebake(); }
+  // (A cut counter's words are inside it, which the live update leaves be.)
+  function setBase(k,v){ const w=widget(sel); w.base[k]=v; if(k==='text'&&left==='layers') renderLeft(); if(w.kind==='CutCounter') softFull(); else softRebake(); }
   // The overlay's name as it is typed: an edit like any, so undo takes it
   // back and closing asks about it. (Save tidies it.)
   function setDocName(v){ if(!doc) return; doc.name=v; recordSoon(); }
@@ -1882,9 +2130,9 @@ const Studio = (function(){
 
   function setHideAfter(v){ const sp=ensureState(); const had=sp.hide_after_ms>0; const ms=Math.round((parseFloat(v)||0)*1000); if(ms<=0) delete sp.hide_after_ms; else sp.hide_after_ms=ms; softRebake(); studioDrive(); if((ms>0)!==had) renderProps(); }
   // Auto-hide on/off toggle: on defaults to 4s + fade exit; off clears both.
-  function toggleHide(on){ const sp=ensureState(); if(on){ sp.hide_after_ms=sp.hide_after_ms||4000; if(!sp.exit) sp.exit='fade'; } else { delete sp.hide_after_ms; delete sp.exit; } softRebake(); studioDrive(); renderProps(); }
+  function toggleHide(on){ const sp=ensureState(); if(on){ delete doc.stays_up; sp.hide_after_ms=sp.hide_after_ms||4000; if(!sp.exit) sp.exit='fade'; } else { delete sp.hide_after_ms; delete sp.exit; } softRebake(); studioDrive(); renderProps(); }
   function setLS(v){ const w=widget(sel); if(v==='') delete w.letter_spacing; else w.letter_spacing=parseFloat(v)||0; softRebake(); }
-  // Theme colours (overlay-wide). Editing one recolours every widget that
+  // Theme colors (overlay-wide). Editing one recolours every widget that
   // uses the matching @token.
   function ensureTheme(){ if(!doc.theme) doc.theme=IC().defaultTheme(); return doc.theme; }
   // (Its picker and its text follow each other: see `dispatch`.)
@@ -1892,17 +2140,23 @@ const Studio = (function(){
   function themeHex(c){ if(typeof c==='string' && c.charAt(0)==='@'){ const t=ensureTheme(); return t[c.slice(1)]||'#5ac8fa'; } return c||'#5ac8fa'; }
   // Per-state gradient (a second colour).
   function setGrad(v){ const sp=ensureState(); if(!v) delete sp.grad; else sp.grad=v; softRebake(); }
-  function toggleGrad(on){ const sp=ensureState(); if(on){ sp.grad=sp.color||widget(sel).base.color||'#54e38e'; } else { delete sp.grad; delete sp.grad_anim; } softRebake(); renderProps(); }
-  function setGradAnim(motion){ const sp=ensureState(); if(motion) sp.grad_anim=motion; else delete sp.grad_anim; softRebake(); renderProps(); }
-  // Alignment helpers - set anchor + offset to a known spot.
-  function align(where){ const w=widget(sel); if(!w) return; const S=64;
-    const map={ 'center':['center',0,0], 'top':['top',0,S], 'bottom':['bottom',0,S],
-      'left':['left',S,0], 'right':['right',S,0],
+  function toggleGrad(on){ const sp=ensureState(); const w=widget(sel); if(on){ sp.grad=sp.color||w.base.color||'#54e38e'; } else { delete sp.grad; delete sp.grad_anim; if(w.base.grad) sp.grad=''; } softRebake(); renderProps(); }
+  function setGradAnim(motion){ const sp=ensureState(); sp.grad_anim=motion; softRebake(); renderProps(); }
+  // Align: anchored where the button says, this far in from the edges, and
+  // its middle on the canvas's on an axis it is centred on.
+  function align(where){ const w=widget(sel); if(!w) return;
+    const map={ 'center':['center',0,0], 'top':['top',0,64], 'bottom':['bottom',0,64],
+      'left':['left',64,0], 'right':['right',64,0],
       'tl':['top-left',96,62], 'tr':['top-right',96,62], 'bl':['bottom-left',96,62], 'br':['bottom-right',96,62] };
-    const m=map[where]; if(!m) return; w.anchor=m[0]; w.offset={x:m[1],y:m[2]}; rebake(); renderProps(); }
+    const m=map[where]; if(!m) return;
+    const a=G.axes(m[0]), size=sizeOf(w);
+    reanchor(w, m[0]);
+    Object.assign(offsetOf(w), {x:a.x==='center' ? Math.round(-size.width/2) : m[1], y:a.y==='middle' ? Math.round(-size.height/2) : m[2]});
+    rebake(); renderProps(); }
   // Multi-animation list (per state). Migrates a single `anim` to `anims`.
-  function animsDisplay(sp,w){ if(sp.anims) return sp.anims; if(sp.anim) return [sp.anim]; return [w.base.anim||{style:'fade',duration_ms:400,easing:'ease-out',delay_ms:0}]; }
-  function stAnims(){ const sp=ensureState(); if(!sp.anims){ sp.anims = sp.anim ? [clone(sp.anim)] : [clone(widget(sel).base.anim||{style:'fade',duration_ms:400,easing:'ease-out',delay_ms:0})]; delete sp.anim; } return sp.anims; }
+  // What plays in the edited state, as the overlay plays it.
+  function animsDisplay(sp,w){ return IC().animsForState(w, sp, editState); }
+  function stAnims(){ const sp=ensureState(); if(!sp.anims){ sp.anims = clone(IC().animsForState(widget(sel), sp, editState)); delete sp.anim; } return sp.anims; }
   function animAdd(){ stAnims().push({style:'pulse',duration_ms:1600,easing:'ease-out',delay_ms:0}); softRebake(); renderProps(); }
   function animDel(i){ const a=stAnims(); a.splice(i,1); if(!a.length) a.push({style:'instant',duration_ms:400,easing:'ease-out',delay_ms:0}); softRebake(); renderProps(); }
   function animSet(i,k,v){ const a=stAnims(); if(!a[i]) return;
@@ -1924,7 +2178,7 @@ const Studio = (function(){
     const full=['EdgeAccent','BackgroundTint','LiquidFill','CornerFrame'];
     let fs=0, anim=0; const n=doc.widgets.length;
     doc.widgets.forEach(w=>{ if(full.indexOf(w.kind)>=0) fs++;
-      const ha=(w.base&&w.base.anim&&w.base.anim.style&&w.base.anim.style!=='instant')||Object.keys(w.states||{}).some(k=>{const s=w.states[k];return s.anim&&s.anim.style&&s.anim.style!=='instant';}); if(ha) anim++; });
+      if(IC().STATES.some(s=>IC().animsForState(w, w.always ? {} : (w.states||{})[s.key]||{}, s.key).some(a=>a && a.style && a.style!=='instant'))) anim++; });
     let level='Lightweight', cls='ok';
     if(fs>=2 || n>10 || anim>8){ level='Moderate'; cls='warn'; }
     if(fs>=3 || n>16){ level='Heavy'; cls='err'; }
@@ -1938,12 +2192,10 @@ const Studio = (function(){
   function visOnly(){ IC().STATES.forEach(s=>{ const o=stEnsure(s.key); if(s.key===editState) delete o.visible; else o.visible=false; }); softRebake(); renderProps(); }
   function visAll(){ const w=widget(sel); IC().STATES.forEach(s=>{ if(w.states&&w.states[s.key]) delete w.states[s.key].visible; }); softRebake(); renderProps(); }
   // Apply-to-all: write the current state's value to base + clear overrides.
-  function applyColorAll(){ const w=widget(sel); const c=(w.states&&w.states[editState]&&w.states[editState].color)||w.base.color; w.base.color=c; IC().STATES.forEach(s=>{ if(w.states&&w.states[s.key]) delete w.states[s.key].color; }); softRebake(); renderProps(); renderLeft(); toast('Colour applied to all states','ok'); }
-  function applyAnimAll(){ const w=widget(sel); const a=(w.states&&w.states[editState]&&w.states[editState].anim)||w.base.anim; w.base.anim=clone(a); IC().STATES.forEach(s=>{ if(w.states&&w.states[s.key]) delete w.states[s.key].anim; }); softRebake(); renderProps(); toast('Animation applied to all states','ok'); }
-  // Copy this state's whole look (colour/opacity/text/anim/hide/move) to all others.
-  function copyLookAll(){ const w=widget(sel); const src=(w.states&&w.states[editState])||{}; const look={};
-    ['color','opacity','text','anim','hide_after_ms','offset'].forEach(k=>{ if(src[k]!==undefined) look[k]=clone(src[k]); });
-    IC().STATES.forEach(s=>{ if(s.key!==editState){ if(!w.states[s.key]) w.states[s.key]={}; Object.assign(w.states[s.key], clone(look)); } });
+  function applyColorAll(){ const w=widget(sel); const c=(w.states&&w.states[editState]&&w.states[editState].color)||w.base.color; w.base.color=c; IC().STATES.forEach(s=>{ if(w.states&&w.states[s.key]) delete w.states[s.key].color; }); softRebake(); renderProps(); renderLeft(); toast('Color applied to all states','ok'); }
+  function applyAnimAll(){ const w=widget(sel), list=clone(stAnims()); IC().STATES.forEach(s=>{ const to=stEnsure(s.key); delete to.anim; to.anims=clone(list); }); softRebake(); renderProps(); toast('Animation applied to all states','ok'); }
+  // Copy this state's whole look (color, glow, words, animations, auto-hide, place) to all others.
+  function copyLookAll(){ IC().copyLook(widget(sel), editState);
     softRebake(); renderProps(); renderLeft(); toast('Look copied to all states','ok'); }
   // Copies of `list` (layers, as a doc holds them) on top, each nudged off
   // any layer it would sit exactly on, and picked. Anything that isn't a
@@ -2097,7 +2349,7 @@ const Studio = (function(){
       const j = await r.json();
       // Auto-select this overlay when we return to the gallery so the
       // save reflects immediately (no F5).
-      if(j.ok){ updateUrlLabel(); pendingSelect=slug; markClean(); toast('Saved. The URL is ready to drop into OBS','ok'); loadSaved(); return true; }
+      if(j.ok){ updateUrlLabel(); pendingSelect=slug; markClean(); toast(doc.widgets.length ? 'Saved. The URL is ready to drop into OBS' : 'Saved. Add a widget and it shows in OBS.','ok'); loadSaved(); return true; }
       toast(j.error||'Save failed','err');
     }catch(e){ toast('Save failed','err'); }
     slug = was;
@@ -2108,7 +2360,7 @@ const Studio = (function(){
   function toggleMenu(){
     const p=$('st-menu-pop'); if(!p || !doc) return; p.hidden=!p.hidden;
     const purpose=IC().docPurpose(doc), mv=$('st-menu-move');
-    mv.hidden = purpose==='goals' || purpose==='alerts';
+    mv.hidden = purpose!=='delay' && purpose!=='custom';
     mv.textContent = purpose==='custom' ? 'Move to Delay' : 'Move to Custom';
   }
   // Save a separate copy under a new slug (so it never overwrites the current
@@ -2138,32 +2390,36 @@ const Studio = (function(){
     if(action==='export') return exportDoc();
     if(action==='import') return importDoc();
   }
+  // Only its name: the file stays, which OBS, its goal's card and the
+  // alerts that play it find it by.
   async function renameOverlay(){
-    const nn=(prompt('Rename overlay', doc.name)||'').trim(); if(!nn) return;
-    // A goal's or a timer's overlay keeps its file, which its card finds it by.
-    const old=slug; doc.name=nn; $('st-name').value=nn; slug=IC().docPurpose(doc)==='goals' ? old : freeSlug(nn, old);
-    // A save that failed: the overlay keeps its old file (it used to be
-    // deleted here, losing the overlay with the rename).
-    if(!(await save())){ slug=old; return; }
-    if(old && old!==slug){ try{ await fetch('/overlays/'+encodeURIComponent(old)+'/delete',{method:'POST'}); }catch(e){} loadSaved(); }
+    const name=(prompt('Rename overlay', doc.name)||'').trim(); if(!name) return;
+    $('st-name').value=name;
+    await save();
   }
   function exportDoc(){ doc.name=$('st-name').value.trim()||doc.name||'overlay';
     const blob=new Blob([JSON.stringify(doc,null,2)],{type:'application/json'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=slugify(doc.name)+'.json'; a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),1500); toast('Exported .json','ok'); }
-  function importDoc(){ const inp=document.createElement('input'); inp.type='file'; inp.accept='.json,application/json';
+  // Takes the place of the overlay open here, once that one is saved or let go.
+  async function importDoc(){ if(!await canLeave()) return;
+    const inp=document.createElement('input'); inp.type='file'; inp.accept='.json,application/json';
     inp.onchange=()=>{ const f=inp.files&&inp.files[0]; if(!f) return; const rd=new FileReader();
       rd.onload=()=>{ try{ const d=JSON.parse(rd.result); if(!d||!Array.isArray(d.widgets)) throw 0;
-        doc=IC().upgradeDoc(d); slug=null; clearPicked(); doc.widgets.forEach((w,n)=>{ if(!w.id) w.id='w'+(n+1); });
+        const came=IC().upgradeDoc(d); came.widgets.forEach((w,n)=>{ if(!w.id) w.id='w'+(n+1); });
+        IC().bake(came); // one that can't be drawn stops here, and the open overlay stays
+        doc=came; slug=null; clearPicked();
         $('st-name').value=doc.name||'Imported overlay';
-        renderStates(); renderLeft(); rebake(); renderProps(); resetHistory();
+        enterMode(); renderLeft(); rebake(); renderProps(); resetHistory();
+        // In no file yet: leaving asks about it.
+        savedSnapshot=''; updateDirty();
         toast('Imported. Save to keep it','ok');
       }catch(e){ toast('Not a valid overlay .json','err'); } };
       rd.readAsText(f); };
     inp.click(); }
   async function deleteOverlay(){
     if(!slug){ toast('This draft is not saved yet','info'); return; }
-    if(!confirm('Delete overlay "'+doc.name+'"? This removes its file from the overlays folder.')) return;
+    if(!(await askFirst({title:`Delete ${doc.name}?`, text:'A browser source that shows it in OBS goes blank.', yes:'Delete'}))) return;
     const r = await postAction('/overlays/'+encodeURIComponent(slug)+'/delete');
     if(!r.ok){ toast(`Could not delete the overlay: ${r.error}`,'err'); return; }
     toast('Deleted','info'); slug=null; doc=null; mounted=false; backToGallery();
@@ -2180,7 +2436,10 @@ const Studio = (function(){
     if(!Array.isArray(list)) return;
     const changed = JSON.stringify(list)!==JSON.stringify(savedList);
     savedList = list;
-    if(changed && $('ovg-browser').offsetParent) renderGallery(true);
+    if(!$('ovg-browser').offsetParent) return;
+    if(changed) renderGallery(true);
+    // Its look may have changed and nothing in the list says so.
+    if(page==='chat' && gsel && $('ov-preview').contentWindow) $('ov-preview').contentWindow.postMessage({__ic_reread:true}, '*');
   }
   // Overlays an older Studio baked (another build, or none written down)
   // are baked again from their own doc, so a fix to how layers draw reaches
@@ -2293,6 +2552,8 @@ const Studio = (function(){
     if(mod && key==='z'){ e.preventDefault(); if(e.shiftKey) redo(); else undo(); return; }
     if(mod && key==='y'){ e.preventDefault(); redo(); return; }
     if(typing || gesture || !doc) return;
+    // Arrow keys held down are one move.
+    if(mod || !/^Arrow/.test(key)) recordPending();
     // Space held: a drag moves the view. (Kept from pressing a button.)
     if(e.code==='Space'){ e.preventDefault(); if(!spaceHeld) holdSpace(true); return; }
     if(key==='?'){ e.preventDefault(); toggleKeys(); return; }
@@ -2328,11 +2589,11 @@ const Studio = (function(){
   // a button's gets its arguments, then the button.
   const ACTIONS = {
     newOverlay, restoreDefaults, previewSim, toggleWholeCanvas, copyGallery, toggleAutohide, addGalleryToObs,
-    openStudio: slugId => openStudio(slugId), duplicateOverlay, deleteFromGallery,
+    openStudio: slugId => openStudio(slugId), editChat: slugId => ChatPage.open(slugId), newChat: () => ChatPage.create(), duplicateOverlay, deleteFromGallery,
     editDesign, duplicateDesign, useDesign, resetDesign,
     revealOverlays: () => reveal('overlays'), setUpAlerts: () => Integrations.addTwitchAlerts(),
     backToGallery, undo, redo, save, saveAsNew, copyUrl, toggleMenu, menu, leftTab, play,
-    setDocName, setName, set, setAnchor, setNum, align, setFlag, setLong, setLS, setBase, setCustom, insertVar,
+    setDocName, setName, set, setAnchor, setNum, align, setFlag, choose, chatFlag, setLong, setLS, setBase, setCustom, insertVar,
     setCard: (k, v) => setCard(k, v), setCardNum, setCardColor, resetCard, setLiquidLevel, uploadImage,
     setTheme, swatch, setAlways, copyLookAll, setState, setStateNum, setStateText, applyColorAll, applyAnimAll,
     toggleGrad, setGrad, setGradAnim, animSet, animDel, animAdd, toggleHide, setHideAfter,
@@ -2349,7 +2610,7 @@ const Studio = (function(){
     const fn = ACTIONS[el.dataset.st]; if(!fn) return;
     let args = [];
     try{ args = JSON.parse(el.dataset.stArgs || '[]'); }catch(_){ return; }
-    if(!isField){ fn(...args, el); return; }
+    if(!isField){ recordPending(); fn(...args, el); return; }
     let v = el.type==='checkbox' ? el.checked : el.value;
     if(el.hasAttribute('data-st-not')) v = !v;
     // Half typed, a value waits: "-" on the way to -50 would put the layer
@@ -2365,5 +2626,6 @@ const Studio = (function(){
   // A colour the page can draw: a theme colour (@accent...) or any CSS one.
   const isColor = v => /^@[a-z]+$/.test(v) ? THEME_KEYS.includes(v.slice(1)) : CSS.supports('color', v);
 
-  return { show, openStudio, loadSaved, refreshSaved, upgradeSaved, seedPresets, isDirty, alertsChanged };
+  return { show, openStudio, newOverlay, loadSaved, refreshSaved, upgradeSaved, seedPresets, isDirty, canLeave, alertsChanged, menuFor,
+    picked: () => gsel };
 })();

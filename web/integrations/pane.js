@@ -4,12 +4,27 @@ function stat(i){ return (S.data.stats || {})[i.id] || null; }
 function issuesOf(i){ return ((S.data && S.data.issues) || {})[i.id] || []; }
 function find(id){ return S.data.integrations.find(i => i.id === id); }
 
-// On, but nothing to talk to: it uses chat, markers or clips while no
-// Twitch account is connected.
+// On, but nothing to talk to: it hears Twitch's events, or posts to chat,
+// marks or clips, while no Twitch account is connected.
 function needsTwitch(i){
   if (S.data.twitch.main.login) return false;
-  return (i.handlers || []).some(h => h.trigger && h.trigger.type.startsWith('chat'))
+  return (i.handlers || []).some(h => h.trigger && h.trigger.type === 'event' && isTwitchEvent(h.trigger.event))
     || allSteps(i).some(s => ['chat', 'marker', 'clip', 'channel'].includes(s.type));
+}
+// Starts from chat with no chat connected, or only from what happens on
+// platforms whose chat isn't.
+function needsChat(i){
+  const starts = (i.handlers || []).map(h => h.trigger).filter(Boolean);
+  if (starts.some(t => t.type.startsWith('chat')) && !Chats.setUp().length) return true;
+  const events = starts.filter(t => t.type === 'event' && CHATS_EVENT_FROM[t.event]);
+  return events.length > 0 && events.every(t => chatsMissing(t.event));
+}
+// The same two, said in the editors with the way to fix them, or ''.
+function connectFirstHtml(d){
+  const line = (text, tab) => `<div class="ig-meter"><span class="ig-meter-dot off"></span><span>${text}</span>
+    <button class="ic-btn ic-btn-ghost ig-small" data-act="conn" data-tab="${tab}">Connect</button></div>`;
+  return needsTwitch(d) ? line('Connect your Twitch account first.', 'twitch')
+    : needsChat(d) ? line('Connect a chat first.', 'chats') : '';
 }
 
 // Run a program and Write a file. With no dashboard password, only the
@@ -25,6 +40,22 @@ function needsPhone(i){
   return !S.data.connections.phone.topic && allSteps(i).some(s => s.type === 'phone' && s.enabled !== false);
 }
 
+/** What keeps it from working, in a word or two. Keeping quiet isn't that. */
+function needsOf(i){
+  const {flag} = cardInfo(i);
+  return flag && !flag.quiet ? flag.label : '';
+}
+
+// Whether a step acts on the logged-in Twitch channel. An answer to chat
+// goes where it was asked.
+const TWITCH_STEPS = ['chat', 'marker', 'clip', 'reward', 'channel'];
+function actsOnTwitch(i){
+  return (i.handlers || []).some(h => {
+    const asked = ((h.trigger || {}).type || '').startsWith('chat_') && h.trigger.type !== 'chat_activity';
+    return allSteps({handlers:[h]}).some(s => TWITCH_STEPS.includes(s.type) && !(asked && s.type === 'chat'));
+  });
+}
+
 function cardInfo(i){
   const h = (i.handlers || []).find(x => x.enabled) || (i.handlers || [])[0];
   const step = primaryStep(h);
@@ -36,16 +67,20 @@ function cardInfo(i){
   else if (step && k) where = k.label;
   const failing = !!(i.enabled && st && st.failing > 0);
   const issues = issuesOf(i);
+  // `waits`: it can't do its job yet, so it doesn't count as running.
   let flag = null;
   if (failing) flag = {cls:'bad', label:'Failing', tip:'The last run failed. Open it to see why.'};
-  else if (issues.length) flag = {cls:'warn', label:i.enabled ? 'Needs a fix' : 'Finish setup', tip:issues.join('; ')};
+  else if (issues.length) flag = {cls:'warn', label:i.enabled ? 'Needs a fix' : 'Finish setup', tip:issues.join('; '), waits:true};
   else if (i.enabled && needsTwitch(i)) flag = {cls:'warn', label:'Needs Twitch', tip:S.data.twitch.available
-    ? 'Connect Twitch in Connections' : 'This copy has no Twitch login app yet: System › Twitch login app'};
+    ? 'Connect Twitch in Connections' : 'This copy has no Twitch login app yet: System › Twitch & OBS', waits:true};
+  else if (i.enabled && needsChat(i)) flag = {cls:'warn', label:'Needs a chat', tip:'Connect a chat in Connections', waits:true};
+  else if (i.enabled && S.data.twitch_quiet_now && actsOnTwitch(i))
+    flag = {cls:'', quiet:true, label:'Quiet on Twitch', tip:`You stream to another channel, so it leaves ${S.data.twitch.main.login}'s alone. See Connections › Twitch.`};
   else if (i.enabled && S.data.twitch_other_channel && allSteps(i).some(s => s.type === 'marker' || s.type === 'clip'))
     flag = {cls:'warn', label:'Other channel', tip:`Markers and clips go to ${S.data.twitch.main.login}'s channel, not the one you stream to. See Connections › Twitch.`};
-  else if (i.enabled && needsPhone(i)) flag = {cls:'warn', label:'Needs your phone', tip:'Connect your phone in Connections'};
+  else if (i.enabled && needsPhone(i)) flag = {cls:'warn', label:'Needs push alerts', tip:'Connect Push alerts in Connections', waits:true};
   else if (i.enabled && refusedKey(i)) flag = {cls:'warn', label:'Key taken', tip:`Another app holds ${refusedKey(i)}. Open it to pick another key.`};
-  else if (localLocked() && runsLocally(i)) flag = {cls:'warn', label:'Needs a password', tip:LOCAL_LOCK_TEXT};
+  else if (localLocked() && runsLocally(i)) flag = {cls:'warn', label:'Needs a password', tip:LOCAL_LOCK_TEXT, waits:true};
   const text = step && step.type === 'discord' && step.params.style === 'card'
     ? step.params.title || step.params.text : step && k && k.text ? step.params[k.text] : '';
   const quiet = i.enabled && quietNow(i.quiet);
@@ -107,7 +142,7 @@ function render(){
   if (!root || !S.data) return;
   if (S.dragging){ S.redraw = true; return; }
   const d = S.data;
-  const on = d.integrations.filter(i => i.enabled).length;
+  const on = d.integrations.filter(i => i.enabled && !(cardInfo(i).flag || {}).waits).length;
   const failing = d.integrations.filter(i => cardInfo(i).failing);
   const empty = d.integrations.length === 0;
   const sub = empty ? 'Alerts, chat commands and automations.'
@@ -237,7 +272,7 @@ function railHtml(rows, empty){
   const conns = S.railFolded.has('conns') ? railIconsHtml(rows) : rows.map(c => `<button class="${railClass(c.cls)}" type="button" data-key="c-${c.id}" data-act="${c.act}" data-tab="${c.id}">
     <i class="ig-rail-dot"></i><span class="ig-rail-k">${c.name}</span><span class="ig-rail-v">${esc(c.words)}</span></button>`).join('');
   const counts = filterCounts();
-  const shows = FILTERS.map(([id, label]) => `<button class="${railClass(S.filter === id ? 'on' : '')}" type="button" data-key="f-${id}" data-act="filter" data-f="${id}" aria-pressed="${S.filter === id}">
+  const shows = FILTERS.map(([id, label]) => `<button class="${railClass((S.filter === id ? 'on' : '') + (counts[id] ? '' : ' zero'))}" type="button" data-key="f-${id}" data-act="filter" data-f="${id}" aria-pressed="${S.filter === id}">
     <span class="ig-rail-k">${label}</span><span class="ig-rail-v" data-tick>${counts[id] || 0}</span></button>`).join('');
   const folders = folderNames().map(f => `<button class="ig-rail-row" type="button" data-key="d-${esc(f)}" data-act="folder-go" data-folder="${esc(f)}">
     ${svg('folder', ' class="ig-rail-ic"')}<span class="ig-rail-k" translate="no">${esc(f)}</span>

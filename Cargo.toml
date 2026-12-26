@@ -1,6 +1,6 @@
 [package]
 name = "instantclone"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 authors = ["s1moscs"]
 license = "GPL-3.0-or-later"
@@ -24,6 +24,13 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+[features]
+# Puts OpenSSL inside the binary instead of using the system's. The Linux
+# release is built with it: distributions ship different OpenSSL versions,
+# and a binary linked to one doesn't start where only another is installed.
+# Changes nothing on Windows, which has its own TLS.
+bundled-openssl = ["native-tls/vendored"]
 
 [dependencies]
 tokio = { version = "1", default-features = false, features = [
@@ -69,6 +76,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    "Win32_Storage_FileSystem",
     "Win32_System_Ole",
     "Win32_System_Com",
     "Win32_UI_Controls_Dialogs",

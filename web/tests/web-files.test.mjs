@@ -6,8 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { isPieceName, joinSkeleton, readWebFile, sourceOf } from './web-files.mjs';
+import { isPieceName, joinSkeleton, readWebFile, sourceOf, WEB } from './web-files.mjs';
 
 /** Builds `skeleton` over `pieces` ({path: text}) written to a fresh folder. */
 function joinWith(skeleton, pieces = {}) {
@@ -83,8 +82,6 @@ test('junk files are left alone and a piece name an include could not write is r
   assert.equal(joinWith('<!-- include b.js -->\n<!-- include hero/hero.css -->\n', pieces), '');
   assert.throws(() => joinWith('<!-- include b.js -->\n', { 'b.js': '', 'my piece.css': '' }), /^Error: my piece\.css/);
 });
-
-const WEB = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 /** The pieces a skeleton includes, in order, that end in `ext`. */
 function includedPieces(skeleton, ext) {

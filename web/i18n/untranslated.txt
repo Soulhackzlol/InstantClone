@@ -5,6 +5,7 @@
 !clip
 !delay
 !discord
+!timer
 !retraso !d
 " aria-label="Align
 " aria-pressed="
@@ -14,6 +15,7 @@
 " placeholder="0:00"
 " placeholder="URL or upload"
 " placeholder="default" data-st-empty
+" placeholder="{n}"
 " selected>
 " style="--dot:
 " style="justify-content:
@@ -22,13 +24,10 @@
 %APPDATA%\slobs-client
 (?<![\p{Alphabetic}\p{N}]){}(?![\p{Alphabetic}\p{N}])
 (prefers-reduced-motion: reduce)
-, NVENC
-, bitrate
 , {}{{}.message}
 , {}{{}.user_login}
 --config-url
 --scene "Replay"
-./instantclone-trace.log
 .bak
 .body
 .code
@@ -64,8 +63,6 @@ Apply
 Audio
 Authorization: Bearer …
 Auto
-B-frames
-B-frames:
 BUTTON
 Backspace
 Bangers
@@ -77,7 +74,6 @@ Blip
 Browser
 Buffer
 C:\Stream\crashes.txt
-CBR
 CC {}
 CPU
 Category
@@ -89,7 +85,6 @@ Chips
 Client ID
 Client Type
 Clip
-Color
 Control
 Control audio via OBS
 Coral
@@ -129,7 +124,6 @@ Esc
 Escape
 Español
 Experimental
-Extras
 Finder
 Fredoka
 GB
@@ -322,6 +316,7 @@ vertical
 {timeline}
 {user_login}
 {user_role}
+{reward}: {input}
 {user}
 {viewer.coins#$my.coin#$my.coins}
 {viewers#viewer#viewers}
@@ -344,7 +339,6 @@ vertical
 {}/overlay/{}.html
 {}{{}.ok}
 · MT
-≤ 8000 kbps
 Buffer too small for ...
 Enhanced Broadcasting (multi-track video) detected - forwarding raw to Twitch destinations, flattening to the primary resolution for any other platform.
 This is where your alerts show up on stream.
@@ -389,3 +383,98 @@ IC
 luna_plays, nightowl
 twitch.tv/name, kick.com/name, youtube.com/@name
 TikTok
+Reyna
+Jett, Reyna, Sova
+, {}{{}.votes}
+, {}{{}.total}
+, {}{{}.percent}
+; {}{{}.ok}
+Vote
+!vote
+only InstantClone's own overlays read this
+Glitch
+Boing
+Extras
+StreamElements
+/overlay/{}.html?look=1
+# The chat overlay: its sample viewers, styles and fonts in code, and its own Spanish words (live.js)
+data-bind="cl" data-name="{}" data-n="{}"
+!me pink glow
+!me navy text gold
+!me reset
+Wren
+worn b
+Rhen
+Vale
+Lumi
+Tao
+Nightbot
+Orin
+Pia
+Kit
+Raid
+Arlo
+Sol
+Sub
+Juno
+Fen
+Mio
+Follow
+Ivo
+Noor
+Bex
+Ash
+Orla
+Kai
+Jett
+Sova
+0 14px
+left:{}px;top:{}px;width:{}px;height:{}px
+0 {}px
+class="tile shot"
+class="tile low"
+"tiles fxs"
+kova
+Nat nice
+> gg
+class="f top"
+↩ Rhen
+xo
+spam
+opacity .15s
+Bubbles Clean Panel Liquid Seats Thread Neon Aura VIP Platforms Sticker Loud Cozy Hacker Broadcast Stripe Toasts Subtitles Ticker LED Strip
+pink round glow float
+(max-width: 900px)
+"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif
+Bahnschrift,"Arial Narrow",sans-serif
+Impact,"Arial Black",sans-serif
+"Cascadia Mono",Consolas,monospace
+Georgia,"Times New Roman",serif
+"Comic Sans MS","Segoe Print",cursive
+0% .13em
+100% .13em
+-.14em 0 #ff2a5f,.14em 0 #21e6ff
+left:{}px;top:{}px;font-size:{}px
+left:{}px;--nc:{};--pc:{};--one:{};--room:{}px
+left:{}px;width:{}px;height:{}px;--ec:{}
+#version 300 es precision highp float; out vec4 o; uniform float K,Y,M; uniform vec4 B[{}],C[{}],D[{}],G[{}]; uniform int N; float box(vec2 p,vec4 b,float r,float t){ p-=b.xy; float s=sin(t),c=cos(t); p=vec2(c*p.x+s*p.y,c*p.y-s*p.x); vec2 h=b.zw*.5, q=abs(p)-h+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; } float field(vec2 p,out vec4 col,out vec4 edge){ float s=0.,w=0.; vec4 c=vec4(0),e=vec4(0); for(int i=0;i
+0.){ float r=exp(-max(d,0.)/(9.*glow+3.))*min(1.,.35+.5*glow)*c.a; o1+=vec4(g.rgb,1)*r*(1.-a); } o=o1; }
+position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;border-radius:{};background:{}
+left:{}px;bottom:{};width:{}px;--s:{};--hs:{};--f:{}
+came over
+just subscribed
+Gift
+Points
+mensaje borrado
+ha traído a {} {}
+ha venido
+se ha suscrito
+Regalo
+ha enviado {}
+ha regalado {} {}
+ahora te sigue
+Puntos
+/overlay-chat-events?key={}&page={}
+px 0
+&events={}&also={}
+pink glow

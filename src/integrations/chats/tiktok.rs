@@ -7,7 +7,7 @@
 
 use super::net::{self, Request};
 use super::{Sink, Stop};
-use crate::integrations::twitch::irc::ChatMessage;
+use crate::integrations::twitch::irc::{ChatEvent, ChatMessage};
 use crate::integrations::ws;
 use crate::json::{self, Value};
 use crate::sync::Mutex;
@@ -264,11 +264,15 @@ async fn talk(
             match method.as_str() {
                 "WebcastChatMessage" => {
                     if let Some(msg) = chat_message(payload) {
-                        sink.heard(msg);
+                        sink.heard(msg).await;
                     }
                 }
                 "WebcastControlMessage" if stream_ended(payload) => return Ok(()),
-                _ => {}
+                other => {
+                    if let Some(msg) = happened(other, payload) {
+                        sink.happened(msg).await;
+                    }
+                }
             }
         }
     }
@@ -405,20 +409,11 @@ impl<'a> Fetch<'a> {
 }
 
 fn chat_message(data: &[u8]) -> Option<ChatMessage> {
-    let (mut nickname, mut handle, mut text) = (String::new(), String::new(), String::new());
+    let (mut from, mut text) = (ChatMessage::default(), String::new());
     let (mut owner, mut moderator, mut subscriber) = (false, false, false);
-    let utf8 = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     for (no, field) in Proto::new(data) {
         match (no, field) {
-            (2, Field::Bytes(user)) => {
-                for (no, field) in Proto::new(user) {
-                    match (no, field) {
-                        (3, Field::Bytes(b)) => nickname = utf8(b),
-                        (38, Field::Bytes(b)) => handle = utf8(b),
-                        _ => {}
-                    }
-                }
-            }
+            (2, Field::Bytes(user)) => from = sender(user),
             (3, Field::Bytes(b)) => text = utf8(b),
             (18, Field::Bytes(identity)) => {
                 for (no, field) in Proto::new(identity) {
@@ -437,24 +432,119 @@ fn chat_message(data: &[u8]) -> Option<ChatMessage> {
     if text.trim().is_empty() {
         return None;
     }
-    let display = if nickname.is_empty() {
-        handle.clone()
-    } else {
-        nickname
-    };
     Some(ChatMessage {
-        id: String::new(),
-        user_login: handle.to_lowercase(),
-        display_name: display,
         text,
         is_broadcaster: owner,
         is_mod: moderator,
-        is_vip: false,
         is_sub: subscriber,
-        from_shared_chat: false,
-        emotes: Vec::new(),
-        room: String::new(),
+        ..from
     })
+}
+
+fn utf8(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+/// Who a room event is from: their name, or their handle when they have
+/// none.
+fn sender(user: &[u8]) -> ChatMessage {
+    let (mut nickname, mut handle) = (String::new(), String::new());
+    for (no, field) in Proto::new(user) {
+        match (no, field) {
+            (3, Field::Bytes(b)) => nickname = utf8(b),
+            (38, Field::Bytes(b)) => handle = utf8(b),
+            _ => {}
+        }
+    }
+    ChatMessage {
+        user_login: handle.to_lowercase(),
+        display_name: match nickname.is_empty() {
+            true => handle,
+            false => nickname,
+        },
+        ..ChatMessage::default()
+    }
+}
+
+/// A gift, a follow or a sub. Field numbers from the open source readers
+/// of TikTok's live chat.
+fn happened(method: &str, data: &[u8]) -> Option<ChatMessage> {
+    let (mut from, mut event) = (ChatMessage::default(), ChatEvent::default());
+    match method {
+        "WebcastGiftMessage" => {
+            event.kind = "gift";
+            let (mut streaks, mut ended) = (false, false);
+            for (no, field) in Proto::new(data) {
+                match (no, field) {
+                    (5, Field::Varint(v)) => event.count = v,
+                    (7, Field::Bytes(user)) => from = sender(user),
+                    (9, Field::Varint(v)) => ended = v == 1,
+                    (15, Field::Bytes(gift)) => {
+                        for (no, field) in Proto::new(gift) {
+                            match (no, field) {
+                                (11, Field::Varint(v)) => streaks = v == 1,
+                                (16, Field::Bytes(b)) => event.what = utf8(b),
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Tapping a small gift over and over tells every tap: only the
+            // last one, with the count, is worth a line.
+            if streaks && !ended {
+                return None;
+            }
+            event.count = event.count.max(1);
+        }
+        "WebcastSocialMessage" => {
+            event.kind = "follow";
+            let mut follows = false;
+            for (no, field) in Proto::new(data) {
+                match (no, field) {
+                    (1, Field::Bytes(common)) => follows = display_type(common).contains("follow"),
+                    (2, Field::Bytes(user)) => from = sender(user),
+                    _ => {}
+                }
+            }
+            if !follows {
+                return None;
+            }
+        }
+        "WebcastSubNotifyMessage" => {
+            event.kind = "subev";
+            for (no, field) in Proto::new(data) {
+                match (no, field) {
+                    (2, Field::Bytes(user)) => from = sender(user),
+                    (4, Field::Varint(v)) => event.count = v,
+                    _ => {}
+                }
+            }
+        }
+        _ => return None,
+    }
+    if from.display_name.is_empty() {
+        return None;
+    }
+    Some(ChatMessage {
+        event: Some(event),
+        ..from
+    })
+}
+
+/// What a social event is, from its common part: `..._follow_message...`
+/// for a follow, `..._share...` for a share.
+fn display_type(common: &[u8]) -> String {
+    let inside = |data, want| {
+        Proto::new(data).find_map(|(no, field)| match field {
+            Field::Bytes(b) if no == want => Some(b),
+            _ => None,
+        })
+    };
+    inside(common, 8)
+        .and_then(|details| inside(details, 1))
+        .map_or(String::new(), utf8)
 }
 
 /// A control message saying the live ended (3) or was cut (4).
@@ -630,5 +720,37 @@ mod tests {
             cookie_header("ttwid=1%7Cabc; Path=/; Domain=tiktok.com, x=2; Max-Age=5"),
             "tt-target-idc=useast1a; ttwid=1%7Cabc; x=2"
         );
+    }
+
+    #[test]
+    fn gifts_follows_and_subs_become_events() {
+        let user = bytes(3, b"Luna");
+        let gift = |streaks: u64, ended: u64| {
+            let mut details = bytes(16, b"Rose");
+            put_varint_field(&mut details, 11, streaks);
+            let mut data = bytes(7, &user);
+            put_varint_field(&mut data, 5, 8);
+            put_varint_field(&mut data, 9, ended);
+            data.extend(bytes(15, &details));
+            happened("WebcastGiftMessage", &data)
+        };
+        let msg = gift(1, 1).unwrap();
+        let event = msg.event.unwrap();
+        assert_eq!(
+            (event.kind, event.count, event.what.as_str()),
+            ("gift", 8, "Rose")
+        );
+        assert_eq!(msg.display_name, "Luna");
+        assert!(gift(1, 0).is_none(), "still tapping");
+        assert!(gift(2, 0).is_some(), "a big gift has no streak");
+        let social = |kind: &[u8]| {
+            let mut data = bytes(1, &bytes(8, &bytes(1, kind)));
+            data.extend(bytes(2, &user));
+            happened("WebcastSocialMessage", &data).map(|m| m.event.unwrap().kind)
+        };
+        assert_eq!(social(b"pm_main_follow_message_viewer_2"), Some("follow"));
+        assert_eq!(social(b"pm_mt_guidance_share"), None);
+        assert!(happened("WebcastLikeMessage", &[]).is_none());
+        assert!(happened("WebcastGiftMessage", &[0xff]).is_none());
     }
 }

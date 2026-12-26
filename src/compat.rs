@@ -246,6 +246,7 @@ mod tests {
             vod_audio_inject_eb: false,
             stream_format: "horizontal".into(),
             audio_track: "auto".into(),
+            key_platform: String::new(),
         }
     }
 

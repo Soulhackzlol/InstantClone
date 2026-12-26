@@ -202,9 +202,9 @@ impl PictureCoder<'_> {
         modes: [IntraMode; 2],
         (depth, qp): (usize, i32),
     ) -> Option<Corrected> {
-        let before = self.read_samples(&self.shown, unit);
+        let before = self.read_samples(self.shown, unit);
         let residual = self.code_intra_blocks(unit, source, modes, (depth, qp));
-        let shown = self.read_samples(&self.shown, unit);
+        let shown = self.read_samples(self.shown, unit);
         self.write_shown(unit, &before);
         let residual = residual.ok()?;
         self.is_close(source, &shown).then(|| Corrected {

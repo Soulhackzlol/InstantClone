@@ -27,7 +27,6 @@ use crate::json::{self, Value};
 use crate::sync::Mutex;
 use std::net::SocketAddrV4;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
@@ -108,8 +107,6 @@ pub struct Phone {
     pub(crate) cfg_path: PathBuf,
     /// Wrong codes and passwords, per phone address.
     joins: RateLimiter,
-    /// Bumped whenever the deck's layout is saved, so every phone reloads.
-    deck_rev: AtomicU64,
     /// The cookie's name: per config, like the dashboard's.
     pub(crate) cookie: String,
     /// Wakes the watcher early, so switching on or a new port takes effect
@@ -192,6 +189,17 @@ fn is_short_code(sent: &str) -> bool {
     sent.len() == SHORT_CODE_LEN && sent.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// When the pass of a phone that isn't remembered ends, with no stream
+/// since: a phone that joined after the last one (a remembered phone keeps
+/// the deck on) gets the time a deck just switched on would.
+fn pass_ends_ms(joined_ms: u64, last_live_ms: u64) -> u64 {
+    if joined_ms > last_live_ms {
+        joined_ms + NO_STREAM_MS
+    } else {
+        last_live_ms + GRACE_MS
+    }
+}
+
 fn hash(token: &str) -> String {
     crate::sha256::hex(token.as_bytes())
 }
@@ -221,7 +229,6 @@ pub fn start(
             Duration::from_secs(15 * 60),
             Duration::from_secs(15 * 60),
         ),
-        deck_rev: AtomicU64::new(1),
         cookie,
         wake: Notify::new(),
     });
@@ -377,8 +384,10 @@ impl Phone {
             self.switch(false);
         } else if over {
             // Remembered phones stay; the others' passes end with the stream.
-            let before = state.sessions.len();
-            state.sessions.retain(|s| s.remembered);
+            let (before, last_live) = (state.sessions.len(), state.live_ms);
+            state
+                .sessions
+                .retain(|s| s.remembered || now < pass_ends_ms(s.joined_ms, last_live));
             if state.sessions.len() != before {
                 changed();
             }
@@ -454,14 +463,6 @@ impl Phone {
             .map_err(|e| format!("couldn't save: {e}"))?;
         self.settings.send_replace(next);
         Ok(())
-    }
-
-    pub(crate) fn deck_rev(&self) -> u64 {
-        self.deck_rev.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn deck_saved(&self) {
-        self.deck_rev.fetch_add(1, Ordering::Relaxed);
     }
 
     // ---- Phones getting in ----
@@ -879,6 +880,19 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_that_joins_long_after_the_stream_stays_in() {
+        let stream_ended = 1_000;
+        let joined = stream_ended + 5 * NO_STREAM_MS;
+        assert_eq!(pass_ends_ms(joined, stream_ended), joined + NO_STREAM_MS);
+        assert_eq!(pass_ends_ms(joined, 0), joined + NO_STREAM_MS);
+        assert_eq!(
+            pass_ends_ms(500, stream_ended),
+            stream_ended + GRACE_MS,
+            "one from the stream ends with it"
+        );
+    }
+
+    #[test]
     fn either_code_lets_a_phone_in_and_both_change_together() {
         let mut codes = JoinCodes::default();
         assert!(!codes.matches(""), "no codes before the deck is on");
@@ -971,5 +985,192 @@ mod tests {
         codes.clear();
         assert!(!codes.matches(&short));
         assert_eq!(codes.missed(&short, 0), None, "nothing to count once off");
+    }
+
+    /// A deck switched on, with its settings in a folder of its own.
+    struct Deck {
+        phone: Phone,
+        dir: crate::test_support::TestDir,
+    }
+
+    impl Deck {
+        fn new(password: &str) -> Self {
+            let dir = crate::test_support::TestDir::new("ic-phone-join");
+            let ring = crate::buffer::DiskRing::create(&dir.join("ring.buf"), 1 << 20).unwrap();
+            let mut settings = Settings::defaults();
+            if !password.is_empty() {
+                settings.dashboard_password_hash = crate::crypto::hash_password(password);
+            }
+            let wait = Duration::from_secs(60);
+            let phone = Phone {
+                state: Mutex::new(State::default()),
+                ctrl: Arc::new(Controller::new(Arc::new(ring), 0)),
+                settings: Arc::new(watch::channel(settings).0),
+                cfg_path: dir.join("instantclone.cfg"),
+                joins: RateLimiter::new(5, wait, wait, wait),
+                cookie: "test".to_string(),
+                wake: Notify::new(),
+            };
+            phone.switch(true);
+            Deck { phone, dir }
+        }
+
+        fn codes(&self) -> (String, String) {
+            let state = self.phone.state.lock();
+            (state.codes.long.clone(), state.codes.short.clone())
+        }
+
+        async fn join(&self, code: &str, password: &str) -> Result<String, Refused> {
+            self.join_as(code, password, false).await
+        }
+
+        async fn join_as(&self, code: &str, pw: &str, remember: bool) -> Result<String, Refused> {
+            let join = Join {
+                code,
+                password: pw,
+                remember,
+                user_agent: "Mozilla/5.0 (Linux; Android 14) Chrome/120.0",
+                peer_ip: "192.0.2.7",
+            };
+            self.phone.join(join).await
+        }
+
+        /// The same deck after InstantClone restarts: only what was saved.
+        fn restarted(self) -> Self {
+            let saved = Settings::load(&self.phone.cfg_path).expect("saved settings");
+            let again = Deck::new("");
+            again.phone.settings.send_replace(saved);
+            drop(self.dir);
+            again
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_current_code_lets_a_phone_in_and_only_once() {
+        let deck = Deck::new("");
+        let (long, short) = deck.codes();
+        let wrong = if short == "000000" {
+            "111111"
+        } else {
+            "000000"
+        };
+
+        assert!(matches!(deck.join(wrong, "").await, Err(Refused::Why(_))));
+        assert!(matches!(deck.join("", "").await, Err(Refused::Why(_))));
+        let pass = deck.join(&short, "").await.expect("the code on the PC");
+
+        assert!(deck.phone.session_for(&pass).is_some());
+        assert_eq!(
+            deck.phone.session_for(&"0".repeat(64)),
+            None,
+            "a made-up pass"
+        );
+        for used in [&long, &short] {
+            assert!(
+                matches!(deck.join(used, "").await, Err(Refused::Why(_))),
+                "both codes are used up by one phone"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_password_is_asked_for_checked_and_never_skipped() {
+        let deck = Deck::new("open sesame");
+        let (long, _) = deck.codes();
+
+        assert_eq!(deck.join(&long, "").await, Err(Refused::NeedPassword));
+        assert_eq!(deck.join(&long, "guess").await, Err(Refused::WrongPassword));
+        assert!(deck.phone.state.lock().sessions.is_empty());
+
+        let pass = deck
+            .join(&long, "open sesame")
+            .await
+            .expect("the right one");
+        assert!(deck.phone.session_for(&pass).is_some());
+    }
+
+    #[tokio::test]
+    async fn guessing_the_password_locks_that_phone_out() {
+        let deck = Deck::new("open sesame");
+        let (long, _) = deck.codes();
+        for _ in 0..5 {
+            assert_eq!(deck.join(&long, "guess").await, Err(Refused::WrongPassword));
+        }
+        assert!(
+            matches!(deck.join(&long, "open sesame").await, Err(Refused::Why(_))),
+            "even the right password waits now"
+        );
+    }
+
+    #[tokio::test]
+    async fn switching_the_deck_off_ends_every_pass_and_code() {
+        let deck = Deck::new("");
+        let pass = deck.join(&deck.codes().0, "").await.unwrap();
+        let (long, _) = deck.codes();
+
+        deck.phone.switch(false);
+
+        assert_eq!(deck.phone.session_for(&pass), None);
+        assert!(matches!(deck.join(&long, "").await, Err(Refused::Why(_))));
+        deck.phone.switch(true);
+        assert_eq!(
+            deck.phone.session_for(&pass),
+            None,
+            "not back with the deck"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_remembered_phone_survives_a_restart_until_it_is_forgotten() {
+        let deck = Deck::new("open sesame");
+        let mut passes = Vec::new();
+        for _ in 0..2 {
+            let code = deck.codes().0;
+            passes.push(deck.join_as(&code, "open sesame", true).await.unwrap());
+        }
+        let deck = deck.restarted();
+        let first = deck.phone.session_for(&passes[0]).expect("remembered");
+        let second = deck.phone.session_for(&passes[1]).expect("remembered");
+
+        deck.phone.forget(&first).unwrap();
+
+        let ids = |s: &Settings| -> Vec<String> {
+            s.phone_devices.iter().map(|d| d.id.clone()).collect()
+        };
+        assert_eq!(
+            ids(&deck.phone.settings.borrow()),
+            std::slice::from_ref(&second)
+        );
+        assert!(deck.phone.settings.borrow().phone_stay_on);
+        deck.phone.forget(&second).unwrap();
+        assert!(!deck.phone.settings.borrow().phone_stay_on, "nobody left");
+        let deck = deck.restarted();
+        assert_eq!(deck.phone.session_for(&passes[0]), None);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_remembered_without_a_password() {
+        let deck = Deck::new("");
+        let code = deck.codes().0;
+        deck.join_as(&code, "", true).await.unwrap();
+        assert!(deck.phone.settings.borrow().phone_devices.is_empty());
+    }
+
+    #[test]
+    fn the_codes_are_only_shown_while_the_deck_can_be_reached() {
+        let deck = Deck::new("");
+        let shown = || {
+            let status = deck.phone.status_json();
+            let text = |key| status.str_or(key, "").to_string();
+            (text("url"), text("short"))
+        };
+        assert_eq!(shown(), Default::default(), "not listening yet");
+
+        deck.phone.state.lock().listening = Some("192.0.2.1:7801".parse().unwrap());
+        let (long, short) = deck.codes();
+        assert_eq!(shown(), (format!("http://192.0.2.1:7801/#k={long}"), short));
+
+        deck.phone.switch(false);
+        assert_eq!(shown(), Default::default(), "switched off");
     }
 }

@@ -1,0 +1,20 @@
+  <!-- Help & logs: report a problem, and the trace log. The guides are under
+       the header's "?", the live log is its own tab. -->
+  <div class="sub-pane" data-subpane="help" hidden>
+    <div class="set-list">
+      <div class="set-row help-report" data-find="help support bug report issue problem broken error crash fail failed diagnostics ayuda problema fallo crasheo informe">
+        <div class="set-t"><b>Something isn't working</b><span>Copy the diagnostics, then paste them in your report. Stream keys and other secrets are taken out.</span></div>
+        <div class="help-acts">
+          <button class="ic-btn ic-btn-primary" onclick="copyDiagnostics(this)">Copy diagnostics</button>
+          <a class="ic-btn ic-btn-ghost" href="https://github.com/Soulhackzlol/InstantClone/issues/new/choose" target="_blank" rel="noreferrer">Report an issue</a>
+        </div>
+      </div>
+      <div class="set-row" data-find="trace log logs debug diagnostics wire support">
+        <label class="set-t" for="s-trace"><b>Trace log</b><span>A detailed file of everything sent out while you stream. Only needed when someone helping you asks for it.</span></label>
+        <div class="help-acts">
+          <button class="ic-btn ic-btn-ghost reveal-btn" onclick="reveal('trace')">Show the file in Explorer</button>
+          <input id="s-trace" type="checkbox">
+        </div>
+      </div>
+    </div>
+  </div>

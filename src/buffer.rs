@@ -14,7 +14,7 @@
 use crate::sync::Mutex;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Result, Seek, SeekFrom, Write};
+use std::io::Result;
 use std::path::Path;
 use tokio::sync::Notify;
 
@@ -35,7 +35,9 @@ pub struct TagMeta {
 }
 
 pub struct DiskRing {
-    file: Mutex<File>,
+    /// Read and written at given offsets, never through its cursor, and only
+    /// while `inner` is locked.
+    file: File,
     /// The path and size this ring was created with. Settings can name a
     /// different buffer, which only takes effect after a restart; the
     /// dashboard compares the two to say so.
@@ -118,7 +120,7 @@ impl DiskRing {
         // another handle is still open. Retry a handful of times
         // with backoff so a 100 ms AV scan doesn't permanently
         // block the user's cold start.
-        let mut file = open_with_retry(path)?;
+        let file = open_with_retry(path)?;
         // Ours alone for as long as we run. A second InstantClone pointed at
         // the same file (two setups sharing one absolute buffer_path) would
         // otherwise resize it under the first one's live delay, write over
@@ -144,13 +146,8 @@ impl DiskRing {
             }
         }
         set_len_with_retry(&file, capacity)?;
-        // Seek back to 0 so the first append writes at the start.
-        // open_with_retry positions the cursor at end-of-file when
-        // the file existed before.
-        file.seek(SeekFrom::Start(0))?;
-        let file = file; // freeze rebinding
         Ok(Self {
-            file: Mutex::new(file),
+            file,
             path: path.to_path_buf(),
             capacity,
             inner: Mutex::new(RingInner {
@@ -246,21 +243,14 @@ impl DiskRing {
             }
         }
 
-        // Perform the disk write. We hold the file lock only for the duration
-        // of the syscalls; the index lock is held for the whole append so the
-        // index and write cursor advance atomically together.
-        {
-            let mut file = self.file.lock();
-            if !wraps {
-                file.seek(SeekFrom::Start(offset))?;
-                file.write_all(payload)?;
-            } else {
-                let first = (self.capacity - offset) as usize;
-                file.seek(SeekFrom::Start(offset))?;
-                file.write_all(&payload[..first])?;
-                file.seek(SeekFrom::Start(0))?;
-                file.write_all(&payload[first..])?;
-            }
+        // The index lock is held for the whole append, so the bytes, the
+        // index and the write cursor advance together.
+        if wraps {
+            let (tail, head) = payload.split_at((self.capacity - offset) as usize);
+            write_all_at(&self.file, tail, offset)?;
+            write_all_at(&self.file, head, 0)?;
+        } else {
+            write_all_at(&self.file, payload, offset)?;
         }
 
         let seq = inner.next_seq;
@@ -297,9 +287,8 @@ impl DiskRing {
     /// design.
     ///
     /// Atomicity: holds the index lock for the full read, so a concurrent
-    /// `append` (which takes the index lock first, then the file lock)
-    /// cannot overwrite the bytes mid-read. Lock order matches `append`'s,
-    /// so deadlock is impossible.
+    /// `append` (which holds it for its write) cannot overwrite the bytes
+    /// mid-read.
     pub fn try_read_seq(&self, seq: u64, buf: &mut Vec<u8>) -> Result<Option<()>> {
         let inner = self.inner.lock();
         let front = match inner.index.front() {
@@ -315,19 +304,15 @@ impl DiskRing {
             None => return Ok(None),
         };
 
-        buf.clear();
+        // Not cleared first: only a longer tag than the last needs zeroing.
         buf.resize(meta.len as usize, 0);
         let end = meta.offset + meta.len as u64;
-        let mut file = self.file.lock();
         if end <= self.capacity {
-            file.seek(SeekFrom::Start(meta.offset))?;
-            file.read_exact(buf)?;
+            read_exact_at(&self.file, buf, meta.offset)?;
         } else {
-            let first = (self.capacity - meta.offset) as usize;
-            file.seek(SeekFrom::Start(meta.offset))?;
-            file.read_exact(&mut buf[..first])?;
-            file.seek(SeekFrom::Start(0))?;
-            file.read_exact(&mut buf[first..])?;
+            let (tail, head) = buf.split_at_mut((self.capacity - meta.offset) as usize);
+            read_exact_at(&self.file, tail, meta.offset)?;
+            read_exact_at(&self.file, head, 0)?;
         }
         Ok(Some(()))
     }
@@ -607,6 +592,48 @@ fn is_transient_lock(e: &std::io::Error) -> bool {
             e.kind(),
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
         )
+}
+
+/// Fill `buf` from `offset`: one system call, where a seek and a read are two.
+#[cfg(unix)]
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
+}
+
+/// Write all of `bytes` at `offset`, the same way.
+#[cfg(unix)]
+fn write_all_at(file: &File, bytes: &[u8], offset: u64) -> Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(file, bytes, offset)
+}
+
+/// Fill `buf` from `offset`: one system call, where a seek and a read are two.
+#[cfg(windows)]
+fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> Result<()> {
+    while !buf.is_empty() {
+        match std::os::windows::fs::FileExt::seek_read(file, buf, offset)? {
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            read => {
+                buf = &mut buf[read..];
+                offset += read as u64;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Write all of `bytes` at `offset`, the same way.
+#[cfg(windows)]
+fn write_all_at(file: &File, mut bytes: &[u8], mut offset: u64) -> Result<()> {
+    while !bytes.is_empty() {
+        match std::os::windows::fs::FileExt::seek_write(file, bytes, offset)? {
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            written => {
+                bytes = &bytes[written..];
+                offset += written as u64;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Does the write spanning `[w_off, w_off+w_len)` (mod cap) cover any byte

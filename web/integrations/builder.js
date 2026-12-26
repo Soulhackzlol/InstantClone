@@ -144,9 +144,9 @@ async function loadHolders(change){
 // Selection and insertion points are paths like [2,'then',0].
 const PALETTE = [
   ['Send', [['discord', 'Discord'], ['chat', 'Twitch chat'], ['phone', 'Push alert'], ['http', 'Web request']]],
-  ['Flow', [['if', 'If / otherwise'], ['wait', 'Wait'], ['wait_delay', 'Wait for the delay'], ['wait_chat', 'Wait for chat'], ['call', 'Run a block'], ['stop', 'Stop']]],
+  ['Flow', [['if', 'If / otherwise'], ['wait', 'Wait'], ['wait_delay', 'Wait for the delay'], ['wait_chat', 'Wait for chat'], ['vote', 'Chat vote'], ['call', 'Run a block'], ['stop', 'Stop']]],
   ['Viewers', [['viewer', 'Viewer value'], ['math', 'Maths']]],
-  ['Stream', [['overlay', 'Show on stream'], ['dock', 'Dock event'], ['deck_key', 'Deck key'], ['reward', 'Channel points reward'], ['channel', 'Stream title and category'], ['goal', 'Goal or timer'], ['delay_action', 'Delay action'], ['obs', 'OBS'], ['marker', 'VOD marker'], ['clip', 'Clip'], ['timeline', 'Timeline']]],
+  ['Stream', [['overlay', 'Show on stream'], ['chat_look', 'Chat overlay'], ['dock', 'Dock event'], ['pin', 'Pin'], ['deck_key', 'Deck key'], ['reward', 'Channel points reward'], ['channel', 'Stream title and category'], ['goal', 'Goal or timer'], ['delay_action', 'Delay action'], ['obs', 'OBS'], ['marker', 'VOD marker'], ['clip', 'Clip'], ['timeline', 'Timeline']]],
   ['Home', [['light', 'Smart light']]],
   ['Anything', [['edit_text', 'Edit text'], ['set_var', 'Remember a value'], ['counter', 'Counter'], ['program', 'Run a program'], ['file', 'Write a file']]],
 ];
@@ -156,7 +156,7 @@ function triggerKind(t){
 }
 // What can start an integration, shown as tiles so every kind is in sight.
 const TRIGGERS = [
-  {id:'event', icon:'bolt', label:'Something happens', hint:'OBS crashes, a platform drops, a raid comes in, recording stops…',
+  {id:'event', icon:'bolt', label:'Something happens', hint:'OBS crashes, a raid, channel points, a new sub, recording stops…',
     eg:'OBS crashes: tell the mods on Discord'},
   {id:'chat_command', icon:'hash', label:'A chat command', hint:'!rank, !delay, anything', chat:true,
     eg:'!rank answers with your rank'},
@@ -165,7 +165,7 @@ const TRIGGERS = [
   {id:'chat_activity', icon:'flame', label:'Chat gets busy', hint:'Rules you stack: speed, people, words', chat:true,
     eg:'Chat goes 3× faster: clip it'},
   {id:'timer', icon:'clock', label:'On a timer', hint:'Every few minutes', eg:'Every 15 min: remind chat to follow'},
-  {id:'shortcut', icon:'keyboard', label:'A button', hint:'Hotkey, MIDI pad or Stream Deck, even in game',
+  {id:'shortcut', icon:'keyboard', label:'A button', hint:'Phone deck, Stream Deck, hotkey or MIDI pad',
     eg:'Ctrl+Alt+C clips and posts the link'},
   {id:'scene', icon:'layers', label:'An OBS scene', hint:'When OBS switches scene', eg:'The game scene turns the delay on'},
   {id:'webhook', icon:'link', label:'A web call', hint:'Scripts and apps that send data', eg:'n8n sends a message to post'},
@@ -174,7 +174,7 @@ const TRIGGERS = [
 ];
 // Why a trigger tile can't be picked right now, or ''.
 function triggerBlocked(k){
-  return k.chat && !S.data.twitch.main.login ? 'Needs Twitch connected' : '';
+  return k.chat && !Chats.setUp().length ? 'Needs a chat connected' : '';
 }
 // How each event looks when picking one.
 const EVENT_INFO = {
@@ -186,7 +186,7 @@ const EVENT_INFO = {
   hold_expired:{icon:'clock', desc:'OBS didn\'t come back in time.'},
   hold_ended:{icon:'cut', desc:'You end the reconnect screen yourself.'},
   destination_live:{icon:'megaphone', desc:'YouTube, Kick or another platform starts showing your stream.'},
-  destination_dropped:{icon:'warn', desc:'A platform loses your stream, even for a moment.'},
+  destination_dropped:{icon:'warn', desc:'A platform loses your stream, even for a moment, or can\'t be reached when you start.'},
   all_destinations_down:{icon:'signal', desc:'No platform is live any more.'},
   delay_on:{icon:'clock', desc:'The delay starts.'},
   delay_off:{icon:'clock', desc:'The delay stops: viewers see you live.'},
@@ -206,6 +206,7 @@ const EVENT_INFO = {
   obs_recording_stopped:{icon:'rec', desc:'Recording stops, with where OBS saved the file.'},
   obs_replay_saved:{icon:'film', desc:'The replay buffer saves a clip, with where the file is.'},
   obs_mute_changed:{icon:'mic', desc:'A mic or any audio source is muted or unmuted.'},
+  pin_ended:{icon:'pin', desc:'A pin counted down to zero. Marking it done early isn\'t one.'},
   twitch_follow:{icon:'heart', desc:'Someone new follows your channel.'},
   twitch_sub:{icon:'star', desc:'A new sub, bought or gifted (gift: yes or no).'},
   twitch_resub:{icon:'star', desc:'A sub shares their resub, with their months and message.'},
@@ -213,10 +214,21 @@ const EVENT_INFO = {
   twitch_cheer:{icon:'gem', desc:'Bits in chat, with the message.'},
   twitch_raid:{icon:'users', desc:'Another channel raids you, with its viewers.'},
   twitch_redeem:{icon:'bolt', desc:'A viewer redeems a channel points reward: any, or the ones you pick.'},
+  chats_sub:{icon:'star', desc:'A Kick sub, a YouTube member or a TikTok sub, with their months.'},
+  chats_gift:{icon:'gift', desc:'Gifted subs on Kick or YouTube, or a gift on TikTok.'},
+  chats_paid:{icon:'gem', desc:'A Super Chat or Super Sticker on YouTube, with the amount and the message.'},
+  chats_host:{icon:'users', desc:'Another Kick channel sends you its viewers.'},
+  chats_reward:{icon:'bolt', desc:'A viewer redeems one of your Kick channel rewards.'},
+  chats_follow:{icon:'heart', desc:'Someone new follows you while you are live on TikTok.'},
   twitch_ad:{icon:'tv', desc:'An ad break starts, run by you or by Twitch.'},
 };
 // Whether an event comes from Twitch's event feed (follows, subs, raids...).
 const isTwitchEvent = id => (eventOf(id) || {}).group === 'Twitch';
+// The platforms each event of the other chats comes from. It is read from
+// their chat, so one of them has to be set up.
+const CHATS_EVENT_FROM = {chats_sub:['kick', 'youtube', 'tiktok'], chats_gift:['kick', 'youtube', 'tiktok'], chats_paid:['youtube'],
+  chats_host:['kick'], chats_reward:['kick'], chats_follow:['tiktok']};
+const chatsMissing = id => !Chats.setUp().some(p => CHATS_EVENT_FROM[id].includes(p));
 // The state of the trigger's Twitch event: what to show and do about it.
 function twitchEventStatusHtml(t){
   if (t.type !== 'event' || !isTwitchEvent(t.event)) return '';
@@ -277,6 +289,9 @@ function nestLevels(s){
 // Whether a step opening `levels` levels fits in the list at `listPath`.
 const nestFits = (listPath, levels) => branchDepth(listPath) + levels <= MAX_NEST - 1;
 
+// Until it is given a name, one made from scratch takes its trigger's when saved.
+const NEW_NAME = 'My integration';
+
 const Builder = {
   d:null, h:0, sel:'trigger', target:[], after:null, run:null, dirty:false, back:null,
   testValues:{}, testDry:true, testOpen:false,
@@ -288,7 +303,7 @@ const Builder = {
     this.back = opts.back !== undefined ? opts.back
       : Modal.kind === 'catalog' ? {title:'Back to the catalog', go:() => Catalog.reopen()} : null;
     TRIES.clear();
-    this.d = i ? withHandler(clone(i)) : {id:'', name:'My integration', enabled:true, preset:'', cooldown_ms:0,
+    this.d = i ? withHandler(clone(i)) : {id:'', name:tr(NEW_NAME), enabled:true, preset:'', cooldown_ms:0,
       handlers:[{enabled:true, trigger:{type:'event', event:'hold_opened', filters:{}}, steps:[]}]};
     // A trigger nobody picked yet: the canvas asks how it starts instead of
     // quietly assuming "OBS crashes".
@@ -342,7 +357,7 @@ const Builder = {
       + (d.handlers.length > 1 ? ` in this trigger, ${d.handlers.length} triggers` : '');
     const selected = Array.isArray(this.sel) ? this.stepAt(this.sel) : null;
     Modal.body(`${modalHead('steps', 'var(--accent)', titleInput(d.name), hint,
-      `<button class="ic-btn ig-head-btn" data-act="b-test">${svg('play', ' class="ig-btn-ic"')}Send a test</button>${enableSwitch('enabled', d.enabled)}`)}
+      `<button class="ic-btn ig-head-btn" data-act="b-test">${svg('play', ' class="ig-btn-ic"')}Send a test</button>${enableSwitch('enabled', d.enabled, draftLabel(d))}`)}
       <div class="ig-bld${this.choosing ? ' picking' : ''}">
         <aside class="ig-palette" aria-label="Blocks">
           ${PALETTE.map(([group, items]) => `<div class="ic-label">${group}</div>${items.map(([k, label]) =>
@@ -377,7 +392,12 @@ const Builder = {
   // Each trigger's tab label. Two alike get a number, so no two tabs read
   // the same and the one being edited is never in doubt.
   triggerTabs(){
-    const labels = this.d.handlers.map(x => this.unpicked.has(x) ? 'New trigger' : 'When ' + lowerFirst(triggerLabel(x.trigger)));
+    const labels = this.d.handlers.map(x => {
+      if (this.unpicked.has(x)) return 'New trigger';
+      if (x.trigger.type !== 'shortcut') return 'When ' + lowerFirst(triggerLabel(x.trigger));
+      const button = shortcutLabel(x.trigger);
+      return button ? `When you press ${button}` : 'When you press a button';
+    });
     return labels.map((l, i) => labels.filter(x => x === l).length > 1
       ? `${l} · ${labels.slice(0, i + 1).filter(x => x === l).length}` : l);
   },
@@ -631,16 +651,24 @@ const Builder = {
         + field('group', "Group, for the dock's filter", {ph:'Bits'})
         + field('replay', 'Replay', {select:[['', 'Plays the alert this run showed before it'], ['no', 'None']]})
         + note("Shows in every OBS dock with the Events widget on, newest first. It lasts until InstantClone restarts.");
+      case 'pin': {
+        const action = s.params.action || '';
+        return field('action', 'Do', {select:Object.entries(PIN_ACTIONS)})
+          + (action === 'clear' ? '' : field('text', action ? 'The one that says' : 'What to keep in mind', {ph:action ? 'No scope' : '{reward}: {input}'}))
+          + (action ? '' : field('for', 'For how long (blank: until you mark it done)', {mono:true, ph:'3m, 90, 1:30 or {arg1}'})
+            + field('stream', 'Your viewers', {select:[['', 'See it too, with a Pins layer in your overlay'], ['no', 'Never see it']]})
+            + note('Stays big on your OBS dock and phone deck, counting down. The same words again while it is up add their time. <b>A pin\'s time is up</b> can start another integration. A test keeps it up for 10 seconds, never on stream.'));
+      }
       case 'deck_key': {
         const action = s.params.action || 'flash';
         // Only a button trigger puts this integration on a key.
         const onAKey = this.d.handlers.some(h => h.trigger && h.trigger.type === 'shortcut');
-        return (onAKey ? '' : warnHtml('No key runs this integration yet: a key needs it to start with <b>A button</b>. Add that trigger, then put it on a key.'))
+        return (onAKey ? '' : warnHtml('No key runs this integration yet. Add <b>A button</b> with Another trigger, above the steps, and pick your deck there.'))
           + field('action', 'The key', {select:Object.entries(DECK_KEY_ACTIONS)})
           + (action === 'label' ? field('text', 'Says', {ph:'{count} deaths'}) : '')
           + (action === 'flash' || action === 'light' ? field('color', 'Color', {select:[['', 'Its own color']].concat(Object.entries(DECK_KEY_COLORS))}) : '')
           + (action === 'light' || action === 'label' ? field('seconds', 'For how many seconds (blank: until a step changes it)', {mono:true, ph:'30'}) : '')
-          + note('Changes the keys that run this integration, on your phone deck and your Stream Deck. To add one on the phone, press Edit, then Add, then Integrations. On a Stream Deck, drag InstantClone\'s Integration onto a key and pick this.');
+          + note('Changes the keys that run this integration, on your phone deck and your Stream Deck. Its <b>A button</b> trigger puts one on the phone. On a Stream Deck, drag InstantClone\'s Integration onto a key and pick this.');
       }
       case 'timeline': return field('text', 'Line', {area:true, ph:'⭐ Highlight · [clip]({clip.url})'})
         + field('kind', 'It is', {select:Object.entries(TIMELINE_KINDS)})
@@ -692,6 +720,21 @@ const Builder = {
           + field('save_as', 'Save the answer as', {mono:true, fixed:true, ph:'reply'})
           + note(`${MONO}{${n}.ok}</span> is yes when someone answered in time, no otherwise. Then ${MONO}{${n}.user}</span>, ${MONO}{${n}.user_login}</span>, ${MONO}{${n}.message}</span> and ${MONO}{${n}.arg1}</span> (its second word) say who and what.`);
       }
+      case 'vote': {
+        const n = esc((s.params.save_as || '').trim() || 'vote');
+        return field('question', 'Question (can be empty)', {ph:'Who do I play next?'})
+          + field('answers', 'Answers, 2 to 6, with commas between', {ph:'Jett, Reyna, Sova'})
+          + field('seconds', 'Chat votes for (seconds, 600 at most)', {mono:true, ph:'30'})
+          + field('say', 'Say in chat when it opens (can be empty)', {ph:'Vote by typing its number: {answers}'})
+          + field('save_as', 'Save the result as', {mono:true, fixed:true, ph:'vote'})
+          + note(`Viewers type a number or the answer itself, one vote each. Your delay is waited out too, so they all have the same time. The next steps can use ${MONO}{${n}.winner}</span>, ${MONO}{${n}.votes}</span>, ${MONO}{${n}.total}</span>, ${MONO}{${n}.percent}</span> and ${MONO}{${n}.tie}</span>; ${MONO}{${n}.ok}</span> is no when nobody voted or it couldn't open, and ${MONO}{${n}.why}</span> says why it couldn't.`)
+          + note('Your chat overlay shows it while it runs. How it looks is in <a href="#" data-act="cl-open">Overlay › Chat</a>.');
+      }
+      case 'chat_look': return `<div class="dcard-screen ig-insp-pv">${previewHtml(s, this.handler(), true)}</div>`
+        + `<div class="dff"><label>Does</label><select class="ic-input" data-bind="cl" data-name="action">${Object.entries(CHAT_LOOK_DOES).map(([id, label]) => `<option value="${id}"${id === (s.params.action || 'look') ? ' selected' : ''}>${label}</option>`).join('')}</select></div>`
+        + chatLookFieldsHtml(s, this.handler())
+        + (s.params.action === 'viewer' ? field('words', 'Their words', {mono:true, ph:'{args}'}) : '')
+        + note('How your chat looks is made in <a href="#" data-act="cl-open">Overlay › Chat</a>, where you can also try this on the sample chat. Tests never touch your stream.');
       case 'reward': {
         const made = (Rewards.list || []).map(r => r.title);
         // A reward typed before the list was read, or made elsewhere since, still shows.
@@ -948,7 +991,7 @@ const Builder = {
       ? `<div class="ig-trig-manage">${enableSwitch('h-enabled', h.enabled, h.enabled ? 'This trigger is on' : 'This trigger is off')}
          <button class="ic-btn ic-btn-ghost ig-small ig-trig-del" data-act="b-del-handler" aria-label="Remove this trigger">${svg('x')}Remove</button></div>` : '';
     return `<div class="ig-insp-title" style="--c:#5ac8fa"><span class="ig-insp-ic">${svg(triggerKind(t).icon)}</span><span><small>WHEN</small><b>${esc(triggerLabel(t))}</b></span></div>
-      ${manage}${typeSel}${body}
+      ${manage}${typeSel}${t.type === 'event' && isTwitchEvent(t.event) ? '' : connectFirstHtml(this.d)}${body}
       <div class="ig-insp-group"><div class="ic-label">Every trigger here</div>
         <div class="dff"><label>Repeat at most once every</label>${durInput('b-cooldown-dur', this.d.cooldown_ms || 0, 's')}</div>
         <div class="muted">0s: no limit. Each trigger counts its own time. A button pressed too soon shows as skipped in Recent activity.</div>
@@ -983,8 +1026,7 @@ const Builder = {
     else if (b === 't-live') t.only_live = el.checked;
     else if (b === 't-param'){ if (!paramInput(t, el)) return; }
     else if (rulesInput(t, el, 't-') || sceneInput(t, el, 't-') || onlyLiveInput(t, el, 't-') || onlyLiveInput(t, el, '')){ /* changed below */ }
-    // An alert's volume slider and any-colour swatch.
-    else if ((b === 'volume' || b === 'color') && Array.isArray(this.sel)) this.stepAt(this.sel).params[b] = el.value.trim();
+    else if (Array.isArray(this.sel) && alertInput(this.stepAt(this.sel), el)){ /* changed below */ }
     else if (b === 'p'){
       const s = this.stepAt(this.sel);
       s.params[el.dataset.name] = el.value;
@@ -992,6 +1034,7 @@ const Builder = {
       // A goal and a timer don't share names or what can be done to them.
       if (s.type === 'goal' && el.dataset.name === 'what') Object.assign(s.params, {id:'', action:'add', amount:el.value === 'timer' ? '60' : '1'});
     }
+    else if (chatLookInput(Array.isArray(this.sel) ? this.stepAt(this.sel) : null, el, h)){ /* changed below */ }
     else if (b === 'p-dur'){ const ms = durationOf(0, 3600000); if (ms == null) return; this.stepAt(this.sel).params[el.dataset.name] = String(ms); }
     else if (b === 'bf-name' || b === 'bf-value'){
       const s = this.stepAt(this.sel);
@@ -1032,6 +1075,7 @@ const Builder = {
     const selected = () => Array.isArray(this.sel) ? this.stepAt(this.sel) : null;
     const alert = selected();
     if (alert && alert.type === 'overlay' && alertAct(a, el, alert, this.handler(), this)) return true;
+    if (chatLookAct(alert, a, el, this)) return true;
     switch (a){
       case 'b-color': { const s = selected(); if (s) s.params.color = el.dataset.v; this.changed(); return true; }
       case 'b-obs-pick': {
@@ -1287,7 +1331,11 @@ const Builder = {
       }
       case 'b-new-token': this.handler().trigger.token = randomToken(); this.changed(); return true;
       case 'b-name-answer': { const s = selected(); if (s) nameAnswer(this.handler(), s); this.changed(); return true; }
-      case 'b-test': this.leaveChooser(); this.testOpen = true; this.render(); this.reveal('.ig-run-box'); focusAct('test-run'); return true;
+      case 'b-test':
+        this.leaveChooser();
+        // Nothing to test yet: say what is missing, as Save does.
+        if (!this.askToPick()) return true;
+        this.testOpen = true; this.render(); this.reveal('.ig-run-box'); focusAct('test-run'); return true;
       case 'test-run': if (this.askToPick()) busy(el, () => this.test()); return true;
       case 'test-mode': this.testDry = el.dataset.v === 'dry'; this.render(); return true;
       case 'b-try':
@@ -1304,7 +1352,7 @@ const Builder = {
         this.reveal('.ig-picked');
         return true;
       case 'b-use-reply': this.replyWithPick(); return true;
-      case 'delete': busy(el, () => remove(d.id)); return true;
+      case 'delete': askRemove(d.id, el); return true;
       // The builder stays open after saving: building is trying things.
       case 'save': {
         this.leaveChooser();
@@ -1382,8 +1430,9 @@ const Builder = {
     this.run = {running:true};
     this.render();
     this.reveal('.ig-run-box');
-    const r = await api('/integrations/test', {integration:this.d, handler:this.h, values:testValues(this), dry:this.testDry});
-    this.run = r.ok ? r : {error:r.error || 'The test failed'};
+    const dry = !!this.testDry;
+    const r = await api('/integrations/test', {integration:this.d, handler:this.h, values:testValues(this), dry});
+    this.run = r.ok ? {...r, dry} : {error:r.error || 'The test failed'};
     if (Modal.kind === 'builder') this.render();
   },
 };
@@ -1416,11 +1465,12 @@ function newStep(kind, trigger){
     wait:{ms:'10000'}, wait_delay:{}, if:{left:'', op:'is', right:''}, stop:{},
     delay_action:{action:'cut'}, marker:{description:'Highlight'}, clip:{}, program:{path:'', args:''},
     file:{path:'', text:'', mode:''}, set_var:{name:'', value:''}, counter:{name:'count', op:'', by:'1'},
-    overlay:{title:'', text:'', seconds:'6'}, dock:{text:'', group:''}, deck_key:{action:'flash', color:''}, edit_text:{input:'', op:'first_line', a:'', b:'', save_as:'text'},
+    overlay:{title:'', text:'', seconds:'6'}, dock:{text:'', group:''}, deck_key:{action:'flash', color:''}, pin:{action:'', text:'', for:'', stream:''}, edit_text:{input:'', op:'first_line', a:'', b:'', save_as:'text'},
     obs:{action:'scene', scene:'', source:'', text:'', filter:'', hotkey:''},
     light:{device:'', name:'', plug:'', action:'color', color:'red', brightness:''},
     viewer:{value:'coins', who:'', op:'', by:'10'}, math:{a:'', op:'multiply', b:'2', save_as:'result'},
-    wait_chat:{text:'', from:'', seconds:'30', save_as:'reply'}, call:{block:''}, reward:{title:'', action:'off'}, channel:{title:'', category:''},
+    wait_chat:{text:'', from:'', seconds:'30', save_as:'reply'}, vote:{question:'', answers:'', seconds:'30', save_as:'vote'}, call:{block:''}, reward:{title:'', action:'off'}, channel:{title:'', category:''},
+    chat_look:{action:'look', overlay:'', look:'Surprise me', seconds:'60'},
     goal:{what:'', id:(tracking().goals[0] || {}).id || '', action:'add', amount:'1'},
   }[kind] || {};
   return {type:kind, params:clone(p), then:[], else:[]};
@@ -1739,6 +1789,10 @@ function stepSentence(s){
   switch (s.type){
     case 'discord': return `Discord ${p.style === 'card' ? 'card ' : ''}${esc(channelName(p.connection))} ${q(p.style === 'card' ? p.title || p.text : p.text)}${p.edit === 'last' ? ' · updates the same message' : p.edit === 'close' ? ' · updates it, then starts fresh' : p.ping ? ' · @' + esc(p.ping) : ''}`;
     case 'dock': return `Dock ${p.group ? esc(p.group) + ' ' : ''}${q(p.text)}`;
+    case 'pin':
+      if (p.action === 'clear') return 'Take every pin down';
+      if (p.action === 'done') return `Take down the pin ${q(p.text || '…')}`;
+      return p.for ? `Pin ${q(p.text)} for ${highlightVars(p.for)}` : `Pin ${q(p.text)} until it is done`;
     case 'deck_key': {
       const secs = highlightVars(p.seconds || '');
       if (p.action === 'light') return p.seconds ? `Light its deck key for ${secs} s` : 'Light its deck key';
@@ -1772,6 +1826,8 @@ function stepSentence(s){
     }
     case 'math': return `${highlightVars(p.a || '0')} ${esc((MATH_OPS[p.op || ''] || '').toLowerCase())} ${highlightVars(p.b || '0')} → <span class="v">{${esc((p.save_as || '').trim() || 'result')}}</span>`;
     case 'wait_chat': return `Wait up to ${highlightVars(p.seconds || '30')} s for ${p.text ? q(p.text) : 'a message'} from ${{viewer:'the viewer', target:'who they named'}[p.from] || 'anyone'}`;
+    case 'vote': return `Ask chat ${q(p.question || p.answers || '…')} for ${highlightVars(p.seconds || '30')} s`;
+    case 'chat_look': return chatLookLabel(p);
     case 'call': return `Run the block ${esc(p.block || '…')}`;
     case 'goal': {
       const timer = p.what === 'timer', found = trackersOf(timer ? 'timer' : 'goal').find(x => x.id === p.id);

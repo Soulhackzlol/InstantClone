@@ -38,7 +38,7 @@
   document.addEventListener('keydown', e => {
     if (e.key !== ' ' || e.repeat) return;
     if (e.target.closest('input,textarea,select,button,a,[role],[tabindex],[contenteditable]')) return;
-    if (document.querySelector('.ic-modal:not([hidden]),#ov-studio:not([hidden]),#tour:not([hidden])')) return;
+    if (document.querySelector('.ic-modal:not([hidden]),.ovc-modal:not([hidden]),#ov-studio:not([hidden]),#tour:not([hidden])')) return;
     e.preventDefault();
     ctaClick({currentTarget: $('cp-cta')});
   });

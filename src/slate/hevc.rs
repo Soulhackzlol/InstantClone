@@ -352,7 +352,8 @@ pub fn encode_idr_within(frame: &YuvFrame, tolerance: u8) -> Coded {
     w.ue(PPS_ID);
     w.ue(SLICE_TYPE_I);
     write_slice_tail(&mut w);
-    let (data, shown) = PictureCoder::new(frame, None, tolerance, w).code();
+    let mut shown = frame.clone();
+    let data = PictureCoder::new(frame, (&mut shown, false), tolerance, w).code();
     Coded {
         nal: bitstream::hevc_nal_unit(bitstream::HEVC_NAL_IDR_N_LP, &data),
         shown,
@@ -364,18 +365,13 @@ pub fn encode_idr_within(frame: &YuvFrame, tolerance: u8) -> Coded {
 /// reference so the next one can skip against it.
 #[cfg(test)]
 pub fn encode_p(frame: &YuvFrame, previous: &YuvFrame, poc: u32) -> Vec<u8> {
-    encode_p_within(frame, previous, poc, 0).nal
+    encode_p_within(frame, &mut previous.clone(), poc, 0)
 }
 
 /// P picture whose every sample lands within `tolerance` of `frame`.
 /// `shown_before` is what the decoder shows for the picture before it: a
 /// block already that close to `frame` is skipped.
-pub fn encode_p_within(
-    frame: &YuvFrame,
-    shown_before: &YuvFrame,
-    poc: u32,
-    tolerance: u8,
-) -> Coded {
+pub fn encode_p_within(frame: &YuvFrame, shown: &mut YuvFrame, poc: u32, tolerance: u8) -> Vec<u8> {
     let mut w = BitWriter::new();
     w.bit(true); // first_slice_segment_in_pic_flag
     w.ue(PPS_ID);
@@ -385,11 +381,8 @@ pub fn encode_p_within(
     w.bit(false); // num_ref_idx_active_override_flag
     w.ue(FIVE_MINUS_MAX_MERGE_CANDIDATES);
     write_slice_tail(&mut w);
-    let (data, shown) = PictureCoder::new(frame, Some(shown_before), tolerance, w).code();
-    Coded {
-        nal: bitstream::hevc_nal_unit(bitstream::HEVC_NAL_TRAIL_R, &data),
-        shown,
-    }
+    let data = PictureCoder::new(frame, (shown, true), tolerance, w).code();
+    bitstream::hevc_nal_unit(bitstream::HEVC_NAL_TRAIL_R, &data)
 }
 
 /// slice_qp_delta, then byte_alignment() so slice data starts on a byte.
@@ -561,7 +554,7 @@ const QP_RANGE: i32 = 52;
 struct PictureCoder<'a> {
     source: &'a YuvFrame,
     /// The decoder's picture: the one before, until a block is coded.
-    shown: YuvFrame,
+    shown: &'a mut YuvFrame,
     is_p: bool,
     tolerance: i32,
     cabac: CabacWriter,
@@ -577,20 +570,22 @@ struct PictureCoder<'a> {
 }
 
 impl<'a> PictureCoder<'a> {
+    /// `shown` starts as the picture before, and `is_p` says whether blocks
+    /// may be taken from it (an IDR codes every block).
     fn new(
         source: &'a YuvFrame,
-        shown_before: Option<&YuvFrame>,
+        (shown, is_p): (&'a mut YuvFrame, bool),
         tolerance: u8,
         header: BitWriter,
     ) -> Self {
         let areas_wide = source.width / SPLIT_CU;
         Self {
             source,
-            shown: shown_before.unwrap_or(source).clone(),
-            is_p: shown_before.is_some(),
+            shown,
+            is_p,
             tolerance: i32::from(tolerance),
             cabac: CabacWriter::new(header),
-            contexts: Contexts::new(shown_before.is_some()),
+            contexts: Contexts::new(is_p),
             areas_wide,
             areas: vec![AreaState::default(); areas_wide * (source.height / SPLIT_CU)],
             qp: SLICE_QP,
@@ -599,7 +594,7 @@ impl<'a> PictureCoder<'a> {
         }
     }
 
-    fn code(mut self) -> (Vec<u8>, YuvFrame) {
+    fn code(mut self) -> Vec<u8> {
         let ctbs_wide = self.source.width / CTB;
         let ctb_count = ctbs_wide * (self.source.height / CTB);
         for index in 0..ctb_count {
@@ -608,7 +603,7 @@ impl<'a> PictureCoder<'a> {
                 self.cabac.terminate(false); // end_of_slice_segment_flag
             }
         }
-        (self.cabac.finish(), self.shown)
+        self.cabac.finish()
     }
 
     /// One CTU: a single 32x32 coding unit when one is good enough, else
@@ -635,7 +630,7 @@ impl<'a> PictureCoder<'a> {
             });
         // A first pass finds the finest QP any quarter needs; the quarters
         // are then coded at that one QP, from the picture as it was.
-        let before = self.read_samples(&self.shown, whole);
+        let before = self.read_samples(self.shown, whole);
         let mut finest: Option<i32> = None;
         let mut first_pass = Vec::with_capacity(quarters.len());
         for block in quarters {
@@ -679,7 +674,7 @@ impl<'a> PictureCoder<'a> {
     /// must split.
     fn decide(&mut self, block: Block, fixed_qp: Option<i32>) -> Option<Decision> {
         let source = self.read_samples(self.source, block);
-        let current = self.read_samples(&self.shown, block);
+        let current = self.read_samples(self.shown, block);
         if self.is_p && self.is_close(&source, &current) {
             return Some(Decision {
                 coding: CuCoding::Skip,
@@ -1192,7 +1187,7 @@ impl<'a> PictureCoder<'a> {
     /// The reference samples of `block` in `plane` (8.4.4.2.2), with
     /// missing ones substituted from their neighbours along the edge.
     fn references(&self, block: Block, plane: Plane) -> References {
-        let (samples, stride) = plane.of(&self.shown);
+        let (samples, stride) = plane.of(self.shown);
         let (x0, y0, size) = plane.scaled(block);
         let scale = if plane == Plane::Luma { 1 } else { 2 };
         let sample = |x: isize, y: isize| {
@@ -1495,7 +1490,8 @@ mod tests {
     #[test]
     fn most_probable_modes_follow_the_spec() {
         let frame = flat_frame(64, 64);
-        let mut coder = PictureCoder::new(&frame, None, 0, BitWriter::new());
+        let mut shown = frame.clone();
+        let mut coder = PictureCoder::new(&frame, (&mut shown, false), 0, BitWriter::new());
         let block = Block {
             x: 16,
             y: 16,

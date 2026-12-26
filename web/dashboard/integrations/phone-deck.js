@@ -111,8 +111,6 @@ const DECK_TITLES = {pd:'Phone deck', sd:'Stream Deck'};
 
 function openDecks(which){
   const dialog = $('decks-dialog');
-  // Out of the tab's panel, whose own layer would clip a dialog over the page.
-  if (dialog.parentNode !== document.body) document.body.appendChild(dialog);
   dialog.dataset.show = which;
   $('decks-title').textContent = DECK_TITLES[which];
   // Tested on an Ajazz deck only so far.
@@ -120,12 +118,12 @@ function openDecks(which){
   renderDecksFlow();
   renderLastPressed(false);
   if (which === 'sd' && lastConfig) loadDeckStatus(lastConfig);
-  dialog.hidden = false;
+  showDialog(dialog);
   document.addEventListener('keydown', decksKey);
 }
 
 function closeDecks(){
-  $('decks-dialog').hidden = true;
+  hideDialog($('decks-dialog'));
   // The code never stays shown behind a closed dialog.
   phoneDeckShowCode(false);
   document.removeEventListener('keydown', decksKey);
@@ -177,12 +175,12 @@ function renderPhoneDeckCode(s){
 function renderPhoneDeckPhones(s, phones){
   setHtml($('pd-phones'), phones.map(p => {
     const seen = p.connected ? 'Open now' : `Last seen ${pdAgo(p.seen_ms)}`;
-    const pressed = p.pressed ? ` · last key ${pdAgo(p.pressed_ms)}: <span translate="no">${escAttr(p.pressed)}</span>` : '';
+    const pressed = p.pressed ? `last key ${pdAgo(p.pressed_ms)}: <span translate="no">${escAttr(p.pressed)}</span>` : '';
     const keep = s.password
       ? `<label class="pd-keep"><input type="checkbox"${p.remembered ? ' checked' : ''} onchange="phoneDeckRemember('${escAttr(p.id)}', this)">Remember this phone</label>`
       : '';
     return `<div class="pd-phone"><span class="pd-phone-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${PD_PHONE_ICON}"/></svg></span>`
-      + `<div class="pd-phone-t"><b><i class="${p.connected ? 'open' : ''}"></i><span translate="no">${escAttr(p.name)}</span></b><small>${seen}${pressed}</small></div>`
+      + `<div class="pd-phone-t"><b><i class="${p.connected ? 'open' : ''}"></i><span translate="no">${escAttr(p.name)}</span></b><small>${[seen, pressed].filter(Boolean).join(' · ')}</small></div>`
       + `${keep}<button class="ic-btn ic-btn-ghost" type="button" onclick="phoneDeckEnd('${escAttr(p.id)}', this)">Log out</button></div>`;
   }).join(''));
 }
@@ -193,9 +191,10 @@ function renderPhoneDeckAccess(s){
   if (!port) return;
   // Never overwrite a port being typed.
   if (document.activeElement !== port) port.value = s.port;
+  syncPhoneDeckPort();
   const known = s.remembered || [];
   $('pd-known-note').textContent = !s.password
-    ? 'Set a dashboard password above to remember a phone, so it gets back in without the code.'
+    ? 'Set a dashboard password to remember a phone, so it gets back in without the code.'
     : 'These phones get back in without the code. Changing or turning off the dashboard password forgets them all.';
   setHtml($('pd-known'), known.length === 0
     ? `<div class="muted pd-known-none">${s.password ? 'None yet. Tick Remember this phone under a phone that is in.' : ''}</div>`
@@ -204,13 +203,19 @@ function renderPhoneDeckAccess(s){
       + `<button class="ic-btn ic-btn-ghost" type="button" onclick="phoneDeckForget('${escAttr(d.id)}', this)">Forget</button></div>`).join(''));
 }
 
+// Nothing to save until the number is another one.
+function syncPhoneDeckPort(){
+  const save = $('pd-port-save');
+  save.disabled = (parseInt($('pd-port').value, 10) || 0) === ((pd.status || {}).port || 0);
+}
+
 async function phoneDeckSavePort(btn){
   const port = parseInt($('pd-port').value, 10) || 0;
   btn.disabled = true;
   if (await phoneDeckPost('/phone/port', {port}, 'Could not change the phone deck port')){
     toast(`Phone deck port saved: ${port}`);
   }
-  btn.disabled = false;
+  syncPhoneDeckPort();
 }
 
 async function phoneDeckForget(id, btn){
@@ -278,11 +283,8 @@ async function phoneDeckRemember(id, box){
 // The phone's own page in a phone-sized frame. Loaded when opened and
 // emptied when closed, so its live feed only runs while it shows.
 function openDeckEditor(){
-  const dialog = $('pd-editor');
-  // Out of the tab's panel, whose own layer would clip a dialog over the page.
-  if (dialog.parentNode !== document.body) document.body.appendChild(dialog);
   $('pd-editor-frame').src = '/phone/deck';
-  dialog.hidden = false;
+  showDialog($('pd-editor'));
   document.addEventListener('keydown', deckEditorKey);
 }
 
@@ -290,8 +292,9 @@ async function closeDeckEditor(){
   const frame = $('pd-editor-frame');
   // Edits not saved with Done yet are kept, as the phone keeps them.
   try { await frame.contentWindow.saveIfEdited?.(); } catch(_){ /* the page never loaded */ }
-  $('pd-editor').hidden = true;
-  frame.src = 'about:blank';
+  hideDialog($('pd-editor'));
+  // Emptied once it has faded out, unless it was opened again meanwhile.
+  setTimeout(() => { if ($('pd-editor').hidden) frame.src = 'about:blank'; }, 250);
   document.removeEventListener('keydown', deckEditorKey);
 }
 

@@ -25,10 +25,11 @@ use crate::controller::{Controller, DestinationState};
 use crate::crash_protection::{CrashProtection, SlateTheme};
 use crate::h264::{AudioEgress, VideoEgress};
 use crate::rtmp::client::EgressSink;
-use crate::slate::{Interval, SlateCodec, SlateLoop, StreamShape};
+use crate::slate::{Interval, ShelvedLoop, SlateCodec, SlateLoop, StreamShape};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -49,9 +50,9 @@ const HELD_FRAME_EVERY: u64 = SLATE_FPS as u64;
 /// it, or a delay raised meanwhile) and rejoin where the video is.
 const REBUILD_GRACE: Duration = Duration::from_secs(5);
 
-/// How long a delay transition's screen stays up: long enough to read "Going back 30 s", short enough not to keep viewers
-/// from the stream. Its loops are only this long
-/// (`SlateCache::for_transitions`).
+/// How long a delay transition's screen stays up: long enough to
+/// read "Going back in time", short enough not to keep viewers from the
+/// stream. Its loops are only this long (`SlateCache::for_transitions`).
 const MOMENT_FRAMES: u64 = SLATE_FPS as u64;
 /// The longest a delay transition waits for its screen before going
 /// without it: a pause this short hides in a player's buffer, and a flat
@@ -116,6 +117,17 @@ pub enum HoldReason {
     /// OBS stopped the stream on purpose, and crash protection holds every
     /// disconnect.
     Stopped,
+}
+
+impl HoldReason {
+    /// The name pages and logs know it by.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Crash => "crash",
+            Self::Freeze => "freeze",
+            Self::Stopped => "stopped",
+        }
+    }
 }
 
 /// Where the hold stands, as the pumps see it.
@@ -593,8 +605,6 @@ pub async fn play(
 pub struct TransitionStart {
     /// The last output timestamp the destination sent.
     pub after_ts: u32,
-    /// A delay was on before this change, so going up raises it.
-    pub was_on: bool,
     pub kind: TransitionKind,
 }
 
@@ -606,18 +616,11 @@ pub async fn play_transition(
     sink: &mut EgressSink,
     start: TransitionStart,
 ) -> io::Result<TransitionOutcome> {
-    let TransitionStart {
-        after_ts,
-        was_on,
-        kind,
-    } = start;
+    let TransitionStart { after_ts, kind } = start;
     // The words name the delay being turned on (or down to): the target now.
     let delay_ms = ctrl.target_delay_ms();
     let (settings, what) = match kind {
-        TransitionKind::JumpBack => (
-            ctrl.transition_screen(delay_ms, was_on),
-            "the delay transition",
-        ),
+        TransitionKind::JumpBack => (ctrl.transition_screen(delay_ms), "the delay transition"),
         TransitionKind::CatchUp => (ctrl.catch_up_screen(delay_ms), "the catch-up screen"),
     };
     let cache = (&ctrl.transition_cache, ScreenUse::Transition);
@@ -936,10 +939,11 @@ pub struct SlateCache {
     building: crate::sync::Mutex<HashSet<SlateKey>>,
     /// Counts every ask, to tell which loop has gone unasked longest.
     asks: std::sync::atomic::AtomicU64,
-    /// Loops the supervisor builds ahead right now (`keep_room_for`).
-    wanted: std::sync::atomic::AtomicUsize,
     /// Whether this is the delay transition's (`SlateCache::for_transitions`).
     transitions: bool,
+    /// Where finished loops wait on disk until one plays. None keeps them
+    /// in memory.
+    folder: Option<PathBuf>,
 }
 
 impl SlateCache {
@@ -953,24 +957,81 @@ impl SlateCache {
             ..Self::default()
         }
     }
+
+    /// Keep finished loops in files in `folder`.
+    pub fn kept_in(self, folder: PathBuf) -> Self {
+        Self {
+            folder: Some(folder),
+            ..self
+        }
+    }
+}
+
+/// Where finished loops wait on disk: the system's temporary folder on
+/// Windows. On Linux that is often memory itself, so the buffer's folder.
+pub fn screens_folder(ring: &crate::buffer::DiskRing) -> PathBuf {
+    if cfg!(windows) {
+        return std::env::temp_dir();
+    }
+    let folder = ring.path().parent().unwrap_or(Path::new(""));
+    // `parent` of a bare file name is empty: the folder the app runs in.
+    if folder.as_os_str().is_empty() {
+        return PathBuf::from(".");
+    }
+    folder.to_path_buf()
+}
+
+/// A finished loop where it waits to play.
+enum Kept {
+    OnDisk(ShelvedLoop),
+    /// The disk took no file: full, or a folder that can't be written.
+    InMemory(Arc<SlateLoop>),
+}
+
+impl Kept {
+    fn new(slate: &Arc<SlateLoop>, folder: Option<&Path>) -> Self {
+        let shelved = folder.map(|folder| ShelvedLoop::write(slate, folder));
+        match shelved {
+            Some(Ok(shelved)) => Self::OnDisk(shelved),
+            Some(Err(e)) => {
+                log_line!("[screens] can't keep a screen on disk ({e}): keeping it in memory");
+                Self::InMemory(slate.clone())
+            }
+            None => Self::InMemory(slate.clone()),
+        }
+    }
+
+    /// The loop itself, read back off the async runtime. None when its file
+    /// can't be read.
+    async fn load(self: Arc<Self>) -> Option<Arc<SlateLoop>> {
+        if let Self::InMemory(slate) = &*self {
+            return Some(slate.clone());
+        }
+        let read = move || match &*self {
+            Self::OnDisk(shelved) => shelved.read().map(Arc::new),
+            Self::InMemory(slate) => Ok(slate.clone()),
+        };
+        match tokio::task::spawn_blocking(read).await.ok()? {
+            Ok(slate) => Some(slate),
+            Err(e) => {
+                log_line!("[screens] can't read a kept screen ({e}): building it again");
+                None
+            }
+        }
+    }
 }
 
 /// A loop built, with the settings it was built with and the ask it was
 /// last wanted at.
 struct Ready {
     settings: CrashProtection,
-    slate: Arc<SlateLoop>,
+    slate: Arc<Kept>,
     last_asked: u64,
 }
 
-/// Loops kept per cache, at the least. The delay transition builds ahead
-/// one per screen (two) and likely delay (six, `Controller::transition_delays`)
-/// for each shape and codec the destinations get, plus a stand-in for each:
-/// 104 for about eight shapes (five Enhanced Broadcasting qualities, a
-/// vertical canvas and another destination's). A setup with more says so
-/// (`SlateCache::keep_room_for`), or the supervisor would build the same
-/// screens over and over. Past it, the loop unasked for longest goes: one
-/// drawn with words edited since, or for a delay turned on once.
+/// Loops kept per cache: far past the two screens and their stand-ins a
+/// setup draws ahead for each shape and codec its destinations get, so what
+/// goes (the loop unasked for longest) is a delay turned on once.
 const MOST_LOOPS: usize = 128;
 
 /// What tells loops apart: the shape, the codec, the theme (so a soft
@@ -996,7 +1057,7 @@ fn slate_key(settings: &CrashProtection, shape: StreamShape, codec: SlateCodec) 
 }
 
 impl SlateCache {
-    fn cached(&self, settings: &CrashProtection, key: &SlateKey) -> Option<Arc<SlateLoop>> {
+    fn cached(&self, settings: &CrashProtection, key: &SlateKey) -> Option<Arc<Kept>> {
         let ask = self.asks.fetch_add(1, Ordering::Relaxed);
         let mut ready = self.ready.lock();
         let entry = ready
@@ -1006,17 +1067,18 @@ impl SlateCache {
         Some(entry.slate.clone())
     }
 
-    /// Room for `loops` built ahead, each with its stand-in, above the
-    /// usual `MOST_LOOPS`: so a setup with many shapes keeps every screen
-    /// it builds instead of trading one for another on every pass.
-    pub fn keep_room_for(&self, loops: usize) {
-        self.wanted.store(loops, Ordering::Relaxed);
-    }
-
-    /// How many loops are kept before the one unasked longest goes.
-    fn room(&self) -> usize {
-        let wanted = self.wanted.load(Ordering::Relaxed).saturating_mul(2);
-        MOST_LOOPS.max(wanted + wanted / 4)
+    /// The kept loop, ready to play. One that can't be read back is
+    /// forgotten, so it is built again.
+    async fn load(&self, settings: &CrashProtection, key: &SlateKey) -> Option<Arc<SlateLoop>> {
+        let kept = self.cached(settings, key)?;
+        let slate = kept.clone().load().await;
+        if slate.is_none() {
+            let mut ready = self.ready.lock();
+            if ready.get(key).is_some_and(|r| Arc::ptr_eq(&r.slate, &kept)) {
+                ready.remove(key);
+            }
+        }
+        slate
     }
 
     /// Drop every loop not drawn for `settings`' screen or its stand-in
@@ -1031,10 +1093,10 @@ impl SlateCache {
         });
     }
 
-    fn keep(&self, key: SlateKey, settings: CrashProtection, slate: Arc<SlateLoop>) {
+    fn keep(&self, key: SlateKey, settings: CrashProtection, slate: Arc<Kept>) {
         let last_asked = self.asks.fetch_add(1, Ordering::Relaxed);
         let mut ready = self.ready.lock();
-        if ready.len() >= self.room() && !ready.contains_key(&key) {
+        if ready.len() >= MOST_LOOPS && !ready.contains_key(&key) {
             let unasked_longest = ready
                 .iter()
                 .min_by_key(|(_, entry)| entry.last_asked)
@@ -1077,7 +1139,7 @@ impl SlateCache {
         const BUILD_POLL: Duration = Duration::from_millis(50);
         let key = slate_key(settings, shape, codec);
         loop {
-            if let Some(slate) = self.cached(settings, &key) {
+            if let Some(slate) = self.load(settings, &key).await {
                 return Some(slate);
             }
             if self.building.lock().insert(key.clone()) {
@@ -1091,10 +1153,11 @@ impl SlateCache {
         let cache = self.clone();
         let settings = settings.clone();
         let task = tokio::spawn(async move {
-            let slate = build(settings.clone(), (shape, codec), urgency, cache.transitions).await;
-            if let Some(slate) = &slate {
-                cache.keep(key.clone(), settings, slate.clone());
-            }
+            let built = build(&cache, settings.clone(), (shape, codec), urgency).await;
+            let slate = built.map(|(slate, kept)| {
+                cache.keep(key.clone(), settings, Arc::new(kept));
+                slate
+            });
             cache.building.lock().remove(&key);
             slate
         });
@@ -1103,11 +1166,9 @@ impl SlateCache {
 
     /// The loop to play now. A style that isn't ready plays the flat
     /// stand-in instead, in the same colours and words and built in a
-    /// fraction of a second: for a hold, a soft style (seconds to build),
-    /// which goes on building for the next hold; for a delay transition,
-    /// any style, as the stream waits on the screen. The supervisor builds
-    /// a transition's screens for the delays likely to come (an unplanned
-    /// one may never come again).
+    /// fraction of a second: for a hold, a soft style (seconds to build);
+    /// for a delay transition, any style, as the stream waits on the
+    /// screen. The style itself builds beside it, for the next time.
     pub async fn for_screen(
         self: &Arc<Self>,
         settings: &CrashProtection,
@@ -1123,12 +1184,13 @@ impl SlateCache {
         let Some(stand_in) = stand_in else {
             return self.get(settings, shape, codec).await;
         };
-        if let Some(slate) = self.cached(settings, &slate_key(settings, shape, codec)) {
+        if let Some(slate) = self
+            .load(settings, &slate_key(settings, shape, codec))
+            .await
+        {
             return Some(slate);
         }
-        if screen_use == ScreenUse::Hold {
-            self.prebuild(settings, shape, codec);
-        }
+        self.prebuild(settings, shape, codec);
         let quick = CrashProtection {
             theme: stand_in,
             ..settings.clone()
@@ -1188,7 +1250,8 @@ pub enum ScreenUse {
 enum Urgency {
     /// Something waits on it: every core it can use.
     Now,
-    /// Nothing waits: one core, and one such build at a time.
+    /// Nothing waits: one core that every other program goes before, and
+    /// one such build at a time.
     Quietly,
 }
 
@@ -1196,16 +1259,17 @@ enum Urgency {
 /// loop (or two destinations' sizes) never build side by side.
 static QUIET_BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Encode a loop off the async runtime; for a delay transition
-/// (`for_transition`), only the moment it plays.
+/// Encode a loop for `cache` off the async runtime and put it away; for a
+/// delay transition, only the moment it plays.
 async fn build(
+    cache: &Arc<SlateCache>,
     settings: CrashProtection,
     (shape, codec): (StreamShape, SlateCodec),
     urgency: Urgency,
-    for_transition: bool,
-) -> Option<Arc<SlateLoop>> {
+) -> Option<(Arc<SlateLoop>, Kept)> {
+    let cache = cache.clone();
     tokio::task::spawn_blocking(move || {
-        let encode = || match (for_transition, urgency) {
+        let encode = || match (cache.transitions, urgency) {
             (true, _) => {
                 crate::slate::build_moment(&settings, shape, codec, MOMENT_FRAMES as usize)
             }
@@ -1217,14 +1281,45 @@ async fn build(
             Urgency::Quietly => {
                 // A build that panicked held it last; the lock guards no data.
                 let _turn = QUIET_BUILD.lock().unwrap_or_else(|e| e.into_inner());
-                encode()
+                // A thread of its own: a lowered one can't be raised again
+                // on Linux, and this one goes back to the runtime.
+                std::thread::scope(|scope| {
+                    let quiet = scope.spawn(|| {
+                        lower_thread_priority();
+                        encode()
+                    });
+                    quiet.join().ok()
+                })?
             }
         };
-        built.ok().map(Arc::new)
+        let slate = Arc::new(built.ok()?);
+        let kept = Kept::new(&slate, cache.folder.as_deref());
+        Some((slate, kept))
     })
     .await
     .ok()
     .flatten()
+}
+
+/// Let the game, OBS and the stream itself go before this thread: a soft
+/// 1080p loop takes ten seconds or more of a core, usually while the
+/// streamer goes live. Best effort: at normal priority it only builds
+/// louder.
+fn lower_thread_priority() {
+    #[cfg(windows)]
+    // SAFETY: the current thread's pseudo handle is always valid.
+    unsafe {
+        use windows_sys::Win32::System::Threading as threading;
+        threading::SetThreadPriority(
+            threading::GetCurrentThread(),
+            threading::THREAD_PRIORITY_LOWEST,
+        );
+    }
+    #[cfg(target_os = "linux")]
+    // SAFETY: takes no pointers; id 0 is the calling thread.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+    }
 }
 
 /// "1:05" for a duration, for logs and webhooks.
@@ -1393,6 +1488,41 @@ mod tests {
         assert!(!is_held_keyframe(&[0x17, 1, 0, 0, 0, 0, 0, 0, 1, 0x65]));
     }
 
+    /// Every picture of the loop once and in order, each interval opened by
+    /// its keyframe: P pictures out of place would show garbage on air.
+    #[test]
+    fn a_screen_plays_its_pictures_in_order_and_alternates_its_keyframes() {
+        let interval = |name: u8, deltas: u8| Interval {
+            keyframes: [vec![name, 100], vec![name, 101]],
+            deltas: (0..deltas).map(|n| vec![name, n]).collect(),
+        };
+        let track = VideoTrack::Screen {
+            shape: StreamShape {
+                width: 64,
+                height: 36,
+                fps: 30,
+            },
+            codec: SlateCodec::H264,
+            intervals: vec![interval(1, 2), interval(2, 2), interval(3, 2)],
+        };
+        let sent: Vec<&[u8]> = (0..12).map(|n| video_frame(&track, n).unwrap()).collect();
+        let expected: [&[u8]; 12] = [
+            &[1, 100],
+            &[1, 0],
+            &[1, 1],
+            &[2, 101],
+            &[2, 0],
+            &[2, 1],
+            &[3, 100],
+            &[3, 0],
+            &[3, 1],
+            &[1, 101],
+            &[1, 0],
+            &[1, 1],
+        ];
+        assert_eq!(sent, expected);
+    }
+
     #[test]
     fn a_held_keyframe_is_resent_once_a_second() {
         let held = VideoTrack::HeldFrame(Arc::from(&[1u8, 2, 3][..]));
@@ -1425,6 +1555,80 @@ mod tests {
         assert!(later.await.expect("not wedged").is_some());
     }
 
+    fn in_memory(slate: &Arc<SlateLoop>) -> Arc<Kept> {
+        Arc::new(Kept::InMemory(slate.clone()))
+    }
+
+    /// Every sample of a loop, in order, to tell two loops apart.
+    fn samples(slate: &SlateLoop) -> Vec<&Vec<u8>> {
+        slate
+            .intervals
+            .iter()
+            .flat_map(|i| i.keyframes.iter().chain(&i.deltas))
+            .collect()
+    }
+
+    /// A finished loop waits on disk, not in memory, and plays the same
+    /// from there. When the disk takes no file it stays in memory.
+    #[tokio::test]
+    async fn a_finished_loop_waits_on_disk() {
+        let scratch = crate::test_support::TestDir::new("ic-screens");
+        let settings = CrashProtection::default();
+        let shape = StreamShape {
+            width: 64,
+            height: 64,
+            fps: SLATE_FPS,
+        };
+        let key = slate_key(&settings, shape, SlateCodec::H264);
+        for (folder, is_on_disk) in [
+            (scratch.path().to_path_buf(), true),
+            (scratch.join("missing"), false),
+        ] {
+            let cache = Arc::new(SlateCache::default().kept_in(folder));
+            let built = cache.get(&settings, shape, SlateCodec::H264).await;
+            let kept = cache.cached(&settings, &key).expect("kept");
+            assert_eq!(matches!(*kept, Kept::OnDisk(_)), is_on_disk);
+            let built = built.expect("a loop");
+            assert!(
+                !is_on_disk || Arc::strong_count(&built) == 1,
+                "no copy left in memory"
+            );
+            let played = cache.get(&settings, shape, SlateCodec::H264).await;
+            assert_eq!(samples(&played.expect("a loop")), samples(&built));
+        }
+    }
+
+    /// A kept loop whose file is lost isn't ready any more: what asked for
+    /// it gets one built again, a hold and a transition too.
+    #[tokio::test]
+    async fn a_loop_lost_from_disk_is_built_again() {
+        let scratch = crate::test_support::TestDir::new("ic-screens-lost");
+        let settings = CrashProtection::default();
+        let shape = StreamShape {
+            width: 64,
+            height: 64,
+            fps: SLATE_FPS,
+        };
+        let target = (shape, SlateCodec::H264);
+        let key = slate_key(&settings, shape, SlateCodec::H264);
+        for screen_use in [ScreenUse::Hold, ScreenUse::Transition] {
+            let cache = SlateCache::default().kept_in(scratch.path().to_path_buf());
+            let cache = Arc::new(cache);
+            let built = cache.get(&settings, shape, SlateCodec::H264).await;
+            let lost = cache.cached(&settings, &key).expect("kept");
+            match &*lost {
+                Kept::OnDisk(shelved) => shelved.lose(),
+                Kept::InMemory(_) => panic!("kept in memory"),
+            }
+            let played = cache.for_screen(&settings, target, screen_use).await;
+            assert!(played.is_some(), "{screen_use:?}: something plays");
+            let still_kept = cache.cached(&settings, &key);
+            assert!(!still_kept.is_some_and(|kept| Arc::ptr_eq(&kept, &lost)));
+            let again = cache.get(&settings, shape, SlateCodec::H264).await;
+            assert_eq!(samples(&again.unwrap()), samples(&built.unwrap()));
+        }
+    }
+
     /// OBS drops before the soft loop is built: the hold must not wait for
     /// it. It gets the flat stand-in (one 2 s interval) at once, the soft
     /// loop finishes building beside it, and the next hold gets that one.
@@ -1453,11 +1657,9 @@ mod tests {
         assert_eq!(next.expect("a loop to play").intervals.len(), intervals);
     }
 
-    /// A delay transition to a delay nobody planned for plays the stand-in
-    /// and builds nothing more: the supervisor builds the likely delays.
     /// A transition never waits on a style that isn't built, soft or not:
-    /// it plays the stand-in, and leaves building the style to the
-    /// supervisor.
+    /// the first change to a delay plays the stand-in, the style builds
+    /// beside it, and the next one plays that.
     #[tokio::test]
     async fn a_transition_stands_in_for_any_style_not_built() {
         let shape = StreamShape {
@@ -1471,28 +1673,24 @@ mod tests {
                 theme,
                 ..CrashProtection::default()
             };
-            let played = cache
-                .for_screen(&settings, (shape, SlateCodec::H264), ScreenUse::Transition)
-                .await;
-            assert!(played.is_some(), "{theme:?}: a screen to play");
-            assert!(
-                cache.building.lock().is_empty(),
-                "{theme:?}: no build left running"
-            );
-            let key = slate_key(&settings, shape, SlateCodec::H264);
-            assert!(
-                cache.cached(&settings, &key).is_none(),
-                "{theme:?} not built"
-            );
             let stand_in = CrashProtection {
                 theme: SlateTheme::STAND_IN,
-                ..settings
+                ..settings.clone()
             };
-            let stand_in_key = slate_key(&stand_in, shape, SlateCodec::H264);
-            assert!(
-                cache.cached(&stand_in, &stand_in_key).is_some(),
-                "{theme:?}"
-            );
+            let moment = |settings: &CrashProtection| {
+                let frames = MOMENT_FRAMES as usize;
+                crate::slate::build_moment(settings, shape, SlateCodec::H264, frames).unwrap()
+            };
+            let target = (shape, SlateCodec::H264);
+            let play = || cache.for_screen(&settings, target, ScreenUse::Transition);
+            let first = play().await.expect("a screen to play");
+            assert_eq!(samples(&first), samples(&moment(&stand_in)), "{theme:?}");
+
+            let style = cache.get(&settings, shape, SlateCodec::H264);
+            let built = tokio::time::timeout(Duration::from_secs(30), style).await;
+            assert!(built.expect("the style's build finishes").is_some());
+            let next = play().await.expect("a screen to play");
+            assert_eq!(samples(&next), samples(&moment(&settings)), "{theme:?}");
         }
     }
 
@@ -1528,7 +1726,7 @@ mod tests {
             cache.keep(
                 slate_key(&settings, shape, SlateCodec::H264),
                 settings,
-                slate.clone(),
+                in_memory(&slate),
             );
             assert!(
                 cache.cached(&first, &first_key).is_some(),
@@ -1544,36 +1742,31 @@ mod tests {
         );
     }
 
-    /// A setup that builds more screens ahead than `MOST_LOOPS` keeps every
-    /// one of them, so none is rebuilt pass after pass.
+    /// A new look for the delay transition drops the screens drawn with the
+    /// old one; saving it unchanged (any other setting's save) keeps them.
     #[tokio::test]
-    async fn room_grows_with_the_screens_built_ahead() {
-        let cache = Arc::new(SlateCache::default());
+    async fn an_edited_transition_drops_its_old_loops() {
+        let scratch = crate::test_support::TestDir::new("ic-transition-edit");
+        let path = scratch.join("ring.buf");
+        let ring = Arc::new(crate::buffer::DiskRing::create(&path, 1 << 20).unwrap());
+        let ctrl = Controller::new(ring, 0);
+        let mut transition = crate::delay_transition::DelayTransition::default();
+        transition.set("enabled", "on");
+        transition.set("theme", "whisper");
+        ctrl.update_delay_transition(transition.clone());
         let shape = StreamShape {
             width: 64,
             height: 64,
             fps: SLATE_FPS,
         };
-        let worded = |n: usize| CrashProtection {
-            theme: SlateTheme::Whisper,
-            headline: format!("Delay {n}"),
-            ..CrashProtection::default()
-        };
-        let slate = cache
-            .get(&worded(0), shape, SlateCodec::H264)
-            .await
-            .expect("a loop");
-        let wanted = MOST_LOOPS; // Twice that with stand-ins: past the floor.
-        cache.keep_room_for(wanted);
-        for n in 1..2 * wanted {
-            let settings = worded(n);
-            cache.keep(
-                slate_key(&settings, shape, SlateCodec::H264),
-                settings,
-                slate.clone(),
-            );
-        }
-        assert_eq!(cache.ready.lock().len(), 2 * wanted, "every one kept");
+        let screen = transition.screen(30_000);
+        let cache = &ctrl.transition_cache;
+        cache.get(&screen, shape, SlateCodec::H264).await.unwrap();
+        ctrl.update_delay_transition(transition.clone());
+        assert_eq!(cache.ready.lock().len(), 1, "nothing changed");
+        transition.set("accent", "#FF6B6B");
+        ctrl.update_delay_transition(transition);
+        assert_eq!(cache.ready.lock().len(), 0);
     }
 
     /// Editing the crash screen drops the loops drawn with its old words or
@@ -1610,7 +1803,7 @@ mod tests {
             cache.keep(
                 slate_key(&settings, shape, SlateCodec::H264),
                 settings,
-                slate.clone(),
+                in_memory(&slate),
             );
         }
         let current = screen(halo, "Back soon");

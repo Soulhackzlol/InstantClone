@@ -13,6 +13,8 @@ function openNewDest(platform){
   openDestForm(null);
   $('dest-form-platform').value = platform;
   $('dest-form-platform').dispatchEvent(new Event('change'));
+  // The platform is settled: on to what it asks for.
+  destFormFocus = () => ($('dest-form-custom-wrap').hidden ? $('dest-form-key') : $('dest-form-custom'));
 }
 function renderDestStarters(){
   const grid = $('dest-empty-grid');
@@ -64,8 +66,8 @@ function rebuildDests(){
   const waiting = lastDests.filter(d => isVerticalDest(d) && !verticalDiag(d).ready).length;
   // "1 added" has its own key: other languages say one differently.
   const added = lastDests.length === 1 ? '1 added' : `${lastDests.length} added`;
-  $('dest-sub').textContent = `${added} · ${lastDests.filter(d => d.alive).length} live`
-    + (waiting ? ` · ${waiting} waiting for a 9:16 canvas` : '');
+  $('dest-sub').textContent = [added, `${lastDests.filter(d => d.alive).length} live`,
+    waiting ? `${waiting} waiting for a 9:16 canvas` : ''].filter(Boolean).join(' · ');
 }
 
 // Outline glyph for the card's format indicator. 'horizontal' = a wide
@@ -161,10 +163,12 @@ function buildDestCard(d){
     <div class="dcard-screen">
       <div class="dcard-body">
         <div class="dcard-rate-row"><span class="dcard-rate mono">-</span><span class="dcard-rate-u">kbps</span></div>
-        <span class="dcard-foot-meta" title="Frames sent · delay cuts · reconnects" hidden></span>
         <a class="dcard-player" target="_blank" rel="noopener" hidden title="Open the test destination's player to watch exactly what a platform would get, delay included">▶ Watch output</a>
       </div>
-      <div class="dcard-res mono"></div>
+      <div class="dcard-sub">
+        <div class="dcard-res mono"></div>
+        <span class="dcard-foot-meta" title="Frames sent · delay cuts · reconnects" hidden></span>
+      </div>
       <div class="dcard-why">
         <div class="dcard-why-in">
           <div class="dcard-why-advice" aria-live="polite"></div>
@@ -372,8 +376,10 @@ function updateDestCard(r, d){
   // names what's missing and the card shows the fix.
   const vdiag = isVerticalDest(d) ? verticalDiag(d) : null;
   const verticalWaiting = !!vdiag && !vdiag.ready;
-  const isStreaming = d.alive && (d.bitrate_kbps || 0) > 0 && !verticalWaiting;
-  const onHold = !!d.on_hold;
+  const sends = d.alive && (d.bitrate_kbps || 0) > 0 && !verticalWaiting;
+  // Until the delay has aired, viewers there still see the stream.
+  const onHold = !!d.on_hold && !delayAirsMs(lastState || {});
+  const isStreaming = sends || (!!d.on_hold && !onHold && !verticalWaiting);
   const failing = !!d.failure && d.enabled && !isStreaming && !onHold;
   const stat = !d.enabled ? 'off' : onHold || verticalWaiting || failing ? 'wait' : isStreaming ? 'live' : d.alive ? 'ready' : 'off';
   r.statE.className = 'dcard-status s-' + stat;
@@ -397,7 +403,7 @@ function updateDestCard(r, d){
   // Until video flows, the card says what it's doing instead of a bare dash.
   const idleMsg = !d.enabled ? 'Off. Switch it on to stream here.'
                 : !d.alive && failing && (d.failure.retry_in_ms != null || !d.failure.retries) ? 'Not connected'
-                : !d.alive ? ((lastState || {}).ingest_alive ? 'Connecting…' : (encoderApp() ? `Goes live when ${encoderApp()} does` : 'Goes live when you do'))
+                : !d.alive ? ((lastState || {}).ingest_alive ? (joinsInMs() ? `Joins in ${fmtClock(joinsInMs())}, once there is video for the delay` : 'Connecting…') : (encoderApp() ? `Goes live when ${encoderApp()} does` : 'Goes live when you do'))
                 : !isStreaming ? 'Connected, waiting for video'
                 : '';
   r.rate.classList.toggle('is-msg', !!idleMsg);
@@ -425,11 +431,12 @@ function updateDestCard(r, d){
                    : frames >= 1e4 ? (frames / 1e3).toFixed(1) + 'k'
                    : frames.toLocaleString();
   const cuts = d.cuts || 0, reconnects = d.reconnects || 0;
+  // A zero is no news: cuts and reconnects show from the first one on.
   const metaText = [
     frames === 1 ? '1 frame' : `${framesText} frames`,
-    cuts === 1 ? '1 cut' : `${cuts} cuts`,
-    reconnects === 1 ? '1 reconnect' : `${reconnects} reconnects`,
-  ].join(' · ');
+    cuts && (cuts === 1 ? '1 cut' : `${cuts} cuts`),
+    reconnects && (reconnects === 1 ? '1 reconnect' : `${reconnects} reconnects`),
+  ].filter(Boolean).join(' · ');
   if (r.meta.textContent !== tr(metaText, r.meta)) r.meta.textContent = metaText;
   r.toggle.title = d.enabled ? 'Disable this destination' : 'Enable this destination';
   r.toggle.classList.toggle('on', d.enabled);
@@ -466,9 +473,13 @@ async function loadDestinations(){
 // Where focus goes back to when the form closes (the card's Edit button,
 // the Add tile...).
 let destFormOpener = null;
+// The destination being edited; null while adding one.
+let destFormSaved = null;
 // A name the form filled in from the platform, so picking another platform
 // replaces it, while a name the user typed is never touched.
 let destFormAutoName = '';
+// The field the form opens on.
+let destFormFocus = null;
 function uniqueDestName(base, ownId){
   const taken = new Set((lastDests || []).filter(x => x.id !== ownId).map(x => x.name));
   if (!taken.has(base)) return base;
@@ -488,9 +499,13 @@ function openDestForm(d){
   const active = document.activeElement;
   destFormOpener = active && active !== document.body ? active : null;
   destFormAutoName = '';
-  $('dest-modal').hidden = false;
+  showDialog($('dest-modal'));
   $('dest-form').scrollTop = 0;
   $('dest-form-title').textContent = d ? 'Edit destination' : 'New destination';
+  $('dest-form-hint').textContent = d ? 'Leave the key empty to keep the one you have.' : 'Pick the platform, paste its key, done.';
+  // It opens with only what every destination needs in view; a new one starts on.
+  $('dest-form-enable').hidden = !d;
+  $('dest-form-more').open = false;
   $('dest-form-id').value = d ? d.id : '';
   $('dest-form-name').value = d ? d.name : '';
   fillDestPlatforms();
@@ -502,21 +517,41 @@ function openDestForm(d){
   $('dest-form-format').value = (d && d.stream_format === 'vertical') ? 'vertical' : 'horizontal';
   syncFormatHelp();
   $('dest-form-key').value = '';
-  $('dest-form-key').placeholder = d && d.stream_key_set ? 'leave blank to keep current' : 'paste stream key';
-  document.getElementById('dest-form-key-hint').textContent = d && d.stream_key_set ? '(currently set)' : '';
+  destFormSaved = d;
+  syncKeyHint();
   $('dest-form-enabled').checked = d ? d.enabled : true;
   $('dest-form-vod-audio').checked = !!(d && d.vod_audio);
   $('dest-form-audio').value = (d && d.audio_track) || 'auto';
+  syncAudioTracks();
   updateVodVisibility();
   refreshObsEbLaunchAvailability();
   $('dest-form-msg').innerHTML = '';
-  // Focus the name field for immediate typing (a filled-in name is
-  // selected, so typing replaces it), and wire Esc-to-close.
-  setTimeout(() => { const n = $('dest-form-name'); if (n){ n.focus(); if (n.value === destFormAutoName) n.select(); } }, 60);
+  // The arrow keys move over the platforms, Tab goes on to the key.
+  destFormFocus = () => (d ? $('dest-form-key') : document.querySelector('#dest-form-plats input:checked'));
+  setTimeout(() => { const field = destFormFocus(); if (field) field.focus(); }, 60);
   document.addEventListener('keydown', onDestModalKey);
 }
+// A saved key belongs to its platform: with another one picked, that
+// platform's own key goes in. A test destination keeps the key of the
+// platform it was on (`key_platform`). A server typed by hand has a key of
+// its own too.
+function syncKeyHint(){
+  const d = destFormSaved, picked = $('dest-form-platform').value;
+  const was = d ? serverHost(d.custom_egress_url) : '';
+  const otherServer = ['custom', 'kick'].includes(picked) && was !== '' && was !== serverHost($('dest-form-custom').value);
+  const keeps = !!(d && d.stream_key_set && [d.platform, d.key_platform].includes(picked)) && !otherServer;
+  $('dest-form-key').placeholder = keeps ? 'leave blank to keep current' : 'paste stream key';
+  $('dest-form-key-hint').textContent = keeps ? '(currently set)' : '';
+}
+// The host in a server URL, without its port, as InstantClone compares them
+// when it saves (server_host in config.rs).
+function serverHost(url){
+  return (url || '').trim().toLowerCase().replace(/^rtmps?:\/\//, '').split('/')[0].replace(/:\d*$/, '');
+}
+$('dest-form-platform').addEventListener('change', syncKeyHint);
+$('dest-form-custom').addEventListener('input', syncKeyHint);
 function cancelDestForm(){
-  $('dest-modal').hidden = true;
+  hideDialog($('dest-modal'));
   document.removeEventListener('keydown', onDestModalKey);
   const back = destFormOpener;
   destFormOpener = null;
@@ -527,7 +562,7 @@ function onDestModalKey(e){
   if (e.key === 'Escape'){ e.preventDefault(); cancelDestForm(); return; }
   // Enter in a field saves, like any form. Buttons, links, selects and
   // disclosures keep their own Enter.
-  if (e.key === 'Enter' && !e.isComposing && !e.repeat && e.target.matches('#dest-form input')){
+  if (e.key === 'Enter' && !e.isComposing && !e.repeat && e.target.matches('#dest-form input:not([type="radio"])')){
     e.preventDefault();
     saveDestForm();
   }
@@ -537,7 +572,7 @@ function onDestModalKey(e){
 // fill-mode: both), which makes it the containing block for position:fixed
 // - so the modal would anchor to the pane, not the viewport (top cut off).
 // Reparenting to <body> restores true viewport-centred overlay behaviour.
-(function portalDestModal(){
+(() => {
   const m = document.getElementById('dest-modal');
   if (m && m.parentElement !== document.body) document.body.appendChild(m);
 })();
@@ -680,10 +715,34 @@ function syncFormatHelp(){
   $('dest-form-format-youtube').hidden = $('dest-form-platform').value !== 'youtube';
 }
 $('dest-form-format').addEventListener('change', syncFormatHelp);
+// Only Twitch takes a second audio track: elsewhere "both" would send one.
+function syncAudioTracks(){
+  const select = $('dest-form-audio'), both = select.querySelector('[value="both"]');
+  both.hidden = both.disabled = $('dest-form-platform').value !== 'twitch';
+  if (both.hidden && select.value === 'both') select.value = 'auto';
+}
 
+// A tile per platform. Picking one sets the hidden list and tells it, so
+// every platform rule below runs the same however it was picked.
+function fillDestPlatformTiles(sel){
+  $('dest-form-plats').replaceChildren(...platforms.map(p => {
+    const tile = document.createElement('label');
+    tile.className = 'dest-plat';
+    tile.style.setProperty('--dc', PLATFORM_COLOR[p.slug] || 'var(--fg-3)');
+    tile.innerHTML = `<input type="radio" name="dest-form-plat" value="${escAttr(p.slug)}"><span class="dcard-icon">${platformMark(p.slug)}</span><span></span>`;
+    tile.lastElementChild.textContent = PLATFORM_LABEL[p.slug] || p.label;
+    tile.firstElementChild.onchange = () => { sel.value = p.slug; sel.dispatchEvent(new Event('change')); };
+    return tile;
+  }));
+}
+function syncDestPlatformTiles(){
+  const slug = $('dest-form-platform').value;
+  document.querySelectorAll('#dest-form-plats input').forEach(i => { i.checked = i.value === slug; });
+}
 function fillDestPlatforms(){
   const sel = $('dest-form-platform'); sel.innerHTML = '';
   platforms.forEach(p => { const o = document.createElement('option'); o.value = p.slug; o.textContent = p.label; sel.appendChild(o); });
+  fillDestPlatformTiles(sel);
   if (!sel._wired){
     sel._wired = true;
     sel.addEventListener('change', () => {
@@ -717,10 +776,11 @@ function fillDestPlatforms(){
       // carries the "what is this / where's the player" explainer.
       const isSink = sel.value === 'sink';
       $('dest-form-key-label').hidden = isSink;
-      $('dest-form-key').hidden = isSink;
-      renderKeyHelp(sel.value, 'dest-form-key-help');
+      $('dest-form-key-row').hidden = isSink;
+      renderKeyHelp(sel.value, 'dest-form-key-help', $('dest-form-key-link'));
       updateVodVisibility();
       syncFormatHelp();
+      syncAudioTracks();
     });
     const vodToggle = $('dest-form-vod-audio');
     if (vodToggle) vodToggle.addEventListener('change', updateVodVisibility);
@@ -734,6 +794,7 @@ function syncDestFormMark(){
   mark.innerHTML = platformMark(slug);
 }
 $('dest-form-platform').addEventListener('change', syncDestFormMark);
+$('dest-form-platform').addEventListener('change', syncDestPlatformTiles);
 $('dest-form-platform').addEventListener('change', autoNameDest);
 // Fill the Twitch ingest picker, then select `value`. The first call per
 // page load awaits a fetch, so the value must be applied here, after the
@@ -741,10 +802,10 @@ $('dest-form-platform').addEventListener('change', autoNameDest);
 async function fillTwitchIngests(value){
   const sel = $('dest-form-twitch-ingest');
   if (!twitchIngests){
-    try { twitchIngests = await (await fetch('/twitch_ingests')).json(); } catch(_){ twitchIngests = []; }
+    try { twitchIngests = await (await fetch('/twitch_ingests')).json(); } catch(_){}
   }
   sel.innerHTML = '';
-  twitchIngests.forEach(p => { const o = document.createElement('option'); o.value = p.slug; o.textContent = p.label; sel.appendChild(o); });
+  (twitchIngests || []).forEach(p => { const o = document.createElement('option'); o.value = p.slug; o.textContent = p.label; sel.appendChild(o); });
   sel.value = value || '';
 }
 
@@ -758,12 +819,16 @@ async function saveDestForm(){
   try { return await postDestForm(); }
   finally { destSaving = false; }
 }
+// No platform's key has a space in it: half a line more was copied.
+const KEY_HAS_SPACE = 'There is a space in the stream key. Copy just the key and paste it again.';
 async function postDestForm(){
+  if (!$('dest-form-name').value.trim()) autoNameDest();
   const id = $('dest-form-id').value;
   const name = $('dest-form-name').value.trim();
   const platform = $('dest-form-platform').value;
   const custom = $('dest-form-custom').value.trim();
-  const ingest = $('dest-form-twitch-ingest').value;
+  // Without the server list (still loading, or it failed), the saved pick stays.
+  const ingest = twitchIngests ? $('dest-form-twitch-ingest').value : (destFormSaved && destFormSaved.twitch_ingest) || '';
   const yingest = $('dest-form-youtube-ingest').value;
   const key = $('dest-form-key').value.trim();
   const enabled = $('dest-form-enabled').checked;
@@ -773,7 +838,6 @@ async function postDestForm(){
   const vodAudio = platform === 'twitch' && $('dest-form-vod-audio').checked;
   // Vertical is a non-Twitch concept; Twitch always gets both canvases.
   const format = platform !== 'twitch' ? $('dest-form-format').value : 'horizontal';
-  if (!name){ $('dest-form-msg').innerHTML = '<span class="err">Name required</span>'; return false; }
   const body = new URLSearchParams({
     name, platform, custom_egress_url:custom, enabled:enabled?'on':'off',
     twitch_ingest:ingest, youtube_ingest:yingest,
@@ -784,7 +848,9 @@ async function postDestForm(){
   if (id) body.set('id', id);
   if (key) body.set('stream_key', key);
   let j;
-  try { j = await (await fetch('/destinations', {method:'POST', body})).json(); }
+  // The test destination takes any key.
+  if (platform !== 'sink' && /\s/.test(key)) j = {ok:false, error:KEY_HAS_SPACE};
+  else try { j = await (await fetch('/destinations', {method:'POST', body})).json(); }
   catch(_){ j = {ok:false, error:'The app did not answer. Is InstantClone still running?'}; }
   if (j.ok){ toast('Saved','ok'); cancelDestForm(); loadDestinations(); loadConfig(); return true; }
   const msg = document.createElement('span');
@@ -808,7 +874,8 @@ async function deleteDest(d){
   if (!r.ok) toastFailure(`Could not remove ${d.name}`, r);
   loadDestinations(); loadConfig();
 }
-function removeDestWithUndo(d){
+async function removeDestWithUndo(d){
+  if (!(await askFirst({title: `Remove ${d.name}?`, text: 'InstantClone stops sending there.', yes: 'Remove'}))) return;
   const key = 'dest:' + d.id;
   deleteWithUndo(key, `${d.name} removed`, () => deleteDest(d), loadDestinations);
   lastDests = lastDests.filter(x => x.id !== d.id);

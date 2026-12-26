@@ -157,7 +157,7 @@ function emptyHtml(){
   const starters = S.data.catalog.packs.filter(p => p.who);
   return `<div class="dest-empty" data-key="empty">
     <div class="dest-empty-title">What kind of stream do you run?</div>
-    <div class="dest-empty-sub">Pick the closest starter pack: it adds a few integrations made for it. Anything that needs a connection waits, switched off, until it's connected. You can change or remove anything later.</div>
+    <div class="dest-empty-sub">Pick the closest starter pack: it adds a few integrations made for it. Anything that needs a connection waits until it's connected. You can change or remove anything later.</div>
     <div class="ig-starters ig-packs">${starters.map((p, n) => starterCardHtml(p, n)).join('')}</div>
     <div class="muted ig-empty-more">or <a href="#" data-act="catalog">browse everything</a> · <a href="#" data-act="build">build your own</a> · <a href="#" data-act="import">import a recipe</a></div>
   </div>`;

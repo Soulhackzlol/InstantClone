@@ -53,15 +53,16 @@ async function loadConfig({resetSystem = false, live = false} = {}){
     }
     // system fields
     if (dataChanged('favicon', c.tray_color)) paintFavicon(c.tray_color);
-    $('ov-dir-display').textContent = c.overlays_dir || 'overlays/';
     applyPlatformCopy(c.os);
     if (resetSystem || !settingsDirty()){
       $('s-iport').value = c.ingest_port; $('s-wport').value = c.web_port;
       $('s-bmb').value = c.buffer_mb; $('s-bpath').value = c.buffer_path;
+      coverPath($('s-bpath'));
       renderBufferHint();
       $('s-ibind').checked = c.ingest_bind_all; $('s-wbind').checked = c.web_bind_all;
       renderLanWarning();
       $('s-ovdir').value = c.overlays_dir || '';
+      coverPath($('s-ovdir'));
       $('s-trace').checked = c.tracing_enabled !== false;
       $('s-twitch-client').value = c.twitch_client_id || '';
       renderTwitchApp(c);
@@ -85,13 +86,11 @@ async function loadConfig({resetSystem = false, live = false} = {}){
       settingsMarkClean();
     }
     // Global hotkeys: Windows-only, so the whole section stays hidden
-    // elsewhere. A pending recording is cancelled before a re-render so
-    // stale listeners never outlive the DOM they were bound to; a reload
-    // that brings the same bindings leaves a recording alone.
+    // elsewhere. A reload lands a moment after every save: a key being
+    // recorded meanwhile, for the next action, stays recording.
     if ($('s-hotkeys-section')){
       $('s-hotkeys-section').hidden = c.os !== 'windows';
-      if (c.os === 'windows' && dataChanged('hotkeys', c.hotkeys)){
-        if (hkRec) hkCancelRecording();
+      if (c.os === 'windows' && dataChanged('hotkeys', [c.hotkeys, c.auto_arm_delay_ms])){
         hkBindings = Object.assign(emptyBindings(), c.hotkeys || {});
         hkRenderList();
       }
@@ -101,7 +100,6 @@ async function loadConfig({resetSystem = false, live = false} = {}){
     if ($('s-midi-section')){
       $('s-midi-section').hidden = c.os !== 'windows';
       if (c.os === 'windows' && dataChanged('midi', [c.midi, c.midi_device])){
-        if (midiLearnAction) midiCancelLearn();
         midiBindings = Object.assign(emptyBindings(), c.midi || {});
         midiSelected = c.midi_device || '';
         midiInit();

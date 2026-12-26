@@ -410,7 +410,7 @@ impl PictureCoder<'_> {
     }
 
     fn save(&self, position: MbPosition) -> MacroblockState {
-        let (luma, chroma) = macroblock_of(&self.shown, position);
+        let (luma, chroma) = macroblock_of(self.shown, position);
         MacroblockState {
             luma_counts: std::array::from_fn(|at| {
                 self.luma_counts[self.luma_count_index(position, at % 4, at / 4)]

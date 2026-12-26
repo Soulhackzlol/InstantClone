@@ -10,10 +10,12 @@
 
 use super::deck::{self, KEYS_FOLDER};
 use super::{Join, Phone, Refused, SOURCE};
+use crate::controller::Controller;
 use crate::integrations::deck::DeckSource;
 use crate::json::{self, Value};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -266,6 +268,8 @@ async fn route(phone: &Phone, method: &str, path: &str, body: &str, session: &st
         ("GET", "/events") => return Route::Feed,
         ("GET", "/deck") => ok(deck_json(phone)),
         ("POST", "/deck") => save_deck(phone, body),
+        ("POST", "/pin-done") => pin_done(phone, body),
+        ("POST", "/feature") => feature(phone, body),
         ("POST", "/press") => press(phone, session, body).await,
         ("POST", "/make") => make_key(phone, body),
         ("POST", "/template") => use_template(phone, body),
@@ -385,6 +389,14 @@ fn saved_deck(phone: &Phone) -> Option<Value> {
     json::parse(&text).ok()
 }
 
+/// Names a saved deck by its text, for a screen to notice it changed and to
+/// say which one its edits started from. The same deck keeps its name when
+/// InstantClone restarts. 13 hex digits: a JSON number holds them exactly.
+fn deck_rev(deck_text: &str) -> u64 {
+    let hash = crate::sha256::hex(deck_text.as_bytes());
+    u64::from_str_radix(&hash[..13], 16).unwrap_or_default()
+}
+
 /// Everything the page needs to draw and edit the deck: the deck, what can
 /// go on it, and the templates for a first deck.
 fn deck_json(phone: &Phone) -> Value {
@@ -431,8 +443,10 @@ fn deck_json(phone: &Phone) -> Value {
         .map(deck::Ready::to_json)
         .collect();
     json::obj([
-        ("deck", saved_deck(phone).unwrap_or(Value::Null)),
-        ("rev", Value::Num(phone.deck_rev() as f64)),
+        // From `s`: reading the settings again while it is held waits for
+        // good on a save in between.
+        ("deck", json::parse(&s.phone_deck).unwrap_or(Value::Null)),
+        ("rev", Value::Num(deck_rev(&s.phone_deck) as f64)),
         ("now_ms", Value::Num(super::now_ms() as f64)),
         ("obs", json::str(obs)),
         ("scenes", Value::Arr(scenes.iter().map(json::str).collect())),
@@ -454,39 +468,44 @@ fn save_deck(phone: &Phone, body: &str) -> Reply {
     let Ok(asked) = json::parse(body) else {
         return fail("400 Bad Request", "That didn't read.");
     };
-    if asked.u64_or("rev", 0) != phone.deck_rev() {
-        return fail(
-            "409 Conflict",
-            "The deck changed on another screen. It reloads now.",
-        );
-    }
     let clean = match asked.get("deck").map(deck::sanitize) {
         Some(Ok(clean)) => clean,
         Some(Err(why)) => return fail("400 Bad Request", why),
         None => return fail("400 Bad Request", "No deck to save."),
     };
-    store_deck(phone, &clean)
+    store_deck(phone, &clean, Some(asked.u64_or("rev", 0)))
 }
 
-fn store_deck(phone: &Phone, clean: &Value) -> Reply {
+/// Save the deck. `from`: the one its edits started from, None to replace
+/// whatever is there. Checked as it is written, so of two screens saving at
+/// once only one wins.
+fn store_deck(phone: &Phone, clean: &Value, from: Option<u64>) -> Reply {
     let text = clean.to_json();
+    let rev = deck_rev(&text);
     let names_before = deck::key_names(&phone.settings.borrow().phone_deck);
     let names_changed = deck::key_names(&text) != names_before;
+    let mut is_stale = false;
     if let Err(why) = phone.change_settings(|s| {
+        is_stale = from.is_some_and(|from| from != deck_rev(&s.phone_deck));
+        if is_stale {
+            return Err("The deck changed on another screen. It reloads now.".to_string());
+        }
         s.phone_deck = text;
         Ok(())
     }) {
-        return fail("500 Internal Server Error", why);
+        let status = match is_stale {
+            true => "409 Conflict",
+            false => "500 Internal Server Error",
+        };
+        return fail(status, why);
     }
-    phone.deck_saved();
-    super::icons::prune(&super::icons::folder(&phone.cfg_path), clean);
     // The builder names the keys that run each integration.
     if names_changed {
         crate::revisions::bump(crate::revisions::Topic::Integrations);
     }
     ok(json::obj([
         ("ok", Value::Bool(true)),
-        ("rev", Value::Num(phone.deck_rev() as f64)),
+        ("rev", Value::Num(rev as f64)),
         ("deck", clean.clone()),
     ]))
 }
@@ -501,7 +520,8 @@ fn save_icon(phone: &Phone, body: &str) -> Reply {
             "That picture didn't arrive whole. Try again.",
         );
     };
-    match super::icons::save(&super::icons::folder(&phone.cfg_path), &bytes) {
+    let deck = saved_deck(phone).unwrap_or(Value::Null);
+    match super::icons::save(&super::icons::folder(&phone.cfg_path), &bytes, &deck) {
         Ok(name) => ok(json::obj([
             ("ok", Value::Bool(true)),
             ("name", json::str(name)),
@@ -522,10 +542,6 @@ async fn write_icon(sock: &mut TcpStream, phone: &Phone, name: &str) -> io::Resu
         }
         None => write(sock, fail("404 Not Found", "That picture is gone.")).await,
     }
-}
-
-fn new_tile_id() -> String {
-    format!("t{}", &crate::crypto::random_token()[..10])
 }
 
 /// Make the integration a ready key runs, in the Phone deck keys folder.
@@ -572,12 +588,12 @@ fn make_key(phone: &Phone, body: &str) -> Reply {
 fn use_template(phone: &Phone, body: &str) -> Reply {
     let asked = json::parse(body).unwrap_or(Value::Null);
     let template = asked.str_or("template", "");
-    let mut tile_id = new_tile_id;
+    let mut tile_id = deck::new_tile_id;
     if template == "empty" {
         let Ok(clean) = deck::sanitize(&deck::empty_deck(&mut tile_id)) else {
             return fail("500 Internal Server Error", "The empty deck didn't build.");
         };
-        return store_deck(phone, &clean);
+        return store_deck(phone, &clean, None);
     }
     let (scenes, sources) = phone
         .ctrl
@@ -618,12 +634,35 @@ fn use_template(phone: &Phone, body: &str) -> Reply {
     }
     crate::revisions::bump(crate::revisions::Topic::Integrations);
     match deck::sanitize(&deck::deck_from_plan(&plan, &made, &mut tile_id)) {
-        Ok(clean) => store_deck(phone, &clean),
+        Ok(clean) => store_deck(phone, &clean, None),
         Err(why) => fail("500 Internal Server Error", why),
     }
 }
 
 // ---- Pressing ----
+
+/// A pin marked done on the phone. One that just ended is done too.
+fn pin_done(phone: &Phone, body: &str) -> Reply {
+    let id = json::parse(body).map_or(0, |v| v.u64_or("id", 0));
+    if let Some(handle) = phone.ctrl.integrations() {
+        handle.pins.done(id);
+    }
+    done()
+}
+
+/// Put a chat line on stream, or take it down.
+fn feature(phone: &Phone, body: &str) -> Reply {
+    let id = json::parse(body).map_or(0, |v| v.u64_or("id", 0));
+    let Some(handle) = phone.ctrl.integrations() else {
+        return fail("503 Service Unavailable", "Integrations aren't running.");
+    };
+    as_reply(crate::integrations::api::feature(handle, id))
+}
+
+/// The dashboard's answer, as this server sends one.
+fn as_reply((status, _kind, body): (&'static str, &'static str, String)) -> Reply {
+    (status, body, String::new())
+}
 
 async fn press(phone: &Phone, session: &str, body: &str) -> Reply {
     let asked = json::parse(body).unwrap_or(Value::Null);
@@ -740,7 +779,11 @@ fn delay(phone: &Phone, action: &str) -> Result<(), String> {
     let problem = match action {
         // Already on is fine: a second press never cuts by surprise.
         "on" if ctrl.target_delay_ms() > 0 => None,
-        "on" => ctrl.run_named_action("toggle", default_ms, SOURCE),
+        // Armed and going on by itself once the buffer fills: it worked, and
+        // the tile shows it filling.
+        "on" => ctrl
+            .run_named_action("toggle", default_ms, SOURCE)
+            .filter(|_| !(ctrl.ingest_alive() && ctrl.auto_activates(false))),
         "cut" => ctrl.run_named_action("cut", default_ms, SOURCE),
         "off" if ctrl.target_delay_ms() > 0 => {
             Some("The delay is on air. Cut to live first.".to_string())
@@ -796,10 +839,12 @@ async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -
         }
     });
     let mut cached = (String::new(), Value::Null);
+    let mut rev = deck_rev("");
     let mut shows_chat = false;
     let handle = phone.ctrl.integrations().cloned();
     let mut chat_news = handle.as_ref().map(|h| h.chat_log.subscribe());
     let mut chat_sent_to = 0;
+    let mut chat_heard_removed = 0;
     let mut chat_sent_at = tokio::time::Instant::now();
     let mut last = String::new();
     let mut last_sent = tokio::time::Instant::now();
@@ -814,10 +859,11 @@ async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -
             if settings.phone_deck != cached.0 {
                 let parsed = json::parse(&settings.phone_deck).unwrap_or(Value::Null);
                 shows_chat = deck::tiles(&parsed).any(|t| t.str_or("type", "") == "chat");
+                rev = deck_rev(&settings.phone_deck);
                 cached = (settings.phone_deck.clone(), parsed);
             }
         }
-        let now = feed_json(&phone, &cached.1);
+        let now = feed_json(&phone, &cached.1, rev);
         if now != last || last_sent.elapsed() >= FEED_HEARTBEAT {
             let frame = format!("data: {now}\n\n");
             if sock.write_all(frame.as_bytes()).await.is_err() {
@@ -836,6 +882,15 @@ async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -
                 }
                 chat_sent_to = newest;
                 chat_sent_at = tokio::time::Instant::now();
+            }
+            let (removed, heard) =
+                crate::integrations::api::chat_removed_after(handle, chat_heard_removed);
+            if heard != chat_heard_removed {
+                let frame = format!("event: chat-removed\ndata: {}\n\n", removed.to_json());
+                if sock.write_all(frame.as_bytes()).await.is_err() {
+                    return Ok(());
+                }
+                chat_heard_removed = heard;
             }
         }
         match (&mut chat_news, shows_chat) {
@@ -858,7 +913,7 @@ async fn feed(mut sock: TcpStream, phone: Arc<Phone>, session: Option<String>) -
 
 /// The delay, the keys' looks, and what the deck's tiles show. Only what
 /// the deck uses is read: OBS stays connected for scene keys alone.
-fn feed_json(phone: &Phone, deck: &Value) -> String {
+fn feed_json(phone: &Phone, deck: &Value, rev: u64) -> String {
     let ctrl = &phone.ctrl;
     let phase = ctrl.phase();
     let tiles: Vec<&Value> = deck::tiles(deck).collect();
@@ -886,6 +941,7 @@ fn feed_json(phone: &Phone, deck: &Value) -> String {
         _ => Value::Null,
     };
     let keys = handle.map_or(Value::Null, |h| h.deck_keys.to_json(now));
+    let pins = handle.map_or(Value::Null, |h| h.pins.to_json());
     // The buffer filling only matters while it fills: sent then, the feed
     // stays quiet the rest of the time.
     let fill = if phase == "preparing" {
@@ -893,9 +949,34 @@ fn feed_json(phone: &Phone, deck: &Value) -> String {
     } else {
         0
     };
+    // Whole seconds: finer would send the whole feed several times a second.
+    let seconds = |ms: u32| Value::Num(f64::from(ms.div_ceil(1000)));
+    // OBS sends and nobody can see it, as `noneLive` on the dashboard.
+    let none_live = ctrl.ingest_alive()
+        && ctrl.hold_status().is_none()
+        && !phone.settings.borrow().destinations.iter().any(|d| {
+            d.enabled
+                && (ctrl.destination_failure(&d.id).is_none()
+                    || ctrl
+                        .existing_destination_state(&d.id)
+                        .is_some_and(|state| state.egress_alive.load(Ordering::Relaxed)))
+        });
+    let hold = ctrl.hold_status().map_or(Value::Null, |hold| {
+        json::obj([
+            ("reason", json::str(hold.reason.id())),
+            ("left_s", Value::Num(hold.remaining.as_secs_f64().ceil())),
+        ])
+    });
+    let tail_s = ctrl
+        .tail_left()
+        .map_or(0.0, |left| left.as_secs_f64().ceil());
+    let auto = ctrl.auto_activates(phone.settings.borrow().auto_activate_when_ready);
     json::obj([
-        ("rev", Value::Num(phone.deck_rev() as f64)),
+        ("rev", Value::Num(rev as f64)),
         ("phase", json::str(phase)),
+        ("auto", Value::Bool(auto)),
+        ("hold", hold),
+        ("tail_s", Value::Num(tail_s)),
         ("live", Value::Bool(ctrl.ingest_alive())),
         ("armed_ms", Value::Num(ctrl.armed_delay_ms() as f64)),
         ("target_ms", Value::Num(ctrl.target_delay_ms() as f64)),
@@ -905,15 +986,31 @@ fn feed_json(phone: &Phone, deck: &Value) -> String {
             Value::Num((ctrl.current_delay_ms() / 100 * 100) as f64),
         ),
         ("fill_ms", Value::Num(fill as f64)),
+        ("wait_s", seconds(still_to_save_ms(ctrl))),
+        ("on_air", Value::Bool(ctrl.any_destination_alive())),
+        ("none", Value::Bool(none_live)),
         ("cut_pending", Value::Bool(ctrl.safe_cut_pending())),
+        ("cut_s", seconds(ctrl.safe_cut_remaining_ms())),
         ("obs", json::str(obs)),
         ("scene", json::str(scene)),
         ("counters", Value::Obj(counters.collect())),
         ("goals", goals),
         ("keys", keys),
+        ("pins", pins),
         ("panels", panels),
     ])
     .to_json()
+}
+
+/// How much video the delay that is on still waits for: a longer one just
+/// set, or OBS back after a drop. 0 when it has all it needs.
+fn still_to_save_ms(ctrl: &Controller) -> u32 {
+    let target = ctrl.target_delay_ms();
+    if target == 0 || !ctrl.ingest_alive() || ctrl.hold_status().is_some() {
+        return 0;
+    }
+    ctrl.delay_runs_ms(target)
+        .saturating_sub(ctrl.buffer_fill_ms())
 }
 
 /// What the deck's panels show: chat, the events list, OBS's mixer. Each
@@ -925,10 +1022,13 @@ fn panels_json(
     has_chats: bool,
 ) -> Value {
     let chat = match uses("chat") {
-        true => json::obj([(
-            "signed_in",
-            Value::Bool(handle.twitch.signed_in() || has_chats),
-        )]),
+        true => json::obj([
+            (
+                "signed_in",
+                Value::Bool(handle.twitch.signed_in() || has_chats),
+            ),
+            ("featured", crate::integrations::api::featured(handle)),
+        ]),
         false => Value::Null,
     };
     let alerts = match uses("alerts") {
@@ -975,6 +1075,25 @@ mod tests {
                 .collect();
             assert_eq!(hosts, crate::integrations::chat_log::EMOTE_HOSTS);
         }
+    }
+
+    /// The dashboard answers (status, type, body), this server (status,
+    /// body, cookie): mixed up, the phone reads "application/json" as JSON.
+    #[test]
+    fn show_on_stream_answers_the_phone_with_json() {
+        let body = r#"{"ok":true,"shown":false}"#;
+        let (status, sent, cookie) = as_reply(("200 OK", "application/json", body.into()));
+        assert_eq!((status, cookie.as_str()), ("200 OK", ""));
+        assert!(json::parse(&sent).is_ok_and(|v| v.bool_or("ok", false)));
+    }
+
+    #[test]
+    fn a_deck_keeps_its_name_until_it_changes() {
+        let deck = r#"{"v":1,"tabs":[]}"#;
+        assert_eq!(deck_rev(deck), deck_rev(deck));
+        assert_ne!(deck_rev(deck), deck_rev(""));
+        let exact = 1u64 << 53;
+        assert!(deck_rev(deck) < exact, "a page reads it back exactly");
     }
 
     #[test]

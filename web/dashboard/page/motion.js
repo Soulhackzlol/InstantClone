@@ -2,8 +2,8 @@
 // Content eases in card by card when a tab or sub-tab opens, so the eye
 // lands on the first thing and follows down. The first STAGGER_MAX cards
 // stagger; the rest come in with the last so long lists never make you wait.
-const STAGGER_SELECTOR = '.dcard, .dest-starter, .stat-card, .metric-mini, .obs-section, .overlay-section, .profile-row, '
-  + '.sub-pane > .sys-section, .sub-pane > .sys-reset, .sub-pane > .sys-about-grid';
+const STAGGER_SELECTOR = '.dcard, .dest-starter, .stat-card, .metric-mini, .obs-section, .overlay-section, '
+  + '.sub-pane > :is(.sys-section, .set-list, .sys-reset, .sys-about-grid)';
 const STAGGER_STEP_MS = 40;
 const STAGGER_MAX = 8;
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -52,6 +52,47 @@ function trailLand(x, y, kind){
   document.body.appendChild(ring);
   ring.animate([{ transform: `translate(${x}px,${y}px) scale(.3)`, opacity: 1 }, { transform: `translate(${x}px,${y}px) scale(1.9)`, opacity: 0 }],
     { duration: 460, easing: 'cubic-bezier(.2,.7,.3,1)' }).finished.catch(() => {}).then(() => ring.remove());
+}
+// The pill under a strip's chosen tab moves to `tab` from wherever it is on
+// screen, so a click half way there turns it around. Its box changes once
+// and the glide is a transform: no layout per frame. Its first place, or a
+// resize (`glide` false), has nothing to glide from.
+const INDICATOR_MS = 320;
+function moveIndicator(ind, tab, glide = true){
+  if (!tab.offsetWidth) return;   // a hidden strip has no size
+  const place = {left: tab.offsetLeft + 'px', top: tab.offsetTop + 'px', width: tab.offsetWidth + 'px', height: tab.offsetHeight + 'px'};
+  const placed = ind.style.width !== '';
+  if (placed && Object.keys(place).every(side => ind.style[side] === place[side])) return;
+  const from = ind.getBoundingClientRect();
+  if (ind._glide) ind._glide.cancel();
+  Object.assign(ind.style, place);
+  if (!placed || !glide || !from.width || !motionOK()) return;
+  const to = ind.getBoundingClientRect();
+  if (!to.width) return;
+  ind._glide = ind.animate([
+    {transformOrigin: '0 0', transform: `translate(${from.left - to.left}px,${from.top - to.top}px) scale(${from.width / to.width},${from.height / to.height})`},
+    {transformOrigin: '0 0', transform: 'none'},
+  ], {duration: INDICATOR_MS, easing: 'cubic-bezier(.22,1,.36,1)'});
+}
+// Change a list, and what stays glides from where it was on screen to its
+// new place, also from half way through the last glide. A row drawn again
+// is known by its data-key.
+const GLIDE_MS = 340;
+function glideList(box, change){
+  const keyOf = el => el.dataset.key || el;
+  const was = motionOK() ? new Map([...box.children].map(el => [keyOf(el), el.getBoundingClientRect()])) : new Map();
+  change();
+  const moved = [];
+  for (const el of box.children){
+    if (el._glide) el._glide.cancel();
+    const from = was.get(keyOf(el));
+    if (from && from.width) moved.push([el, from]);
+  }
+  for (const [el, from, to] of moved.map(([el, from]) => [el, from, el.getBoundingClientRect()])){
+    const dx = from.left - to.left, dy = from.top - to.top;
+    if (!to.width || Math.abs(dx) + Math.abs(dy) < 1) continue;
+    el._glide = el.animate([{translate: `${dx}px ${dy}px`}, {translate: '0 0'}], {duration: GLIDE_MS, easing: 'cubic-bezier(.22,1,.36,1)'});
+  }
 }
 // Something that just opened glides into view once it has grown, when it
 // would end below what its scroll box shows: whole when it fits, else its

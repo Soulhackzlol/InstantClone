@@ -65,6 +65,10 @@ function blockedFace(view, value) {
   const w = view.words;
   const offline = connectionFace(view);
   if (offline) return offline;
+  const { hold } = view.state;
+  if (hold) {
+    return { id: 'holding', label: w.holding, accent: 'filling', value: formatSeconds(hold.remaining_ms / 1000), caption: { freeze: w.obsFroze, stopped: w.obsStopped }[hold.reason] || w.obsGone };
+  }
   if (!view.state.ingest_alive) {
     return { id: 'offair', label: w.offAir, dot: 'muted', value, valueMuted: true, caption: w.obsNotLive };
   }
@@ -155,8 +159,14 @@ function delayPress(settings, view) {
   return { path: '/delay', form: { ms: String(ms) } };
 }
 
+/** OBS left and the rest of the delay is still airing: a cut ends it. */
+function isEnding(view) {
+  return view.status === 'online' && Boolean(view.state) && view.state.tail_ms > 0;
+}
+
 function cutFace(_settings, view) {
   const w = view.words;
+  if (isEnding(view)) return { id: 'cut-ending', solid: 'cut', label: w.ending, glyph: 'cutNow', caption: w.endNow };
   const blocked = blockedFace(view, w.live);
   if (blocked) return { ...blocked, value: undefined, glyph: 'cutNow' };
   const { phase } = view.state;
@@ -166,6 +176,7 @@ function cutFace(_settings, view) {
 }
 
 function cutPress(_settings, view) {
+  if (isEnding(view)) return { path: '/stop' };
   if (!isReady(view)) return { refuse: true };
   if (view.state.phase === 'active') return { path: '/stop' };
   if (view.state.phase === 'idle') return { refuse: true };
@@ -198,7 +209,7 @@ function cutAfterPress(_settings, view) {
 /** A deck colour name or #rrggbb as #rrggbb; blank for the theme's own. */
 function deckColor(name) {
   if (DECK_COLORS[name]) return DECK_COLORS[name];
-  return /^#[0-9a-f]{6}$/i.test(name || '') ? name : '';
+  return /^#[0-9a-f]{6}$/i.test(name || '') ? name.toLowerCase() : '';
 }
 
 /** What InstantClone says an Integration key shows (see deck_keys above). */
@@ -230,13 +241,14 @@ function integrationFace(settings, view) {
   const outcome = OUTCOME_WORDS[look.outcome];
   const isFailure = Boolean(outcome) && look.outcome !== 'ok';
   const toggleWord = settings.toggle && look.lit ? w.isOn : '';
-  const caption = look.label || (outcome ? w[outcome] : toggleWord);
+  // What went wrong comes before the key's own word: it is only up for a moment.
+  const caption = (isFailure && w[outcome]) || look.label || (outcome ? w[outcome] : toggleWord);
   const face = { label: name, labelAsTyped: name !== w.integration, glyph: 'bolt', caption,
     keyColor: deckColor(look.color) };
   // On a lit key the warning stays in the key's own ink: red on a colour is hard to read.
   if (isFailure) Object.assign(face, { urgent: true, captionTone: look.lit ? undefined : 'cut' });
   if (look.lit) return { ...face, id: 'ig-lit', solid: face.keyColor ? 'key' : 'accent' };
-  return { ...face, id: 'ig-idle', captionStrong: Boolean(look.label) };
+  return { ...face, id: 'ig-idle', captionStrong: Boolean(look.label) && !isFailure };
 }
 
 /** Run the key's integration; a toggle key flips it on InstantClone's side. */
@@ -261,4 +273,4 @@ function isAnimating(view) {
   return state.phase === 'preparing' || isBreathing || Boolean(state.safe_cut_pending);
 }
 
-module.exports = { ACTION, BEHAVIOUR, keySeconds, needsConfirm, isAnimating, integrationLook };
+module.exports = { ACTION, BEHAVIOUR, keySeconds, needsConfirm, isAnimating, integrationLook, deckColor };

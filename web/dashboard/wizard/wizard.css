@@ -1,51 +1,18 @@
 /* - Wizard (when !configured) --------─ */
-.wizard-card{width:min(800px,92vw);max-width:800px;margin:56px auto;padding:52px 64px 44px;display:flex;flex-direction:column;gap:32px}
-@media (max-width:640px){.wizard-card{margin:16px auto;padding:28px 20px 24px;gap:24px}}
+.wizard-card{width:min(800px,92vw);max-width:800px;--side:64px;margin:56px auto;padding:52px var(--side) 44px;display:flex;flex-direction:column;gap:32px}
+@media (max-width:640px){.wizard-card{--side:20px;margin:16px auto;padding:28px var(--side) 24px;gap:24px}}
+/* A short window gives the room around the step to the step. */
+@media (max-height:860px){.wizard-card{margin-block:20px;padding-block:30px 0;gap:22px}}
 /* Cards size to their own content (align-items:start) instead of stretching
    to the taller one - no dead space padding out the shorter card. */
 .wizard-obs-after{margin:0;font-size:13px;color:var(--fg-3);line-height:1.55}
-.wizard-obs-card{padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--bg-2);display:flex;flex-direction:column;gap:16px;
+.wizard-obs-card{padding:22px 24px;border:1px solid var(--line);border-radius:16px;background:var(--bg-2);display:flex;flex-direction:column;gap:8px;
   transition:border-color .18s var(--ease-out),background .18s var(--ease-out),box-shadow .18s var(--ease-out)}
 @media (max-width:640px){.wizard-obs-card{padding:20px 16px}}
 .wizard-obs-title{font-size:15px;font-weight:600;color:var(--fg);display:flex;justify-content:space-between;align-items:center;gap:8px;line-height:1.3}
 .wizard-obs-body{margin:0;font-size:13.5px;color:var(--fg-3);line-height:1.6}
-/* Guided OBS flow, light typographic treatment: a small "Step N" eyebrow (no
-   rail, no numbered circles), hairline divider between steps. A node expands
-   when active and collapses when done; the eyebrow gains a ✓ and turns green.
-   State is [data-state] = locked | active | done (+ [data-verified] on verify). */
-.obs-flow{list-style:none;margin:28px 0 0;padding:0}
-.obs-node{padding:0}
-.obs-node + .obs-node{margin-top:24px;padding-top:24px;border-top:1px solid var(--line)}
-/* No OBS to point anywhere: the card alone says what to do. A Custom RTMP
-   setup confirmed from it still gets the steps back. */
-.obs-flow.no-obs .obs-node[data-state="active"] .obs-node-head,
-.obs-flow.no-obs .obs-node[data-node="verify"][data-state="locked"]{display:none}
-.obs-flow.no-obs .obs-advance[hidden]{display:none}
-#wiz-remote-allow[hidden]{display:none}
-.obs-node-head{appearance:none;background:none;border:0;padding:2px 0;width:100%;text-align:left;
-  cursor:pointer;display:flex;flex-direction:column;gap:3px;color:var(--fg);font:inherit;border-radius:6px}
-.obs-node-head:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
-.obs-eyebrow{font-size:10.5px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:var(--fg-4);
-  display:inline-flex;align-items:center;gap:6px;transition:color .25s var(--ease-out)}
-.obs-node[data-state="active"] .obs-eyebrow{color:var(--accent)}
-.obs-node[data-state="done"] .obs-eyebrow,
-.obs-node[data-node="verify"][data-verified] .obs-eyebrow{color:var(--live)}
-.obs-node[data-state="done"] .obs-eyebrow::after,
-.obs-node[data-node="verify"][data-verified] .obs-eyebrow::after{content:"\2713";font-size:12px}
-.obs-node-title{font-size:15px;font-weight:600;letter-spacing:-.01em;transition:color .25s var(--ease-out)}
-.obs-node[data-state="locked"] .obs-node-head{cursor:default;pointer-events:none}
-.obs-node[data-state="locked"] .obs-eyebrow,
-.obs-node[data-state="locked"] .obs-node-title{color:var(--fg-4)}
-.obs-node[data-state="done"] .obs-node-title{color:var(--fg-3)}
-.obs-node-hint{margin:14px 0 18px;font-size:13.5px;color:var(--fg-3);line-height:1.6;text-wrap:pretty}
-/* Body expands/collapses via grid-rows (0fr<->1fr); only the active node is open. */
-.obs-node-clip{display:grid;grid-template-rows:0fr;opacity:0;
-  transition:grid-template-rows .34s var(--ease-out),opacity .26s var(--ease-out)}
-.obs-node[data-state="active"] .obs-node-clip{grid-template-rows:1fr;opacity:1}
-.obs-node-clip>.obs-node-body{overflow:hidden;min-height:0}
-.obs-advance{margin-top:24px}
-/* Shake to point the eye here when Next is clicked before confirming. */
-.obs-advance.nudge{animation:obsNudge .5s var(--ease-out)}
+/* Shake to point the eye here when Next is pressed before OBS is connected. */
+.obs-inst-reg.nudge{animation:obsNudge .5s var(--ease-out)}
 @keyframes obsNudge{0%,100%{transform:none}20%{transform:translateX(-4px)}
   40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
 /* Method cards: recommended one wears a soft accent frame; both lift on hover. */
@@ -53,10 +20,6 @@
 .wizard-obs-card.obs-recommended{border-color:color-mix(in oklch,var(--accent) 30%,var(--line));
   background:linear-gradient(180deg,color-mix(in oklch,var(--accent) 7%,var(--bg-2)),var(--bg-2));
   box-shadow:0 0 0 1px color-mix(in oklch,var(--accent) 12%,transparent),0 8px 26px -18px color-mix(in oklch,var(--accent) 60%,transparent)}
-/* Inside a node the check panel drops its own card chrome - the node is the container. */
-.obs-node-body .wiz-obs-verify{margin:0;padding:0;border:0;background:none}
-.obs-node-body .wiz-obs-verify[data-state="ok"]{background:none}
-.obs-node-body .wov-sub{margin-top:0}
 .wizard-obs-copy-row{display:flex;align-items:center;gap:8px;font-size:12px}
 /* flex:1 (basis 0) + min-width:0 + overflow:hidden: the URL takes the leftover
    width and shrinks/ellipsises as needed, so the Copy button always stays on
@@ -65,18 +28,21 @@
 .wizard-obs-copy-row code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
   white-space:nowrap;padding:7px 10px;background:var(--surface);border:1px solid var(--line);
   border-radius:6px;font-size:11.5px}
-/* Optional local-only OBS-connection check. One sub-state shows at a time,
-   driven by [data-state] (idle -> waiting -> ok). */
-.wiz-obs-verify{margin-top:14px;padding:14px 16px;border-radius:12px;background:var(--surface-2);
-  border:1px solid var(--line);transition:border-color .25s var(--ease-out),background .25s var(--ease-out)}
-.wov-sub{margin:6px 0 12px;font-size:12px;color:var(--fg-3);line-height:1.5;text-wrap:pretty}
-.wov-body>*{display:none}
-.wiz-obs-verify[data-state="idle"] .wov-start{display:inline-flex}
-.wiz-obs-verify[data-state="waiting"] .wov-waiting{display:flex;align-items:center;gap:11px}
-.wiz-obs-verify[data-state="ok"] .wov-ok{display:flex;align-items:center;gap:9px}
-.wov-status{font-size:12.5px;color:var(--fg-2)}
-.wov-cancel{margin-left:auto;flex:0 0 auto}
-.wov-status-ok{font-size:12.5px;color:var(--fg);font-weight:500}
+/* Optional local-only OBS-connection check, one line. What each state shows
+   is driven by [data-state] (idle -> waiting -> ok). */
+.wiz-obs-verify{display:flex;align-items:center;gap:11px;min-height:54px;margin-top:12px;padding:8px 8px 8px 16px;border-radius:12px;
+  background:var(--surface-2);border:1px solid var(--line);font-size:12.5px;line-height:1.45;color:var(--fg-3);
+  transition:border-color .25s var(--ease-out),background .25s var(--ease-out)}
+.wiz-obs-verify[hidden]{display:none}
+.wiz-obs-verify b{color:var(--fg-2);font-weight:600}
+.wiz-obs-verify:not([data-state="idle"]) :is(.wov-idle,.wov-start),
+.wiz-obs-verify:not([data-state="waiting"]) :is(.wov-spinner,.wov-status,.wov-cancel),
+.wiz-obs-verify:not([data-state="ok"]) :is(.wov-check,.wov-status-ok){display:none}
+.wov-start,.wov-cancel{margin-left:auto;flex:0 0 auto}
+.wov-status-ok{color:var(--fg);font-weight:500}
+.wiz-obs-ways{margin-top:10px}
+.wiz-obs-ways .ic-disclose{margin-top:0}
+.wiz-obs-ways .ic-disclose.is-open{margin-bottom:8px}
 .wov-check{width:22px;height:22px;flex:0 0 auto;border-radius:50%;background:var(--live);color:#04120a;
   display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;
   animation:cpIcoIn .3s cubic-bezier(0.2,0,0,1)}
@@ -122,7 +88,7 @@
 .disc-sleeve{height:0;overflow:hidden}
 .ic-disclose-body{
   margin-top:6px;padding:10px 12px;border-radius:8px;
-  background:color-mix(in oklch,var(--bg-2) 60%,var(--surface));
+  background:color-mix(in oklab,var(--bg-2) 60%,var(--surface));
   border:1px solid var(--line);
   color:var(--fg-3);font-size:11.5px;line-height:1.55;text-wrap:pretty;
   opacity:0;transform:translateY(-4px);
@@ -175,7 +141,7 @@
 .w-ptile{--dc:var(--line-2);appearance:none;cursor:pointer;position:relative;display:flex;
   flex-direction:column;align-items:center;gap:12px;padding:20px 14px;border-radius:15px;
   text-align:center;color:var(--fg-2);overflow:hidden;
-  background:linear-gradient(180deg,color-mix(in oklch,var(--surface-3) 55%,var(--surface-2)),var(--surface-2));
+  background:linear-gradient(180deg,color-mix(in oklab,var(--surface-3) 55%,var(--surface-2)),var(--surface-2));
   border:1px solid var(--line);
   transition:border-color .18s var(--ease-out),background .18s var(--ease-out),
     color .18s var(--ease-out),transform .14s var(--ease-spring),box-shadow .2s var(--ease-out)}
@@ -249,8 +215,9 @@
   background:var(--surface-3);border:1px solid var(--line-2);box-shadow:0 8px 20px -10px #000;pointer-events:none;
   opacity:0;transform:translate(-50%,-3px);transition:opacity .12s var(--ease-out),transform .16s var(--ease-out)}
 .wiz-seg:first-child .wiz-seg-tip{left:0;transform:translate(0,-3px)}
+.wiz-seg:last-child .wiz-seg-tip{left:auto;right:0;transform:translate(0,-3px)}
 .wiz-seg:not(:disabled):hover .wiz-seg-tip,.wiz-seg:focus-visible .wiz-seg-tip{opacity:1;transform:translate(-50%,0)}
-.wiz-seg:first-child:hover .wiz-seg-tip,.wiz-seg:first-child:focus-visible .wiz-seg-tip{transform:none}
+.wiz-seg:is(:first-child,:last-child):hover .wiz-seg-tip,.wiz-seg:is(:first-child,:last-child):focus-visible .wiz-seg-tip{transform:none}
 @media (hover:none){.wiz-seg-tip{display:none}}
 /* No OBS found: what to do about it, in place of a list with nothing to tick. */
 .obs-none{display:flex;flex-direction:column;align-items:center;text-align:center;padding:20px 0 12px}
@@ -267,8 +234,8 @@
 .obs-none .ic-btn{min-height:42px;padding-inline:24px;animation:welRise .4s var(--ease-out) .2s backwards}
 .obs-inst-foot.none{justify-content:center;margin-top:12px}
 .obs-inst-foot.none .obs-inst-btns{display:none}
-.wizard-obs-card.no-obs{margin-top:4px}
-.wizard-obs-card.no-obs>.wizard-obs-title,.wizard-obs-card.no-obs>.wizard-obs-body,.wizard-obs-card.no-obs>.wizard-obs-after,.wizard-obs-card.no-obs>.ic-disclose{display:none}
+#wiz-obs-service{margin-top:16px}
+.wizard-obs-card.no-obs>.wizard-obs-title,.wizard-obs-card.no-obs>.wizard-obs-body,.wizard-obs-card.no-obs>.wizard-obs-after{display:none}
 /* Streamlabs in the wizard: one state at a time. Only one still looking for
    the app has the rings around its mark. */
 .wiz-sl-mark{display:grid}
@@ -283,24 +250,14 @@
 .wiz-sl-twitch{padding-top:20px;border-top:1px solid var(--line);font-size:13px;line-height:1.6;color:var(--fg-3);text-wrap:pretty}
 .wiz-sl-twitch b{color:var(--fg-2);font-weight:600}
 @media (prefers-reduced-motion:reduce){.obs-none-mark,.obs-none-mark i,.obs-none-t,.obs-none-s,.obs-none .ic-btn{animation:none}}
-/* Reassurance note under the platform tiles. */
-/* One callout system for the whole wizard: a left icon square + text with
-   consistent padding / radius / type, differing only by intent colour:
-   .info (neutral reassurance), .warn (do this first), .tip (helpful aside). */
+/* A note under the platform tiles: an icon square and its text. */
 .wiz-callout{display:flex;gap:12px;align-items:flex-start;margin-top:24px;padding:16px 18px;
   border-radius:12px;font-size:13px;line-height:1.55;color:var(--fg-2)}
 .wiz-callout .ic{flex:0 0 auto;width:18px;height:18px;border-radius:6px;display:flex;align-items:center;
   justify-content:center;font-weight:700;font-size:12px;line-height:1;margin-top:1px}
 .wiz-callout b,.wiz-callout strong{color:var(--fg);font-weight:600}
-.wiz-callout-t{display:block;font-weight:600;color:var(--fg);margin-bottom:2px}
 .wiz-callout.info{background:var(--surface-2);border:1px solid var(--line)}
 .wiz-callout.info .ic{color:var(--accent);background:color-mix(in oklch,var(--accent) 15%,transparent)}
-.wiz-callout.tip{background:color-mix(in oklch,var(--accent) 6%,var(--bg-2));
-  border:1px solid color-mix(in oklch,var(--accent) 22%,var(--line))}
-.wiz-callout.tip .ic{color:var(--accent-ink);background:var(--accent)}
-.wiz-callout.warn{background:color-mix(in oklch,var(--warn,#d6a23a) 9%,var(--surface-2));
-  border:1px solid color-mix(in oklch,var(--warn,#d6a23a) 26%,var(--line))}
-.wiz-callout.warn .ic{color:#0d0f14;background:var(--warn,#d6a23a)}
 /* Directional step transition: incoming panel slides in from the side you
    are travelling toward (right on Next, left on Back), so movement through
    the flow has a consistent physical direction. */
@@ -308,7 +265,6 @@
 #wizard[data-dir="back"] .wiz-step:not([hidden]){animation:wizInBack .3s var(--ease-out)}
 @keyframes wizInFwd{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
 @keyframes wizInBack{from{opacity:0;transform:translateX(-24px)}to{opacity:1;transform:none}}
-@keyframes wizStepIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 #wizard.wiz-easing{overflow:hidden}
 /* The welcome: its heading is the step's own, and each piece arrives in turn.
    Everything restarts when a step shows again (it was display:none). */
@@ -387,16 +343,14 @@
 .wiz-step-s{font-size:13.5px;color:var(--fg-3);margin-top:6px;line-height:1.55}
 /* Pushed to the card's foot, so it stays put when a language change keeps the card's height. */
 .wiz-nav{display:flex;align-items:center;gap:12px;margin-top:auto;padding-top:8px}
-.wiz-nav .spacer{flex:1}
+/* On a short window they stay in view while the step scrolls under them. */
+@media (max-height:860px){.wiz-nav{position:sticky;bottom:0;z-index:2;margin-inline:calc(0px - var(--side));padding:14px var(--side) 18px;
+  background:var(--surface);border-top:1px solid var(--line);border-radius:0 0 12px 12px}}
 .wiz-nav #wiz-back,.wiz-nav #wiz-next{flex:0 0 auto;min-width:116px}
 @media (max-width:520px){.wiz-nav #wiz-back,.wiz-nav #wiz-next{min-width:0;padding-inline:14px}}
-/* Tactile press on the nav buttons + a soft glow lift on the primary CTA. */
-.wiz-nav .ic-btn{transition:transform .12s var(--ease-out),box-shadow .18s var(--ease-out),
-  background .15s var(--ease-out),border-color .15s var(--ease-out),color .15s var(--ease-out)}
-.wiz-nav .ic-btn:active{transform:scale(.96)}
+/* A soft glow lift on the primary button. */
 .wiz-nav #wiz-next:hover{transform:translateY(-1px);
   box-shadow:0 6px 20px -8px color-mix(in oklch,var(--accent) 70%,transparent)}
-.wiz-nav #wiz-next:active{transform:scale(.96)}
 .wiz-skip{background:none;border:0;color:var(--fg-4);font:inherit;font-size:12px;cursor:pointer;
   padding:6px 2px;text-decoration:underline;text-underline-offset:3px;
   text-decoration-color:var(--line-2);transition:color .15s var(--ease-out)}
@@ -429,12 +383,8 @@
 .w-key-help .w-key-link:hover{color:var(--fg)}
 .w-key-help.key-done .w-key-link{display:none}
 .w-key-disclose{margin-top:0}
-/* Kick gets the warning palette on its summary even when not hovered. */
-.w-key-disclose summary.warn{color:var(--warn,#d6a23a)}
-.w-key-disclose summary.warn:hover{color:color-mix(in oklch,var(--warn,#d6a23a) 70%,#fff)}
 .w-key-help a:hover{color:var(--fg)}
 .w-key-help .w-key-tip{margin-top:4px;color:var(--fg-4)}
-.w-key-help .w-key-tip.warn{color:var(--warn,#d6a23a)}
 /* Twitch: "Get my key from Twitch" above the paste field, then the wait
    for the approval on twitch.tv, then an "or paste it" divider. */
 .w-tw-key{display:flex;flex-direction:column;gap:12px;margin-bottom:14px}
@@ -453,7 +403,8 @@
 .w-or{display:flex;align-items:center;gap:10px;color:var(--fg-4);font-size:11.5px}
 .w-or::before,.w-or::after{content:"";flex:1;height:1px;background:var(--line)}
 @media (prefers-reduced-motion:reduce){.w-tw-key-spin{animation-duration:2.5s}}
-#w-msg{margin-top:8px;min-height:1.2em;font-size:12px}
+/* What a step still needs, beside the button that was pressed. */
+#w-msg{flex:1;min-width:0;text-align:right;font-size:12px;line-height:1.4;text-wrap:balance}
 #w-msg .err{color:var(--danger)}
 #w-msg .ok{color:var(--live)}
 

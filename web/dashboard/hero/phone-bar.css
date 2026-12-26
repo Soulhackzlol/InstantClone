@@ -4,12 +4,12 @@
 @media (max-width:720px){
   .mini-bar{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:900;
     display:flex;align-items:center;gap:10px;padding:7px 7px 7px 14px;border-radius:16px;
-    background:color-mix(in oklch,var(--surface-2) 86%,transparent);backdrop-filter:blur(16px) saturate(1.4);
+    background:color-mix(in oklab,var(--surface-2) 86%,transparent);backdrop-filter:blur(16px) saturate(1.4);
     border:1px solid var(--line-2);box-shadow:0 12px 32px rgba(0,0,0,.5);
     transform:translateY(calc(100% + 24px));opacity:0;pointer-events:none;
     transition:transform .34s var(--ease-out),opacity .2s var(--ease-out)}
   .mini-bar.on{transform:none;opacity:1;pointer-events:auto}
-  .mini-bar[hidden]{display:none}
+  .mini-bar[hidden],.dialog-open .mini-bar,body:has(#ov-studio:not([hidden])) .mini-bar{display:none}
   body.mini-on{padding-bottom:76px}
   body.mini-on .ic-toast-rail{bottom:calc(80px + env(safe-area-inset-bottom))}
 }

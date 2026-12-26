@@ -29,6 +29,15 @@ test('the wizard opens on the welcome, whose picks save as real settings', () =>
   assert.equal(page.run(`WEL_PICKS.language.current({})`), 'auto');
 });
 
+test('a delay that landed on its keyframe is not called a jump', () => {
+  const landed = (current, wanted, gop) => call('delayHasLanded', current, wanted, gop);
+  assert.ok(landed(16_900, 15_000, 2_000), 'a keyframe interval past it is where it stays');
+  assert.ok(landed(18_900, 15_000, 4_000), 'longer on long keyframe gaps');
+  assert.ok(landed(16_900, 15_000, 0), 'not measured yet: 2 s');
+  assert.ok(!landed(30_000, 15_000, 2_000), 'lowered, still to jump forward');
+  assert.ok(!landed(10_000, 15_000, 2_000), 'raised, still to jump back');
+});
+
 test('the wizard goes back freely, forward only over what is done', () => {
   page.run(`var realRender = renderWizStep; renderWizStep = () => {}; wizCurrent = 'welcome'; wizVisited.clear(); wizVisited.add('welcome')`);
   page.run(`wizGoTo('crash')`);
@@ -46,16 +55,21 @@ test('the wizard goes back freely, forward only over what is done', () => {
 });
 
 test('an unconnected app holds the wizard at its step, Next and progress bar alike', () => {
-  page.run(`var realRender = renderWizStep; renderWizStep = () => {}; wizCurrent = 'obs'; wizApp = 'obs'; wizObsConfirmed = false`);
+  page.run(`var realRender = renderWizStep; renderWizStep = () => {}; wizCurrent = 'obs'; wizApp = 'obs'; wizObsByHand = false`);
   page.run(`WIZ_ALL_STEPS.forEach(s => wizVisited.add(s))`);
   assert.equal(page.run(`validateWizStep('obs')`), false);
   page.run(`wizGoTo('platform')`);
   assert.equal(page.run('wizCurrent'), 'obs', 'even a step seen before stays shut past it');
-  page.run(`wizObsConfirmed = true`);
+  page.run(`obsInstalls = {installs: [{id: 'a', state: 'current'}]}`);
+  assert.equal(page.run(`validateWizStep('obs')`), true, 'an OBS that is registered is enough');
+  // SE.Live is a plugin in OBS: it asks the same, and a setup by hand counts for both.
+  page.run(`wizApp = 'streamelements'; obsInstalls = {installs: [{id: 'a', state: 'none'}]}`);
+  assert.equal(page.run(`validateWizStep('obs')`), false);
+  page.run(`wizObsByHand = true`);
   assert.equal(page.run(`validateWizStep('obs')`), true);
   page.run(`wizGoTo('platform')`);
   assert.equal(page.run('wizCurrent'), 'platform');
-  // Streamlabs counts as connected once it is, and a press of OBS's button doesn't stand in for it.
+  // Streamlabs counts as connected once it is, and OBS set up by hand doesn't stand in for it.
   page.run(`wizApp = 'streamlabs'; slInfo = {enabled: false}`);
   assert.equal(page.run(`validateWizStep('obs')`), false);
   page.run(`slInfo = {enabled: true}`);
@@ -63,7 +77,7 @@ test('an unconnected app holds the wizard at its step, Next and progress bar ali
   for (const step of ['welcome', 'startup', 'delay', 'crash', 'platform']) {
     assert.equal(page.run(`wizStepProblem('${step}')`), '', step);
   }
-  page.run(`renderWizStep = realRender; wizCurrent = 'welcome'; wizApp = 'obs'; wizObsConfirmed = false; slInfo = null; wizVisited.clear()`);
+  page.run(`renderWizStep = realRender; wizCurrent = 'welcome'; wizApp = 'obs'; wizObsByHand = false; obsInstalls = null; slInfo = null; wizVisited.clear()`);
 });
 
 test('a language setting reads as the server would show it', () => {
@@ -125,8 +139,6 @@ test('durations, rates and sizes are worded one way', () => {
     ['fmtUptime', 61, '1m 1s'],
     ['fmtUptime', 3_700, '1h 1m'],
     ['fmtUptime', 90_000, '1d 1h'],
-    ['fmtKbps', 999, '999 kbps'],
-    ['fmtKbps', 6000, '6.00 Mbps'],
     ['fmtLogTime', NaN, ''],
     ['fmtLogTime', 59.9, '0:59'],
     ['fmtLogTime', 61, '1:01'],
@@ -245,9 +257,9 @@ test('a card counts frames, cuts and reconnects once there is something to count
   assert.equal(card({ alive: true }).refs.meta.hidden, true, 'nothing sent yet: no counters');
   for (const [dest, text] of [
     [{ tags_sent: 1, cuts: 1, reconnects: 1 }, '1 frame · 1 cut · 1 reconnect'],
-    [{ tags_sent: 431, cuts: 2, reconnects: 0 }, '431 frames · 2 cuts · 0 reconnects'],
-    [{ tags_sent: 12_540, cuts: 0, reconnects: 3 }, '12.5k frames · 0 cuts · 3 reconnects'],
-    [{ tags_sent: 2_300_000 }, '2.3M frames · 0 cuts · 0 reconnects'],
+    [{ tags_sent: 431, cuts: 2, reconnects: 0 }, '431 frames · 2 cuts'],
+    [{ tags_sent: 12_540, cuts: 0, reconnects: 3 }, '12.5k frames · 3 reconnects'],
+    [{ tags_sent: 2_300_000 }, '2.3M frames'],
   ]) {
     const { refs } = card({ alive: true, bitrate_kbps: 6000, ...dest });
     assert.equal(refs.meta.hidden, false);

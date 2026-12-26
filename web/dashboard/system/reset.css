@@ -2,9 +2,7 @@
    cannot be undone. */
 .ic-modal-card{position:relative;width:min(520px,100%);background:linear-gradient(180deg,var(--bg-2),var(--surface));
   border:1px solid color-mix(in oklch,var(--err) 28%,var(--line));border-radius:14px;
-  box-shadow:0 24px 60px rgba(0,0,0,.5);padding:0;overflow:hidden;
-  animation:modalIn .22s var(--ease-out) both}
-@keyframes modalIn{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
+  box-shadow:0 24px 60px rgba(0,0,0,.5);padding:0;overflow:hidden}
 .ic-modal-head{display:flex;align-items:flex-start;gap:14px;padding:18px 22px 12px}
 /* The close button stays in the corner however short the title is. */
 .ic-modal-head>.ic-btn-tiny{flex:none;margin:-2px -6px 0 auto}

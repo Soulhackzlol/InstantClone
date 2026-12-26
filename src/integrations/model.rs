@@ -23,6 +23,8 @@ pub const MAX_HANDLERS: usize = 32;
 pub const MAX_STEPS: usize = 256;
 pub const MAX_DEPTH: usize = 4;
 const MAX_NAME_LEN: usize = 80;
+/// Chats a trigger can be limited to.
+const MAX_CHATS: usize = 30;
 pub const MAX_FOLDER_LEN: usize = 40;
 const MAX_PARAM_LEN: usize = 4000;
 const MAX_ID_LEN: usize = 40;
@@ -318,6 +320,8 @@ pub enum StepKind {
     Math,
     /// Wait for the next chat message that fits, up to a time limit.
     WaitChat,
+    /// Ask chat to pick an answer, and wait for the result (see `votes`).
+    Vote,
     /// Run one of this integration's blocks (`Trigger::Block`).
     Call,
     /// Switch a channel points reward made here on or off.
@@ -332,10 +336,16 @@ pub enum StepKind {
     /// Light, flash or relabel the phone deck keys that run this
     /// integration (see `deck`).
     DeckKey,
+    /// Keep a line big on the dock and the phone deck until it is done, or
+    /// take it down (see `pins`).
+    Pin,
+    /// Change chat overlays while they are on stream: a look for a while,
+    /// emoji, or what viewers may change on their own (see `chat_look`).
+    ChatLook,
 }
 
 impl StepKind {
-    pub const ALL: [StepKind; 29] = [
+    pub const ALL: [StepKind; 32] = [
         StepKind::Discord,
         StepKind::Chat,
         StepKind::Phone,
@@ -359,12 +369,15 @@ impl StepKind {
         StepKind::Viewer,
         StepKind::Math,
         StepKind::WaitChat,
+        StepKind::Vote,
         StepKind::Call,
         StepKind::Reward,
         StepKind::Channel,
         StepKind::Goal,
         StepKind::Dock,
         StepKind::DeckKey,
+        StepKind::Pin,
+        StepKind::ChatLook,
     ];
 
     pub fn id(self) -> &'static str {
@@ -392,12 +405,15 @@ impl StepKind {
             StepKind::Viewer => "viewer",
             StepKind::Math => "math",
             StepKind::WaitChat => "wait_chat",
+            StepKind::Vote => "vote",
             StepKind::Call => "call",
             StepKind::Reward => "reward",
             StepKind::Channel => "channel",
             StepKind::Goal => "goal",
             StepKind::Dock => "dock",
             StepKind::DeckKey => "deck_key",
+            StepKind::Pin => "pin",
+            StepKind::ChatLook => "chat_look",
         }
     }
 
@@ -434,6 +450,7 @@ impl StepKind {
                 ("action", "pick what the light does"),
             ],
             StepKind::Viewer => &[("value", "name the viewer value, like coins")],
+            StepKind::Vote => &[("answers", "write the answers chat can pick")],
             StepKind::Call => &[("block", "pick the block to run")],
             StepKind::Reward => &[("title", "pick the channel points reward")],
             StepKind::Goal => &[
@@ -447,7 +464,11 @@ impl StepKind {
             | StepKind::Math
             | StepKind::WaitChat
             // A title or a category: either is enough (see `validate_steps`).
-            | StepKind::Channel => &[],
+            | StepKind::Channel
+            // Each says what it needs by what it does (`validate_steps`).
+            | StepKind::ChatLook
+            // Taking them all down names none (see `validate_steps`).
+            | StepKind::Pin => &[],
         }
     }
 
@@ -806,11 +827,8 @@ fn validate_trigger(trigger: &Trigger, errors: &mut Vec<String>) {
             token,
             ..
         } => {
-            if hotkey.is_empty() && midi.is_empty() && token.is_empty() {
-                errors.push(
-                    "set a hotkey, a MIDI pad or a Stream Deck address for the button".to_string(),
-                );
-            }
+            // With none of the three it is still a button: a phone deck key or
+            // InstantClone's own Stream Deck key runs it by its id.
             if !token.is_empty() && (token.len() < 16 || !valid_id(token)) {
                 errors.push("the button's web address is invalid; make a new one".to_string());
             }
@@ -978,6 +996,26 @@ pub fn is_deck_color(color: &str) -> bool {
     hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// A Chat overlay step: what it does, and what that needs.
+fn chat_look_problems(step: &Step, missing: &mut Vec<String>, errors: &mut Vec<String>) {
+    let blank = |name: &str| step.param(name).trim().is_empty();
+    let ask = match step.param("action") {
+        "" => Some("pick what happens to the chat overlay"),
+        "look" => blank("look").then_some("pick the look the chat takes"),
+        "emoji" => blank("emoji").then_some("pick an emoji"),
+        "viewer" => blank("can").then_some("pick what viewers can change"),
+        "back" => None,
+        other => {
+            errors.push(format!("a Chat overlay step can't \"{other}\""));
+            None
+        }
+    };
+    missing.extend(ask.map(str::to_string));
+    if step.param("overlay").contains('{') {
+        errors.push("a chat overlay's name can't use variables".to_string());
+    }
+}
+
 fn validate_steps(
     steps: &[Step],
     depth: usize,
@@ -1048,6 +1086,15 @@ fn validate_steps(
         {
             missing.push("write the stream's new title or category".to_string());
         }
+        if step.kind == StepKind::Pin
+            && step.param("action") != "clear"
+            && step.param("text").trim().is_empty()
+        {
+            missing.push("write what the pin says".to_string());
+        }
+        if step.kind == StepKind::ChatLook {
+            chat_look_problems(step, missing, errors);
+        }
         // Like a reward: chat never picks which goal or timer is moved.
         if step.kind == StepKind::Goal && step.param("id").contains('{') {
             errors.push("a goal's or timer's name can't use variables".to_string());
@@ -1116,7 +1163,8 @@ fn validate_steps(
             | StepKind::Obs
             | StepKind::Counter
             | StepKind::Math
-            | StepKind::WaitChat => step.param("save_as"),
+            | StepKind::WaitChat
+            | StepKind::Vote => step.param("save_as"),
             _ => "",
         };
         if named.contains('{') {
@@ -1268,7 +1316,8 @@ fn roles_json(r: Roles) -> Value {
     ])
 }
 
-/// The known chat platforms listed, each once.
+/// The chats a trigger listens in, each once: a known platform, or one
+/// channel of it as `platform:channel` (`twitch:` is the logged-in one).
 fn platforms_from_json(v: Option<&Value>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in v
@@ -1277,7 +1326,14 @@ fn platforms_from_json(v: Option<&Value>) -> Vec<String> {
         .iter()
         .filter_map(Value::as_str)
     {
-        if super::chats::PLATFORMS.contains(&p) && !out.iter().any(|o| o == p) {
+        let is_chat = match p.split_once(':') {
+            Some(("twitch", "")) => true,
+            Some((platform, channel)) => {
+                super::chats::clean_channel(platform, channel).as_deref() == Some(channel)
+            }
+            None => super::chats::PLATFORMS.contains(&p),
+        };
+        if is_chat && out.len() < MAX_CHATS && !out.iter().any(|o| o == p) {
             out.push(p.to_string());
         }
     }
@@ -1830,6 +1886,42 @@ mod tests {
         );
     }
 
+    /// A switched-off "Run a block" step, or one with no block picked yet,
+    /// has nothing to be missing.
+    #[test]
+    fn only_a_block_that_would_run_can_be_missing() {
+        let problems_of = |step: Step| {
+            let mut i = sample();
+            i.handlers[0].steps = vec![step];
+            i.problems().incomplete.join("; ")
+        };
+        let call = Step::new(StepKind::Call, &[("block", "pay out")]);
+        assert!(problems_of(call.clone()).contains("pay out"));
+        let off = Step {
+            enabled: false,
+            ..call
+        };
+        assert!(!problems_of(off).contains("pay out"));
+        assert!(!problems_of(Step::new(StepKind::Call, &[])).contains("doesn't exist"));
+    }
+
+    #[test]
+    fn a_lights_brightness_is_1_to_100_or_a_variable() {
+        let complaints = |brightness: &str| {
+            let params = [("action", "on"), ("brightness", brightness)];
+            let (mut missing, mut errors) = (Vec::new(), Vec::new());
+            let step = Step::new(StepKind::Light, &params);
+            light_step_problems(&step, &mut missing, &mut errors);
+            errors
+        };
+        for fine in ["", "1", "100", "{args}"] {
+            assert!(complaints(fine).is_empty(), "{fine:?}");
+        }
+        for wrong in ["0", "101", "-5", "bright"] {
+            assert_eq!(complaints(wrong), ["a light's brightness is 1 to 100"]);
+        }
+    }
+
     #[test]
     fn the_values_integrations_read_are_found_wherever_they_are() {
         let mut i = sample();
@@ -2119,7 +2211,7 @@ mod tests {
     }
 
     #[test]
-    fn shortcuts_need_a_real_key_or_pad() {
+    fn a_buttons_key_pad_and_address_must_be_real() {
         let mut i = sample();
         let at = i.handlers.len() - 1;
         let button = |hotkey: &str, midi: &str, token: &str| Trigger::Shortcut {
@@ -2129,7 +2221,10 @@ mod tests {
             only_live: false,
         };
         i.handlers[at].trigger = button("", "", "");
-        assert!(i.validate().iter().any(|e| e.contains("set a hotkey")));
+        assert!(
+            i.validate().is_empty(),
+            "a phone or Stream Deck key runs it"
+        );
         i.handlers[at].trigger = button("K", "", "");
         assert!(i.validate().iter().any(|e| e.contains("isn't a hotkey")));
         i.handlers[at].trigger = button("", "note:1:36", "");

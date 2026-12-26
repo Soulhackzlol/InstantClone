@@ -169,3 +169,17 @@ test('the translator finds a string as it reads on screen', () => {
   const kept = { closest: selector => (selector.includes('translate') ? {} : null) };
   assert.equal(tr('Save settings', kept), 'Save settings', 'translate="no" keeps it');
 });
+
+test('texts put together from pieces read whole in the Spanish that ships', () => {
+  const tr = translator({ lang: 'es', strings });
+  const said = {
+    'OBS is reaching InstantClone. Nothing left your PC. You can stop streaming now.': 'OBS está llegando a InstantClone. No ha salido nada de tu PC. Ya puedes dejar de emitir.',
+    '2 destinations live · waiting for OBS · 4:03 left': '2 destinos en directo · esperando a OBS · quedan 4:03',
+    'Reopen OBS in Normal Mode and start streaming · 4:03 left': 'Vuelve a abrir OBS en modo normal y empieza a emitir · quedan 4:03',
+    '2 added · 1 live · 1 waiting for a 9:16 canvas': '2 añadidos · 1 en directo · 1 esperando un lienzo 9:16',
+    'Last seen 2 min ago · last key 4 min ago:': 'Visto por última vez hace 2 min · última tecla hace 4 min:',
+    'Detected Launchpad. Click a field in the MIDI column to map it.': 'Detectado: Launchpad. Haz clic en un campo de la columna MIDI para asignarlo.',
+    'cyan accent': 'acento cian',
+  };
+  for (const [en, es] of Object.entries(said)) assert.equal(tr(en), es);
+});

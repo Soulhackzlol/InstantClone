@@ -125,6 +125,15 @@ function fmtDelay(ms) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
+/** A delay inside a sentence, as the dashboard words it: 30s, 1m 05s, 1h 5m. */
+function sayDelay(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60), r = s % 60;
+  if (m >= 60) return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
+  return r ? `${m}m ${String(r).padStart(2, '0')}s` : `${m}m`;
+}
+
 /** A timer's clock: 4:05, or 1:02:09 past the hour. */
 function fmtClock(ms) {
   const total = Math.max(0, Math.ceil(ms / 1000));

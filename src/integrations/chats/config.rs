@@ -145,13 +145,17 @@ impl Config {
     }
 
     /// The chats to read now, each once.
-    pub(super) fn wanted(&self, live: &Live) -> Vec<Source> {
+    /// `streamed` are the Twitch channels streamed to besides the
+    /// logged-in one: the streamer's own chats too.
+    pub(super) fn wanted(&self, live: &Live, streamed: Vec<Chat>) -> Vec<Source> {
         let own = self.own().into_iter().filter(|c| match c.platform {
             "tiktok" => live.is("any"),
             platform => live.is(platform),
         });
         let via = self.via.iter().filter(|_| live.is("via")).cloned();
-        let mut wanted: Vec<Source> = own
+        let mut wanted: Vec<Source> = streamed
+            .into_iter()
+            .chain(own)
             .chain(via)
             .map(|chat| Source { chat, policy: None })
             .collect();
@@ -380,17 +384,11 @@ mod tests {
 
     fn msg(login: &str, is_mod: bool) -> ChatMessage {
         ChatMessage {
-            id: String::new(),
             user_login: login.into(),
             display_name: login.into(),
             text: "!hug".into(),
-            is_broadcaster: false,
             is_mod,
-            is_vip: false,
-            is_sub: false,
-            from_shared_chat: false,
-            emotes: Vec::new(),
-            room: String::new(),
+            ..ChatMessage::default()
         }
     }
 

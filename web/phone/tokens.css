@@ -5,9 +5,9 @@
   --mono:"Cascadia Mono",Consolas,ui-monospace,"SF Mono",Menlo,monospace;
   --bg:#07080a;--bg-2:#0c0e12;--surface:#11141a;--surface-2:#171b22;--surface-3:#1f242d;
   --line:rgba(255,255,255,.10);--line-2:rgba(255,255,255,.18);
-  --fg:oklch(0.97 0.005 230);--fg-2:oklch(0.80 0.012 230);--fg-3:oklch(0.62 0.015 230);--fg-4:oklch(0.50 0.018 230);
+  --fg:oklch(0.97 0.005 230);--fg-2:oklch(0.80 0.012 230);--fg-3:oklch(0.66 0.015 230);--fg-4:oklch(0.57 0.018 230);
   --accent:oklch(0.82 0.13 220);--accent-ink:#051018;--accent-glow:oklch(0.82 0.13 220 / .22);
-  --live:oklch(0.78 0.18 145);--warn:oklch(0.80 0.17 65);--danger:oklch(0.72 0.21 25);--idle:oklch(0.55 0.015 230);
+  --live:oklch(0.78 0.18 145);--warn:oklch(0.80 0.17 65);--danger:oklch(0.72 0.21 25);--idle:oklch(0.60 0.015 230);
   --shadow-1:0 1px 0 rgba(255,255,255,.05) inset,0 1px 2px rgba(0,0,0,.45);
   --ease-out:cubic-bezier(.2,.7,.2,1);
   --tint:var(--accent);

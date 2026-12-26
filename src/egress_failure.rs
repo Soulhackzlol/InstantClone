@@ -38,6 +38,58 @@ pub const UNKNOWN: &str = "Couldn't connect to the platform.";
 pub const EB_SESSION_LOST: &str = "InstantClone restarted during an Enhanced Broadcasting stream, \
      and Twitch won't take that session back. Stop and start streaming in OBS to begin a new one.";
 
+/// Failed connects in a row before a platform that never went live counts
+/// as down: about ten seconds, so a blip at the start says nothing.
+const FAILS_TO_BE_DOWN: u32 = 3;
+
+/// The longest wait between two tries at a destination that keeps failing.
+const RETRY_MAX: Duration = Duration::from_secs(30);
+/// The same while it looks like the streamer's internet went away: viewers
+/// are looking at a frozen stream, and the platform isn't the one refusing.
+const RETRY_MAX_OFFLINE: Duration = Duration::from_secs(5);
+/// Down for longer than this, it is no blip any more.
+const BLIP: Duration = Duration::from_secs(180);
+
+/// The longest wait before the next try, from why the last one failed and
+/// how long ago this destination streamed fine (`None`: not yet).
+pub fn longest_wait(advice: Option<&str>, last_good: Option<Duration>) -> Duration {
+    let offline = matches!(advice, Some(NOT_FOUND | TIMED_OUT | UNREACHABLE));
+    if offline && last_good.is_some_and(|ago| ago < BLIP) {
+        RETRY_MAX_OFFLINE
+    } else {
+        RETRY_MAX
+    }
+}
+
+/// When a destination that can't connect is announced as down. A session
+/// that drops announces itself; one that never started (a wrong address, no
+/// answer) would otherwise fail in silence for the whole stream.
+#[derive(Default)]
+pub struct DownNotice {
+    fails: u32,
+    told: bool,
+}
+
+impl DownNotice {
+    /// It went live, or OBS isn't sending: the next failure is news again.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Its session dropped, which was announced.
+    pub fn dropped(&mut self) {
+        self.told = true;
+    }
+
+    /// A connect failed. True when that is worth announcing now.
+    pub fn failed(&mut self) -> bool {
+        self.fails += 1;
+        let is_news = !self.told && self.fails >= FAILS_TO_BE_DOWN;
+        self.told |= is_news;
+        is_news
+    }
+}
+
 /// The last failed attempt to stream to one destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressFailure {
@@ -134,12 +186,63 @@ pub fn advice_for(err: &io::Error, quick_drop: bool) -> &'static str {
     UNKNOWN
 }
 
+/// Plain advice for a connection that never got as far as streaming. Hung
+/// up on before it ever worked (`worked_before` false), the key or the
+/// address is wrong: there is no stream to have dropped.
+pub fn advice_for_connect(err: &io::Error, worked_before: bool) -> &'static str {
+    match advice_for(err, false) {
+        DROPPED if !worked_before => CLOSED_AT_START,
+        advice => advice,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_platform_that_never_connects_is_announced_once() {
+        let mut notice = DownNotice::default();
+        assert!(!notice.failed() && !notice.failed());
+        assert!(notice.failed(), "the third in a row");
+        assert!(!notice.failed(), "and not again");
+        notice.reset();
+        assert!(!notice.failed(), "a new stream starts over");
+        // A drop already said it: failing to come back isn't news.
+        notice.reset();
+        notice.dropped();
+        assert!((0..10).all(|_| !notice.failed()));
+    }
+
+    /// Losing the internet mid-stream keeps the tries close together, so
+    /// viewers get the stream back at once; a platform that refuses, or one
+    /// that never worked, is asked less and less.
+    #[test]
+    fn an_internet_blip_is_retried_sooner() {
+        let just_now = Some(Duration::from_secs(20));
+        for advice in [NOT_FOUND, TIMED_OUT, UNREACHABLE] {
+            assert_eq!(longest_wait(Some(advice), just_now), RETRY_MAX_OFFLINE);
+            assert_eq!(longest_wait(Some(advice), Some(BLIP)), RETRY_MAX);
+            assert_eq!(longest_wait(Some(advice), None), RETRY_MAX);
+        }
+        for advice in [KEY_REJECTED, CLOSED_AT_START, REFUSED, DROPPED] {
+            assert_eq!(longest_wait(Some(advice), just_now), RETRY_MAX);
+        }
+        assert_eq!(longest_wait(None, just_now), RETRY_MAX);
+    }
+
     fn other(text: &str) -> io::Error {
         io::Error::other(text.to_string())
+    }
+
+    #[test]
+    fn a_connection_hung_up_on_before_it_ever_worked_is_not_a_drop() {
+        let reset = io::Error::from(io::ErrorKind::ConnectionReset);
+        assert_eq!(advice_for_connect(&reset, false), CLOSED_AT_START);
+        assert_eq!(advice_for_connect(&reset, true), DROPPED);
+        assert_eq!(advice_for_connect(&other("something odd"), false), UNKNOWN);
+        let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
+        assert_eq!(advice_for_connect(&refused, false), REFUSED);
     }
 
     /// A refused publish points at the stream key; network failures say what
@@ -162,6 +265,18 @@ mod tests {
             let reset = io::Error::from(io::ErrorKind::ConnectionReset);
             assert_eq!(advice_for(&reset, true), CLOSED_AT_START);
             assert_eq!(advice_for(&reset, false), DROPPED);
+        }
+        // a stream that ran and broke is a drop, whether the kind or only
+        // the text says so
+        {
+            use io::ErrorKind::{BrokenPipe, ConnectionAborted, UnexpectedEof};
+            for kind in [BrokenPipe, ConnectionAborted, UnexpectedEof] {
+                let error = io::Error::new(kind, "os error");
+                assert_eq!(advice_for(&error, false), DROPPED, "{kind:?}");
+            }
+            for text in ["early eof", "Connection reset by peer (os error 104)"] {
+                assert_eq!(advice_for(&other(text), false), DROPPED, "{text}");
+            }
         }
         // socket failures get their own advice
         {

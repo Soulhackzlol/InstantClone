@@ -9,11 +9,19 @@
   padding:10px 16px;border-radius:10px;border:1px solid var(--line-2);background:var(--surface-3);
   color:var(--fg);font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;
   transition:transform .15s var(--ease-out),background .15s var(--ease-out),border-color .15s var(--ease-out),
-             box-shadow .15s var(--ease-out)}
+             box-shadow .15s var(--ease-out),scale .2s var(--ease-out)}
 .ic-btn:hover:not(:disabled,.ic-btn-disabled){background:color-mix(in oklch,var(--tint) 7%,var(--surface-3));
   border-color:color-mix(in oklch,var(--tint) 38%,rgba(255,255,255,.16));
   box-shadow:0 8px 20px -12px color-mix(in oklch,var(--tint) 70%,transparent);transform:translateY(-1px)}
-.ic-btn:active{transform:scale(.96);transition-duration:.08s}
+/* Every control gives way under the press and springs back on release, from
+   wherever it is. `scale`, not `transform`: it adds to a hover's lift instead
+   of losing to it. Wide ones give less, or their edges would travel too far. */
+:is(.ic-btn,.ic-btn-tiny,.tab,.sub-tab,.cp-profile-chip,.hdr-round,.dcard-act,.dcard-chat,.dcard-why-btn,
+  .ovg-zoom,.ovg-tile,.dest-form-x,.st-sim,.st-st,.st-auto,.st-tabs button):active:not(:disabled,.ic-btn-disabled){scale:.96;transition-duration:.08s}
+:is(.dest-add,.ig-rail-h,.ig-card .dcard-screen):active:not(:disabled){scale:.985;transition-duration:.08s}
+/* A row as wide as the page darkens instead: it opens, it does not move. */
+:is(.ig-activity-box>summary,.ig-act-row.link,summary.set-row):active,#obs-reg-manage:active::before{
+  background:color-mix(in oklch,var(--fg) 7%,transparent);transition-duration:.05s}
 /* Cards ease in, staggered, when their tab opens (see staggerIn). No end
    opacity: each card fades to its own, so a switched-off one is dim from
    the start instead of bright until the animation ends. */
@@ -58,7 +66,7 @@
 .ic-btn-ghost:hover{background:color-mix(in oklch,var(--tint) 8%,var(--surface-3));color:var(--fg)}
 .ic-btn-tiny{appearance:none;background:transparent;border:0;width:28px;height:28px;border-radius:6px;
   display:inline-flex;align-items:center;justify-content:center;color:var(--fg-3);cursor:pointer;
-  transition:background .15s var(--ease-out),color .15s var(--ease-out);flex:0 0 auto}
+  transition:background .15s var(--ease-out),color .15s var(--ease-out),scale .2s var(--ease-out);flex:0 0 auto}
 .ic-btn-tiny:hover{background:color-mix(in oklch,var(--tint) 12%,var(--surface-3));color:var(--fg)}
 .ic-btn.big{padding:12px 22px;font-size:14px}
 
@@ -114,7 +122,7 @@ select.ic-input{appearance:none;-webkit-appearance:none;cursor:pointer;padding-r
 }
 @keyframes optionIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){
-  .ic-btn:hover{transform:none}
+  .ic-btn:hover:not(:disabled,.ic-btn-disabled){transform:none}
   select.ic-input::picker(select){transform:none}
   select.ic-input:open option{animation:none}
 }

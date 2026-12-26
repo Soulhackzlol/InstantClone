@@ -1,0 +1,83 @@
+/* - Overlay > Chat: its editor over the dashboard, and the Studio's chat
+   choices ------------------------------------------------------------- */
+/* (Dark like the page in it, or the browser paints it an opaque back.) */
+.ovc-modal iframe{flex:1;display:block;width:100%;min-height:0;border:0;color-scheme:dark}
+@media (max-width:900px){
+  .ovc-modal{padding:0}
+  .ovc-modal .st-modal-card{width:100%;height:100%;border:0;border-radius:0}
+}
+
+/* A look as a small chat in it: a name in its platform's colour, its words. */
+.ovc-mini{--u:1px;display:flex;flex-direction:column;justify-content:center;gap:calc(5 * var(--u));width:100%;height:calc(52 * var(--u));padding:calc(6 * var(--u)) calc(7 * var(--u));
+  box-sizing:border-box;border-radius:calc(7 * var(--u))}
+.ovc-mini>i{display:flex;align-items:center;gap:calc(4 * var(--u));align-self:flex-start;border-radius:calc(5 * var(--u));box-shadow:none}
+.ovc-mini>i::before,.ovc-mini>i::after{content:"";height:calc(4 * var(--u));border-radius:99px}
+.ovc-mini>i::before{width:calc(14 * var(--u));background:var(--c)}
+.ovc-mini>i::after{width:calc(var(--w) * var(--u));background:rgba(255,255,255,.72)}
+.ovc-mini>i:nth-child(1){--c:#a970ff;--w:28}.ovc-mini>i:nth-child(2){--c:#53fc18;--w:16}.ovc-mini>i:nth-child(3){--c:#ff4e45;--w:34}
+.ovc-mini[data-look="cards"]{gap:calc(3 * var(--u))}
+.ovc-mini[data-look="cards"]>i{padding:calc(4 * var(--u)) calc(6 * var(--u));background:rgba(255,255,255,.12)}
+.ovc-mini[data-look="panel"]{background:rgba(255,255,255,.1)}
+/* Pointed at, its lines arrive as they would on stream. */
+@keyframes ovc-line{from{opacity:0;translate:0 calc(7 * var(--u))}}
+.ovc-look:is(:hover,:focus-visible) .ovc-mini>i{animation:ovc-line .42s var(--ease-panel) both}
+.ovc-look:is(:hover,:focus-visible) .ovc-mini>i:nth-child(2){animation-delay:70ms}
+.ovc-look:is(:hover,:focus-visible) .ovc-mini>i:nth-child(3){animation-delay:140ms}
+
+.ovc-look,.ovc-chip,.ovc-plat{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--fg-2);font:500 12px var(--sans);cursor:pointer;
+  transition:scale .15s var(--ease-out),color .18s var(--ease-out),border-color .18s var(--ease-out),background-color .18s var(--ease-out),box-shadow .18s var(--ease-out)}
+:is(.ovc-look,.ovc-chip,.ovc-plat):hover{color:var(--fg);border-color:var(--line-2)}
+:is(.ovc-look,.ovc-chip,.ovc-plat):active{scale:.96;transition-duration:.08s}
+:is(.ovc-look,.ovc-chip,.ovc-plat):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ovc-looks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ovc-look{display:flex;flex-direction:column;align-items:center;gap:4px;padding:5px 5px 7px;border-radius:11px}
+.ovc-look .ovc-mini{background-color:var(--bg-1)}
+.ovc-look .ovc-mini[data-look="panel"]{background-color:var(--surface-3)}
+:is(.ovc-look,.ovc-chip).on{color:var(--fg);border-color:color-mix(in oklch,var(--accent) 60%,transparent);background:color-mix(in oklch,var(--accent) 10%,var(--surface));
+  box-shadow:0 0 0 1px color-mix(in oklch,var(--accent) 30%,transparent)}
+
+.ovc-chips{display:flex;flex-wrap:wrap;gap:6px}
+.ovc-chip{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:0 11px;border-radius:999px}
+.ovc-move{flex:none;width:12px;height:5px;border-radius:99px;background:var(--fg-4);transition:background-color .18s var(--ease-out)}
+.ovc-chip.on .ovc-move{background:var(--accent)}
+@keyframes ovc-in-up{from{opacity:0;translate:0 7px}}
+@keyframes ovc-in-side{from{opacity:0;translate:-9px 0}}
+@keyframes ovc-in-pop{from{opacity:0;scale:.3}}
+@keyframes ovc-in-fade{from{opacity:0}}
+@keyframes ovc-in-none{0%,49%{opacity:0}50%{opacity:1}}
+@keyframes ovc-out-fade{70%,to{opacity:0}}
+@keyframes ovc-out-side{70%,to{opacity:0;translate:-9px 0}}
+@keyframes ovc-out-shrink{70%,to{opacity:0;scale:.3}}
+@keyframes ovc-out-none{40%,99%{opacity:0}}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move{animation-duration:.55s;animation-timing-function:var(--ease-panel)}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="comes-up"]{animation-name:ovc-in-up}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="comes-side"]{animation-name:ovc-in-side}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="comes-pop"]{animation-name:ovc-in-pop;animation-timing-function:var(--ease-spring)}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="comes-fade"]{animation-name:ovc-in-fade}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="comes-none"]{animation-name:ovc-in-none}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="goes-fade"]{animation-name:ovc-out-fade}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="goes-side"]{animation-name:ovc-out-side}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="goes-shrink"]{animation-name:ovc-out-shrink}
+.ovc-chip:is(:hover,:focus-visible) .ovc-move[data-move="goes-none"]{animation-name:ovc-out-none}
+
+/* Whose messages show: each platform's mark, in its colour while it does. */
+.ovc-plats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ovc-plat{display:grid;place-items:center;height:38px;border-radius:10px}
+.ovc-plat svg{width:17px;height:17px;color:var(--fg-4);opacity:.55;scale:.88;transition:color .2s var(--ease-out),opacity .2s var(--ease-out),scale .28s var(--ease-spring)}
+.ovc-plat.on svg{color:var(--pc);opacity:1;scale:1}
+.ovc-plat.on{background:var(--surface-2)}
+
+/* The chosen overlay's name, typed where it reads. */
+.ovg-title:not([contenteditable="false"]){margin:-3px -7px;padding:3px 7px;border-radius:7px;cursor:text;outline:none;
+  transition:background-color .15s var(--ease-out),box-shadow .15s var(--ease-out)}
+.ovg-title:not([contenteditable="false"]):hover{background:var(--surface-2)}
+.ovg-title:not([contenteditable="false"]):focus{background:var(--bg-1);box-shadow:0 0 0 1.5px var(--accent);text-overflow:clip}
+/* An overlay just made, or brought back, arrives in the list. */
+@keyframes ovg-arrive{from{opacity:0;translate:0 -8px;scale:.97}}
+.ovg-tile.arrived{animation:ovg-arrive .36s var(--ease-panel) both}
+
+@media (prefers-reduced-motion:reduce){
+  .ovg-tile.arrived,.ovc-mini>i,.ovc-move{animation:none!important}
+  .ovc-plat svg,.ovc-look,.ovc-chip,.ovc-plat{transition:none}
+  :is(.ovc-look,.ovc-chip,.ovc-plat):active{scale:1}
+}

@@ -62,8 +62,14 @@ const CHECKS = [
     read: readCargoTest,
   },
   {
+    // The page tests open the app itself, and only one built from the code as it is.
+    name: 'Build',
+    proves: 'the app the page tests open is this code',
+    run: ['cargo', 'build', '--release'],
+  },
+  {
     name: 'Page tests',
-    proves: "the dashboard's own logic holds, without a browser",
+    proves: 'every page works, on its own and in the real app',
     run: [process.execPath, '--test', '--test-reporter=tap', 'web/tests/*.test.mjs'],
     read: readTap,
   },

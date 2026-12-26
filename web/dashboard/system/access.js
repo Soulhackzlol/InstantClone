@@ -61,7 +61,7 @@ async function enableAuth(btn, inputId){
 }
 
 async function disableAuth(btn){
-  if (!confirm('Turn off the password? The dashboard becomes open to anyone who can reach it.')) return;
+  if (!(await askFirst({title: 'Turn off the password?', text: 'The dashboard becomes open to anyone who can reach it.', yes: 'Turn off'}))) return;
   if (btn){ btn.disabled = true; }
   const r = await postAction('/auth/disable');
   if (r.ok){ toast('Password disabled', 'ok'); await loadConfig(); }
@@ -70,7 +70,7 @@ async function disableAuth(btn){
 }
 
 async function regenDock(btn){
-  if (!confirm('Regenerate the dock URL? The current one stops working and you must repaste the new URL into OBS.')) return;
+  if (!(await askFirst({title: 'Make a new dock address?', text: 'The one you have stops working: paste the new one into OBS.', yes: 'Make a new one'}))) return;
   if (btn){ btn.disabled = true; }
   const r = await postAction('/auth/regen-dock');
   if (r.ok){
@@ -96,19 +96,31 @@ function renderLanWarning(){
   const ingest = $('s-ibind').checked;
   const hasKey = !!($('s-ingest-key') && $('s-ingest-key').value.trim());
   const parts = [];
-  if (web && !_authEnabled) parts.push('The web UI has no password, so anyone on your network can change the delay, cut and edit destinations. Integrations can’t be set up to run programs or write files until you set a Dashboard password above.');
-  if (ingest && !hasKey) parts.push('InstantClone accepts any stream key, so anyone on your network can stream into it. Set a stream key for InstantClone above to lock it.');
+  if (web && !_authEnabled) parts.push('The web UI has no password, so anyone on your network can change the delay, cut and edit destinations. Integrations can’t be set up to run programs or write files until you set a Dashboard password.');
+  if (ingest && !hasKey) parts.push('InstantClone accepts any stream key, so anyone on your network can stream into it. Set a stream key for InstantClone to lock it.');
   const on = parts.length > 0;
   $('lan-warn').hidden = !on;
-  if (on) $('lan-warn-text').textContent = parts.join(' ') + ' Only enable on a network you trust.';
+  // A text node for each: the translator reads them one by one.
+  if (on) $('lan-warn-text').replaceChildren(...parts.flatMap(part => [part, ' ']), 'Only enable on a network you trust.');
 }
 
+// "main" is an example; a key of your own is hidden until shown, and a new
+// one is hidden again.
+function showObsKey(key){
+  const el = $('obs-key'), toggle = $('obs-key-toggle');
+  if (el.textContent === (key || 'main') && toggle.hidden === !key) return;
+  el.textContent = key || 'main';
+  el.classList.toggle('blur-secret', !!key);
+  el.classList.remove('revealed');
+  el.title = key ? 'Hidden to prevent leaks on stream. Use Show to reveal.' : '';
+  toggle.hidden = !key;
+  toggle.textContent = 'Show';
+}
 // Reflect the current ingest key across the OBS tab: the copyable Stream key,
 // the helper note, the input, and the LAN warning (a set key removes the
 // "anyone can publish" line).
 function applyIngestKey(key){
-  const codeEl = $('obs-key');
-  if (codeEl) codeEl.textContent = key || 'main';
+  showObsKey(key || '');
   const inp = $('s-ingest-key');
   if (inp && document.activeElement !== inp) inp.value = key || '';
   const note = $('obs-key-note');
@@ -149,6 +161,9 @@ async function saveIngestKey(btn){
   if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
   const r = await postAction('/config', new URLSearchParams({ingest_key: key}));
   if (r.ok){
+    // The reload that follows a save brings no news: it must not write over
+    // a key typed or generated since.
+    dataChanged('ingest-key', key);
     applyIngestKey(key);
     if (msg) msg.textContent = key
       ? 'Locked. Set this as your OBS stream key.'
@@ -175,15 +190,19 @@ async function saveOverlaysDir(btn){
   if (btn){ btn.disabled = false; btn.textContent = label || 'Save'; }
 }
 
+// Saves what changed here, and only that: a page left open since before
+// another window changed something must not put the old value back. True when
+// it saved.
 async function saveSettings(){
-  if (_savingSettings) return; // guard against a double-click double-POST
+  if (_savingSettings) return true; // guard against a double-click double-POST
   const btn = document.querySelector('#sys-foot .ic-btn-primary');
-  const body = settingsBody();
+  const body = settingsBody(), was = new URLSearchParams(settingsSnapshot || '');
+  const changed = new URLSearchParams([...body].filter(([key, value]) => was.get(key) !== value));
   const oldWebPort = lastConfig ? +lastConfig.web_port : 0;
   _savingSettings = true;
   if (btn){ btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
-    const j = await(await fetch('/config',{method:'POST',body})).json();
+    const j = await(await fetch('/config',{method:'POST',body:changed})).json();
     if (j.ok){
       flashFieldErrors(null);
       $('s-msg').textContent = '';
@@ -195,15 +214,16 @@ async function saveSettings(){
       if (oldWebPort && newWebPort !== oldWebPort && +location.port === oldWebPort){
         settingsMarkClean();
         waitForRestart({port: newWebPort, text: 'The dashboard moved to port ' + newWebPort + '. Taking you there.'});
-        return;
+        return true;
       }
       if (languageOf(body.get('ui_language')) !== document.documentElement.lang){
         settingsMarkClean();
         reloadForLanguage();
-        return;
+        return true;
       }
       // The restart banner follows the server's restart_pending (applyState).
       loadConfig({resetSystem: true});
+      return true;
     } else { flashFieldErrors(j.error); toastFailure("Couldn't save settings", {answered:true, error:j.error}); showSettingsError(j.error); }
   } catch(_){
     toastFailure("Couldn't save settings", {answered:false, error:NOT_REACHED});
@@ -213,4 +233,5 @@ async function saveSettings(){
     if (btn){ btn.disabled = false; btn.textContent = 'Save settings'; }
     updateSaveBar();
   }
+  return false;
 }

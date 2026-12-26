@@ -462,6 +462,25 @@ fn alert_json(a: &Alert) -> Value {
     ])
 }
 
+/// `text` as its bare words: lower case, no accents, and none of the signs
+/// around a word ("¡Sí!" is "si", "#2" is "2").
+pub(super) fn bare_words(text: &str) -> Vec<String> {
+    let plain = |c: char| match c {
+        'á' | 'à' | 'â' | 'ã' => 'a',
+        'é' | 'è' | 'ê' => 'e',
+        'í' | 'ì' | 'î' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' => 'o',
+        'ú' | 'ù' | 'û' => 'u',
+        c => c,
+    };
+    text.to_lowercase()
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(|word| word.chars().map(plain).collect())
+        .collect()
+}
+
 /// `text` on one line (control characters as spaces), at most `max`
 /// characters, trimmed.
 pub(super) fn one_line(text: &str, max: usize) -> String {

@@ -9,14 +9,15 @@
 .w-sl-import[hidden]{display:none}
 /* Wizard step 1: which app streams. A two-way switch in the tab strip's
    style, its indicator sliding between the halves the way the tabs' does. */
-.w-app-switch{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;margin-top:4px;
+.w-app-switch{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:4px;margin-top:4px;
   background:var(--surface);border:1px solid var(--line);border-radius:12px}
 .w-app-switch[hidden]{display:none}
-.w-app-ind{position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:9px;
+.w-app-ind{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:9px;
   background:var(--surface-3);border:1px solid var(--line-2);
   box-shadow:0 6px 18px -10px color-mix(in oklch,var(--accent) 55%,transparent);
   transition:transform .32s var(--ease-out)}
 .w-app-switch[data-app="streamlabs"] .w-app-ind{transform:translateX(100%)}
+.w-app-switch[data-app="streamelements"] .w-app-ind{transform:translateX(200%)}
 .w-app{appearance:none;position:relative;z-index:1;display:flex;align-items:center;gap:12px;min-width:0;
   padding:12px 14px;border:0;border-radius:9px;background:transparent;color:var(--fg-3);
   text-align:left;cursor:pointer;transition:color .2s var(--ease-out)}
@@ -34,9 +35,9 @@
 .w-app-name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .w-app-sub{font-size:11.5px;color:var(--fg-3)}
 @media (max-width:520px){
-  .w-app{gap:9px;padding:8px 9px}
+  .w-app{flex-direction:column;gap:7px;padding:10px 4px;text-align:center}
   .w-app-mark{width:28px;height:28px}
-  .w-app-name{white-space:normal;line-height:1.25}
+  .w-app-name{font-size:12px;white-space:normal;line-height:1.25}
 }
 /* Each app's steps fold open and shut on grid rows, like the OBS step's
    nodes, so switching morphs the height instead of jumping. */
@@ -47,14 +48,14 @@
 .w-app-pane:not(.on) .w-app-pane-body{visibility:hidden;transition:visibility 0s .36s}
 .w-app-pane .w-app-pane-body>*{transform:translateY(6px);transition:transform .36s var(--ease-out)}
 .w-app-pane.on .w-app-pane-body>*{transform:none}
-.wiz-sl-card{margin-top:28px}
+.wiz-sl-card{margin-top:16px}
 /* OBS tab: its sub-tabs pick which app's setup shows. */
 .obs-app-tabs{align-self:flex-start;max-width:100%}
-.obs-app-tabs[hidden]{display:none}
 .sub-tab-mark{display:inline-flex}
 .obs-app-note{margin:-6px 0 0}
-.obs-grid[data-app="obs"] [data-tab-app="streamlabs"],
-.obs-grid[data-app="streamlabs"] [data-tab-app="obs"]{display:none}
+.obs-grid[data-app="obs"] [data-tab-app]:not([data-tab-app="obs"]),
+.obs-grid[data-app="streamlabs"] [data-tab-app]:not([data-tab-app="streamlabs"]),
+.obs-grid[data-app="streamelements"] [data-tab-app]:not([data-tab-app="streamelements"]){display:none}
 .obs-grid [data-tab-app]{animation:appPaneIn .32s var(--ease-out)}
 @keyframes appPaneIn{from{opacity:0;transform:translateY(6px)}}
 @media (prefers-reduced-motion:reduce){.obs-grid [data-tab-app]{animation:none}}
@@ -75,7 +76,8 @@
   background:color-mix(in oklch,var(--accent) 6%,var(--surface-2))}
 @keyframes obsInstIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .obs-inst-pick{position:relative;display:flex;align-items:center;gap:10px;flex:1;min-width:0;cursor:pointer}
-.obs-inst-cb{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+/* Outweighs the switch every other checkbox is drawn as. */
+.obs-inst-pick input.obs-inst-cb[type="checkbox"]{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 .obs-inst-box{flex:none;display:grid;place-items:center;width:18px;height:18px;border-radius:5px;
   border:1.5px solid var(--line-2);background:var(--bg-2);
   transition:background .18s var(--ease-out),border-color .18s var(--ease-out),transform .22s var(--ease-spring)}
@@ -94,6 +96,15 @@
 .obs-inst-name{font-size:13px;font-weight:600;color:var(--fg)}
 .obs-inst-path{font-size:11px;color:var(--fg-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .obs-inst .obs-reg-pill{flex:none}
+/* Registered: nothing to pick, so no box; the pill says it. */
+.obs-inst.done .obs-inst-box{display:none}
+.obs-inst.done .obs-inst-mark{color:var(--live)}
+.obs-inst-off{flex:none;appearance:none;background:none;border:0;border-radius:7px;padding:6px 8px;font:inherit;font-size:12px;
+  color:var(--fg-3);cursor:pointer;transition:color .15s,background-color .15s,transform .12s}
+.obs-inst-off[hidden]{display:none}
+.obs-inst-off:hover{color:var(--fg);background:var(--surface-2)}
+.obs-inst-off:active{transform:scale(.96)}
+.obs-inst-off:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .obs-inst-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}
 .obs-inst-btns{display:flex;gap:8px;margin-left:auto}
 .obs-inst-btns [hidden]{display:none}
@@ -129,7 +140,6 @@
 .obs-add-toggle[hidden]{display:none}
 @keyframes obsPickWait{50%{opacity:.55}}
 .obs-add-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
-.wiz-obs-manual{margin-top:14px}
 @media (max-width:560px){.obs-inst-path{display:none}}
 @media (prefers-reduced-motion:reduce){
   .obs-inst,.obs-inst-box,.obs-inst-box svg,.obs-add-toggle,.obs-inst-acts,.obs-inst-act{animation:none;transition:none}
@@ -139,9 +149,85 @@
 .app-mark svg{width:16px;height:16px}
 .obs-reg-card{background:linear-gradient(180deg,rgba(90,200,250,.07) 0%,var(--bg-2) 60%);
   border-color:rgba(90,200,250,.32)}
-.obs-manual-card{opacity:.94}
+/* Set up: one line, until a click anywhere on it opens the rest. Its button
+   is the arrow the rows under it have, and covers the whole line. */
+#obs-reg-manage{appearance:none;flex:none;width:20px;height:20px;padding:0;border:0;background:none;cursor:pointer}
+#obs-reg-manage::before{content:"";position:absolute;inset:-18px -20px;border-radius:14px;transition:background .15s var(--ease-out)}
+#obs-reg-manage:hover::before{background:color-mix(in oklch,var(--fg) 3%,transparent)}
+#obs-reg-manage:focus-visible{outline:none}
+#obs-reg-manage:focus-visible::before{outline:2px solid var(--accent);outline-offset:-2px}
+#obs-reg-manage::after{content:"";display:block;width:7px;height:7px;margin:0 auto;border:solid var(--fg-3);border-width:1.6px 1.6px 0 0;
+  transform:rotate(45deg);transition:transform .2s var(--ease-out)}
+#obs-reg-manage[aria-expanded="true"]::after{transform:rotate(135deg)}
+.obs-reg-card[data-view="done"] .obs-card-head{position:relative}
+.obs-done-ic,.obs-done-title,.obs-reg-card:not([data-view="done"]) #obs-reg-manage{display:none}
+.obs-reg-card[data-view="done"]{padding:18px 20px;border-color:color-mix(in oklch,var(--live) 30%,var(--line));
+  background:linear-gradient(90deg,color-mix(in oklch,var(--live) 10%,var(--bg-2)),var(--bg-2) 60%)}
+.obs-reg-card[data-view="done"] .obs-card-head{align-items:center;gap:16px}
+.obs-reg-card[data-view="done"] .obs-card-titles{gap:2px}
+.obs-reg-card[data-view="done"] :is(.obs-card-head .ic-label,.obs-reg-intro,#obs-reg-pill){display:none}
+.obs-reg-card[data-view="done"] .obs-done-title{display:block;font-size:16px;font-weight:600;color:var(--fg)}
+.obs-reg-card[data-view="done"] .obs-done-ic{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:11px;
+  color:var(--live);background:color-mix(in oklch,var(--live) 14%,var(--bg-1));border:1px solid color-mix(in oklch,var(--live) 30%,var(--line))}
+.obs-done-ic svg{width:19px;height:19px}
+.obs-reg-card[data-view="done"] .obs-reg-status{margin:0}
+.obs-reg-more[hidden],.obs-facts[hidden]{display:none}
+.obs-reg-card[data-view="done"] .obs-reg-more{padding-top:14px}
+/* Its two small links share one line. */
+.obs-reg-card[data-view="done"] .obs-reg-more:not([hidden]){display:flex;flex-wrap:wrap;gap:0 20px}
+.obs-reg-card[data-view="done"] .obs-reg-more>*{flex:1 1 100%;min-width:0}
+.obs-reg-card[data-view="done"] .obs-reg-more>.obs-reg-foot{flex:1 1 300px;margin-top:5px;padding-top:0;border-top:0}
+.obs-reg-card[data-view="done"] .obs-reg-more>.obs-installs-host:not(:has(.obs-inst)){flex:0 0 auto;order:1}
+.obs-reg-card[data-view="done"] .obs-installs-host:not(:has(.obs-inst)) .obs-inst-foot{margin-top:7px}
+.obs-reg-card[data-view="done"] .obs-reg-more>.obs-reg-msg:empty{display:none}
+/* What arrives from OBS, a tile a fact: the name, the value, what it means. */
+.obs-facts{display:flex;flex-wrap:wrap;gap:1px;margin:0;overflow:hidden;border-radius:12px;
+  background:var(--line);border:1px solid var(--line)}
+.obs-fact{display:flex;flex-direction:column;gap:3px;flex:1 1 150px;min-width:0;padding:12px 14px 13px;background:var(--bg-2)}
+.obs-fact:has(>.mono){flex-basis:226px}
+.obs-fact[hidden]{display:none}
+.obs-fact dt{font-size:11.5px;color:var(--fg-3)}
+.obs-fact dd{margin:0;font-size:15px;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.obs-fact dd.mono{font-size:12.5px;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.obs-fact small{font-size:11.5px;line-height:1.4;color:var(--fg-3);text-wrap:pretty}
+.obs-fact small.good{color:var(--ok)}
+.obs-fact small.warn{color:var(--warn)}
+/* StreamElements: one card, what to know about it as rows. */
+.obs-se{padding:0;gap:0}
+.obs-se .obs-card-head{align-items:center;gap:16px;padding:18px 20px}
+.obs-se .obs-done-title{display:block;font-size:16px;font-weight:600;color:var(--fg)}
+.obs-se .obs-reg-status{margin:0}
+.obs-se-mark{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:11px;
+  color:var(--accent);background:color-mix(in oklch,var(--accent) 12%,var(--bg-1));border:1px solid color-mix(in oklch,var(--accent) 26%,var(--line))}
+.obs-se-mark svg{width:26px;height:26px}
+.obs-se-new{margin:0;padding:14px 20px;border-top:1px solid var(--line);font-size:13px}
+.obs-se-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;
+  background:color-mix(in oklch,var(--line) 70%,transparent);border-top:1px solid var(--line);border-radius:0 0 13px 13px;overflow:hidden}
+.obs-se-list li{display:flex;align-items:flex-start;gap:14px;padding:18px 20px;background:var(--bg-2)}
+@media (max-width:760px){.obs-se-list{grid-template-columns:minmax(0,1fr)}}
+.obs-se-list a{color:var(--accent)}
+.obs-se-list .set-t>span b{color:var(--fg-2)}
+/* Everything else about OBS: a row each, its guide inside. */
+.obs-folds{grid-column:1/-1;overflow:hidden}
+.obs-fold+.obs-fold{border-top:1px solid color-mix(in oklch,var(--line) 70%,transparent)}
+.obs-fold>summary{list-style:none;cursor:pointer;gap:16px;transition:background .15s var(--ease-out)}
+.obs-fold>summary::-webkit-details-marker{display:none}
+.obs-fold>summary:hover{background:color-mix(in oklch,var(--fg) 3%,transparent)}
+.obs-fold>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:14px}
+.obs-fold>summary::after{content:"";flex:none;width:7px;height:7px;margin-right:4px;border:solid var(--fg-3);border-width:1.6px 1.6px 0 0;
+  transform:rotate(45deg);transition:transform .2s var(--ease-out)}
+.obs-fold[open]>summary::after{transform:rotate(135deg)}
+.obs-fold-ic{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:10px;color:var(--accent);
+  background:color-mix(in oklch,var(--accent) 12%,var(--bg-1));border:1px solid color-mix(in oklch,var(--accent) 26%,var(--line))}
+.obs-fold-ic svg{width:18px;height:18px}
+.obs-fold-body{padding:2px 20px 22px 72px}
+.obs-fold-body>.obs-legacy{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+@media (max-width:640px){.obs-fold-body{padding-left:20px}}
 .obs-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-.obs-card-titles{min-width:0;display:flex;flex-direction:column;gap:6px}
+.obs-card-titles{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:6px}
+/* A phone: the pill goes under the words instead of squeezing them. */
+@media (max-width:560px){.obs-card-head{flex-direction:column}.obs-reg-card[data-view="done"] .obs-card-head{flex-direction:row;gap:12px}
+  .obs-reg-card[data-view="done"] .obs-card-titles{flex:1;min-width:0}}
 .obs-reg-pill{flex:none;padding:4px 10px;font-size:11.5px;cursor:default;transition:color .2s var(--ease-out),border-color .2s var(--ease-out)}
 .obs-reg-status{margin-top:8px;font-size:12.5px;line-height:1.5;color:var(--fg-2);text-wrap:pretty}
 /* Registered: the steps say everything the intro would, so it steps aside. */
@@ -182,14 +268,16 @@
   border:1px solid var(--line);border-radius:8px;margin-top:10px}
 .copy-block code{flex:1;min-width:0;font-size:12.5px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-family:var(--mono)}
-.obs-recs{display:flex;flex-direction:column;gap:2px;margin-top:8px}
-.rec{display:grid;grid-template-columns:1fr auto 2fr;gap:16px;padding:10px 12px;border-radius:8px;
-  align-items:center;font-size:12.5px;transition:background .15s var(--ease-out)}
+/* Pulled out by the rows' own padding, so their text starts under the title. */
+.obs-recs{display:flex;flex-direction:column;margin:6px -12px 0}
+.rec{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr) minmax(0,10fr);gap:16px;padding:11px 12px;
+  align-items:baseline;font-size:12.5px;transition:background .15s var(--ease-out)}
+.rec+.rec{border-top:1px solid var(--line)}
 .rec:hover{background:var(--surface)}
 .rec-k{color:var(--fg-2)}
 .rec-v{color:var(--accent);font-weight:500;font-size:13px;font-family:var(--mono)}
 .rec-why{color:var(--fg-3);font-size:11.5px}
-@media (max-width:720px){.rec{grid-template-columns:1fr auto}.rec-why{grid-column:1/-1}}
+@media (max-width:720px){.rec{grid-template-columns:minmax(0,1fr) auto;gap:4px 16px}.rec-why{grid-column:1/-1}}
 .chat-dock-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 #chat-stream-detail{margin-top:10px}
 

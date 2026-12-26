@@ -38,6 +38,7 @@
 <!-- include chats.js -->
 <!-- include alerts-page.js -->
 <!-- include alert-looks.js -->
+<!-- include chat-look.js -->
 <!-- include recipes.js -->
 <!-- include on-stream.js -->
 <!-- include folder-drag.js -->

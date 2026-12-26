@@ -9,6 +9,9 @@
 //! vectors in the test module - do not edit the round function without
 //! re-running them.
 
+use std::io::Read;
+use std::path::Path;
+
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -37,22 +40,63 @@ pub fn hex_bytes(bytes: &[u8]) -> String {
 
 /// Raw 32-byte SHA-256 digest of `data`.
 pub fn digest(data: &[u8]) -> [u8; 32] {
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
+    let mut h = INITIAL;
+    let (blocks, tail) = data.as_chunks::<BLOCK>();
+    add_blocks(&mut h, blocks);
+    finish(h, tail, data.len() as u64)
+}
 
-    // Pad: 0x80, zeros to a 56 mod 64 boundary, then the 64-bit big-endian
-    // bit length.
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
+/// Lowercase hex of the SHA-256 digest of the file at `path`, read a piece
+/// at a time: the app's own exe is several megabytes, too much to hold in
+/// memory for a hash.
+pub fn hex_of_file(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut h = INITIAL;
+    let mut len = 0;
+    let mut piece = Vec::with_capacity(FILE_PIECE);
+    loop {
+        piece.clear();
+        // Fills the piece except at the end of the file, so only the last
+        // one can end partway through a block.
+        file.by_ref()
+            .take(FILE_PIECE as u64)
+            .read_to_end(&mut piece)?;
+        len += piece.len() as u64;
+        let (blocks, tail) = piece.as_chunks::<BLOCK>();
+        add_blocks(&mut h, blocks);
+        if piece.len() < FILE_PIECE {
+            return Ok(hex_bytes(&finish(h, tail, len)));
+        }
     }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
+}
 
-    for chunk in msg.as_chunks::<64>().0 {
+const BLOCK: usize = 64;
+/// How much of a file is read at once: a whole number of blocks.
+const FILE_PIECE: usize = 1024 * BLOCK;
+const INITIAL: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
+/// Add the last, partial block (`tail`) of a message of `len` bytes, with
+/// its padding: 0x80, zeros to a 56 mod 64 boundary, then the 64-bit
+/// big-endian bit length.
+fn finish(mut h: [u32; 8], tail: &[u8], len: u64) -> [u8; 32] {
+    let mut last = [0u8; 2 * BLOCK];
+    last[..tail.len()].copy_from_slice(tail);
+    last[tail.len()] = 0x80;
+    let end = (tail.len() + 1 + 8).next_multiple_of(BLOCK);
+    last[end - 8..end].copy_from_slice(&len.wrapping_mul(8).to_be_bytes());
+    add_blocks(&mut h, last[..end].as_chunks().0);
+
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn add_blocks(h: &mut [u32; 8], blocks: &[[u8; BLOCK]]) {
+    for chunk in blocks {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             *word = u32::from_be_bytes([
@@ -102,17 +146,11 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
         h[6] = h[6].wrapping_add(g);
         h[7] = h[7].wrapping_add(hh);
     }
-
-    let mut out = [0u8; 32];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::hex;
+    use super::{hex, hex_of_file, FILE_PIECE};
 
     #[test]
     fn published_vectors() {
@@ -168,6 +206,27 @@ mod tests {
         ] {
             assert_eq!(hex(&vec![b'a'; len]), want, "{len} x 'a'");
         }
+    }
+
+    /// A file hashes to the same as its bytes, on either side of the size
+    /// it is read in.
+    #[test]
+    fn a_file_hashes_like_its_bytes() {
+        let folder = crate::test_support::TestDir::new("ic-sha256");
+        let path = folder.join("file");
+        for len in [
+            0,
+            1,
+            FILE_PIECE - 1,
+            FILE_PIECE,
+            FILE_PIECE + 60,
+            3 * FILE_PIECE,
+        ] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(hex_of_file(&path).unwrap(), hex(&bytes), "{len} bytes");
+        }
+        assert!(hex_of_file(&folder.join("missing")).is_err());
     }
 
     #[test]

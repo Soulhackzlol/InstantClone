@@ -273,6 +273,101 @@ pub fn key_names(deck_text: &str) -> Value {
     Value::Obj(names)
 }
 
+// ---- Keys put there from an integration's own editor ----
+
+pub fn new_tile_id() -> String {
+    format!("t{}", &crate::crypto::random_token()[..10])
+}
+
+/// What saving an integration does to its keys on the deck.
+pub enum KeyChange<'a> {
+    /// One more key, on the first tab with room.
+    Put,
+    /// No key runs it any more.
+    Remove,
+    /// Keys still called what the integration was called follow its new name.
+    Rename(&'a str),
+}
+
+/// The deck after `change` to the keys that run integration `id`, now
+/// called `name`. No deck yet: one starts with the delay keys.
+pub fn with_key(
+    deck_text: &str,
+    id: &str,
+    name: &str,
+    change: KeyChange,
+    new_id: &mut dyn FnMut() -> String,
+) -> Result<String, String> {
+    let mut deck = match json::parse(deck_text) {
+        Ok(deck) => deck,
+        Err(_) => empty_deck(new_id),
+    };
+    let label = clip_text(name, MAX_LABEL);
+    let mut pages: Vec<&mut Vec<Value>> = tabs_mut(&mut deck).collect();
+    match change {
+        KeyChange::Put => {
+            let page = pages
+                .iter_mut()
+                .find(|tiles| tiles.len() < MAX_TILES)
+                .ok_or("your phone deck is full: take a key off it first")?;
+            let (x, y) = free_cell(page);
+            page.push(json::obj([
+                ("id", json::str(new_id())),
+                ("type", json::str("key")),
+                ("x", Value::Num(x as f64)),
+                ("y", Value::Num(y as f64)),
+                ("label", json::str(label)),
+                ("color", json::str("violet")),
+                ("ig", json::str(id)),
+            ]));
+        }
+        KeyChange::Remove => pages
+            .iter_mut()
+            .for_each(|tiles| tiles.retain(|t| t.str_or("ig", "") != id)),
+        KeyChange::Rename(old) => {
+            let old = clip_text(old, MAX_LABEL);
+            let named = pages.iter_mut().flat_map(|tiles| tiles.iter_mut());
+            for tile in named.filter(|t| t.str_or("ig", "") == id && t.str_or("label", "") == old) {
+                if let Value::Obj(fields) = tile {
+                    fields.retain(|(name, _)| name != "label");
+                    fields.push(("label".to_string(), json::str(&label)));
+                }
+            }
+        }
+    }
+    sanitize(&deck).map(|clean| clean.to_json())
+}
+
+/// Each tab's tiles, to change.
+fn tabs_mut(deck: &mut Value) -> impl Iterator<Item = &mut Vec<Value>> {
+    field_mut(deck, "tabs")
+        .into_iter()
+        .flatten()
+        .filter_map(|tab| field_mut(tab, "tiles"))
+}
+
+fn field_mut<'a>(value: &'a mut Value, name: &str) -> Option<&'a mut Vec<Value>> {
+    let Value::Obj(fields) = value else {
+        return None;
+    };
+    match fields.iter_mut().find(|(n, _)| n == name) {
+        Some((_, Value::Arr(list))) => Some(list),
+        _ => None,
+    }
+}
+
+/// The first cell no tile covers, row by row, as the phone picks it.
+fn free_cell(tiles: &[Value]) -> (u64, u64) {
+    let covers = |t: &Value, x: u64, y: u64| {
+        let (left, top) = (t.u64_or("x", 0), t.u64_or("y", 0));
+        (left..left + t.u64_or("w", 1)).contains(&x) && (top..top + t.u64_or("h", 1)).contains(&y)
+    };
+    (0..=MAX_ROW)
+        .flat_map(|y| (0..COLS).map(move |x| (x, y)))
+        .find(|&(x, y)| !tiles.iter().any(|t| covers(t, x, y)))
+        .unwrap_or((0, MAX_ROW))
+}
+
 // ---- Ready-made keys ----
 
 /// A key InstantClone can make on its own: the integration it runs, with
@@ -803,6 +898,65 @@ mod tests {
         assert_eq!(key_names("not json"), Value::Obj(Vec::new()));
     }
 
+    /// Every key that runs `ig`: its name and its cell.
+    fn keys_of(deck: &str, ig: &str) -> Vec<(String, u64, u64)> {
+        tiles(&parse(deck))
+            .filter(|t| t.str_or("ig", "") == ig)
+            .map(|t| {
+                let label = t.str_or("label", "").to_string();
+                (label, t.u64_or("x", 99), t.u64_or("y", 99))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_integration_puts_its_key_on_the_deck_and_takes_it_off() {
+        let mut new_id = counter();
+        // No deck yet: the two delay keys fill the first row.
+        let deck = with_key("", "a", "Clip it", KeyChange::Put, &mut new_id).unwrap();
+        assert_eq!(keys_of(&deck, "a"), [("Clip it".to_string(), 0, 1)]);
+        assert_eq!(tiles(&parse(&deck)).count(), 3);
+        let deck = with_key(&deck, "b", "Mute", KeyChange::Put, &mut new_id).unwrap();
+        assert_eq!(keys_of(&deck, "b"), [("Mute".to_string(), 1, 1)]);
+        let deck = with_key(&deck, "a", "Clip it", KeyChange::Remove, &mut new_id).unwrap();
+        assert!(keys_of(&deck, "a").is_empty());
+        assert_eq!(keys_of(&deck, "b").len(), 1, "only its own keys go");
+    }
+
+    #[test]
+    fn a_key_follows_its_integrations_name_unless_it_got_its_own() {
+        let deck = r#"{"tabs":[{"id":"one","tiles":[
+            {"id":"t1","type":"key","ig":"a","label":"Clip","x":0},
+            {"id":"t2","type":"key","ig":"a","label":"Big one","x":1},
+            {"id":"t3","type":"key","ig":"b","label":"Clip","x":2}]}]}"#;
+        let renamed = with_key(
+            deck,
+            "a",
+            "Save it",
+            KeyChange::Rename("Clip"),
+            &mut counter(),
+        );
+        let renamed = renamed.unwrap();
+        let names = |ig| -> Vec<String> {
+            let keys = keys_of(&renamed, ig);
+            keys.into_iter().map(|(name, ..)| name).collect()
+        };
+        assert_eq!(names("a"), ["Save it", "Big one"]);
+        assert_eq!(names("b"), ["Clip"]);
+    }
+
+    #[test]
+    fn a_full_deck_says_so_instead_of_dropping_the_key() {
+        let mut deck = String::new();
+        let mut new_id = counter();
+        for _ in 0..MAX_TILES - 2 {
+            deck = with_key(&deck, "a", "Key", KeyChange::Put, &mut new_id).unwrap();
+        }
+        assert_eq!(keys_of(&deck, "a").len(), MAX_TILES - 2);
+        let why = with_key(&deck, "a", "Key", KeyChange::Put, &mut new_id).unwrap_err();
+        assert!(why.contains("full"), "{why}");
+    }
+
     fn counter() -> impl FnMut() -> String {
         let mut n = 0;
         move || {
@@ -827,6 +981,16 @@ mod tests {
         assert_eq!(tile.u64_or("x", 9), 2, "and still fits the 4 columns");
         assert_eq!(tile.u64_or("h", 0), MAX_H);
         assert_eq!(tile.str_or("color", ""), "cyan");
+    }
+
+    #[test]
+    fn an_icon_is_a_plain_name_or_the_default() {
+        for asked in ["mic", "star_2"] {
+            assert_eq!(icon_or(asked, "bolt"), asked);
+        }
+        for asked in ["", "Mic", "<b>", "a/b", "a_name_too_long_for_it"] {
+            assert_eq!(icon_or(asked, "bolt"), "bolt", "{asked:?}");
+        }
     }
 
     #[test]

@@ -102,13 +102,10 @@
    on first interaction OR after they've explicitly seen the tour. */
 /* The round header buttons: compact mode and help. */
 .hdr-round{position:relative;width:30px;height:30px;border-radius:999px;border:1px solid var(--line);background:var(--surface-3);
-  color:var(--fg-3);font-weight:700;font-size:14px}
+  color:var(--fg-3);font-weight:700;font-size:14px;
+  transition:color .2s var(--ease-out),border-color .2s var(--ease-out),background .2s var(--ease-out),scale .2s var(--ease-out)}
 .hdr-round svg{width:15px;height:15px}
-#hdr-compact{transition:color .2s var(--ease-out),border-color .2s var(--ease-out),background .2s var(--ease-out),transform .15s var(--ease-out)}
 #hdr-compact:hover{color:var(--fg);border-color:var(--line-2)}
-#hdr-compact:active{transform:scale(.92)}
-#hdr-compact[aria-pressed="true"]{color:var(--accent);border-color:color-mix(in oklch,var(--accent) 45%,transparent);
-  background:color-mix(in oklch,var(--accent) 12%,var(--surface-3))}
 /* Folding the panel up points the chevron up; folded, it points down. */
 .hdr-compact-chev{transform-box:fill-box;transform-origin:center;transition:rotate .35s var(--ease-out)}
 #hdr-compact[aria-pressed="true"] .hdr-compact-chev{rotate:180deg}
@@ -157,7 +154,7 @@
    frosted/solid so text stays legible when the OS asks for it (Apple HIG). */
 @media (prefers-reduced-transparency: reduce){
   .dcard-act{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface-3)}
-  .dcard-act:hover{background:color-mix(in oklch,#fff 6%,var(--surface-3))}
+  .dcard-act:hover{background:color-mix(in oklab,#fff 6%,var(--surface-3))}
   .st-modal{background:rgba(4,6,10,.97);backdrop-filter:none}
   .ic-modal-backdrop{background:rgba(0,0,0,.84);backdrop-filter:none}
 }
@@ -167,17 +164,24 @@
   :root{--line:rgba(255,255,255,.24);--line-2:rgba(255,255,255,.40);--fg-4:oklch(0.63 0.018 230)}
 }
 /* ── Global hotkeys editor ─────────────────────────────────────────────
-   A capture field per action: click to record, press a modifier+key combo,
-   it commits and saves. Chips render the bound combo; the recording and
-   invalid states carry the whole affordance so no copy is needed. */
-.hk-list{margin-top:20px;display:flex;flex-direction:column;gap:18px}
-.hk-row{display:flex;align-items:center;gap:16px}
-.hk-row-main{flex:1;min-width:0}
-.hk-row-title{font-weight:600}
-.hk-row-sub{margin-top:2px}
+   A table: a row an action, a field for its keys and, with a controller, one
+   for its pad or knob. Click to record, press, it commits and saves. Chips
+   render the binding; the recording and invalid states carry the whole
+   affordance so no copy is needed. */
+.ctl-table{--ctl-field:230px;margin-top:16px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.ctl-head,.ctl-row{display:grid;grid-template-columns:minmax(0,1fr) var(--ctl-field);align-items:center;gap:14px;padding:9px 14px 9px 18px}
+.ctl-table.has-midi :is(.ctl-head,.ctl-row){grid-template-columns:minmax(0,1fr) var(--ctl-field) var(--ctl-field)}
+.ctl-table:not(.has-midi) .ctl-midi{display:none}
+.ctl-head{padding-block:9px;font-size:12px;font-weight:600;color:var(--fg-3);background:color-mix(in oklch,var(--fg) 3%,transparent)}
+.ctl-row{border-top:1px solid color-mix(in oklch,var(--line) 70%,transparent)}
+.ctl-field{position:relative;min-width:0}
+/* The controller InstantClone listens to, under the table. */
+.ctl-device{display:flex;align-items:center;gap:20px;margin-top:4px;padding:12px 14px 0 18px}
+.ctl-device .ic-input{flex:none;width:min(320px,50%)}
+.ctl-device .set-t>span{overflow-wrap:anywhere}
 .hk-capture{
-  flex:0 0 auto;min-width:168px;min-height:38px;display:inline-flex;
-  align-items:center;justify-content:center;gap:7px;padding:7px 12px;
+  width:100%;min-height:38px;display:flex;flex-wrap:wrap;
+  align-items:center;justify-content:center;gap:4px;padding:6px 32px 6px 10px;
   border:1px solid var(--line-2);border-radius:var(--radius-sm);
   background:var(--surface-3,rgba(255,255,255,.04));color:var(--fg-2);
   font:inherit;cursor:pointer;user-select:none;
@@ -194,9 +198,9 @@
    fire, so the row has to say so where the eye already is. */
 .hk-capture.conflict{border-color:var(--warn);
   background:color-mix(in oklch,var(--warn) 8%,transparent)}
-.hk-flag{display:none;align-items:center;gap:5px;margin-top:3px;
-  color:var(--warn);font-size:12px;letter-spacing:.1px}
-.hk-flag.on{display:inline-flex}
+.set-t>.hk-flag{display:none;margin-top:3px;color:var(--warn)}
+.set-t>.hk-flag.on{display:block}
+.hk-flag i{font-style:normal}
 .hk-capture.recording{border-color:var(--accent);color:var(--fg);
   background:color-mix(in oklch,var(--accent) 10%,transparent);
   box-shadow:0 0 0 3px var(--accent-glow);animation:hk-pulse 1.4s var(--ease-out) infinite}
@@ -205,30 +209,28 @@
    game is still visible when you alt-tab back. */
 .hk-capture.fired{animation:hk-fired .9s var(--ease-out)}
 .hk-capture.fired-bad{animation:hk-fired-bad .9s var(--ease-out)}
+.hk-capture:is(.empty,.recording){padding-inline:10px}
 .hk-capture.empty{color:var(--fg-4);font-size:13px}
 .hk-chip{display:inline-flex;align-items:center;justify-content:center;
   min-width:22px;height:24px;padding:0 7px;border-radius:6px;
   border:1px solid var(--line-2);border-bottom-width:2px;
-  background:color-mix(in oklch,#fff 7%,var(--surface-3,transparent));
+  background:color-mix(in srgb,#fff 7%,var(--surface-3));
   color:var(--fg);font-family:var(--mono);
   font-size:12px;font-weight:600;line-height:1;
   animation:hk-chip-in .22s var(--ease-spring) both}
 .hk-sep{color:var(--fg-4);font-size:11px;font-weight:600}
 .hk-cue{color:var(--fg-3);font-size:12.5px;letter-spacing:.2px}
-.hk-clear{flex:0 0 auto;width:30px;height:30px;display:inline-flex;
+.ctl-midi .hk-chip{display:block;min-width:0;max-width:100%;line-height:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hk-clear{position:absolute;right:4px;top:50%;width:28px;height:28px;margin-top:-14px;display:inline-flex;
   align-items:center;justify-content:center;border:none;border-radius:8px;
   background:transparent;color:var(--fg-4);cursor:pointer;font-size:17px;line-height:1;
   transition:background .15s var(--ease-out),color .15s var(--ease-out),opacity .15s}
 .hk-clear:hover{background:color-mix(in oklch,var(--danger) 16%,transparent);color:var(--danger)}
 .hk-clear:active{transform:scale(.92)}
-/* Kept in the layout when there is nothing to clear: collapsing it shifted
-   every row sideways the moment a binding was set or cleared. */
 .hk-clear.idle{opacity:0;pointer-events:none}
-.hk-warn{margin-top:10px;color:var(--warn);font-size:12.5px;min-height:1.1em}
+.hk-warn{margin-top:10px;color:var(--warn);font-size:12.5px}
+.hk-warn:empty{display:none}
 .hk-note{margin-top:10px;color:var(--fg-3);font-size:12.5px}
-.hk-device{display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap}
-.hk-device label{font-weight:600;font-size:13.5px}
-.hk-device select{flex:1;min-width:180px;max-width:340px}
 @keyframes hk-pulse{0%,100%{box-shadow:0 0 0 3px var(--accent-glow)}
   50%{box-shadow:0 0 0 5px var(--accent-glow)}}
 /* Chips arrive rather than blink in: the confirmation that a binding
@@ -254,9 +256,17 @@
   .hk-clear:active{transform:none}
   .hk-chip{animation:none}
 }
-@media (max-width:560px){
-  .hk-row{flex-wrap:wrap;gap:8px}
-  .hk-capture{min-width:0;flex:1}
+@media (max-width:900px){.ctl-table{--ctl-field:168px}}
+/* A phone: the words on their own line, the fields under them. */
+@media (max-width:640px){
+  .ctl-head{padding:9px 14px}
+  .ctl-head>span:first-child,.ctl-field .hk-sep{display:none}
+  .ctl-row{padding:13px 14px}
+  .ctl-table :is(.ctl-head,.ctl-row){grid-template-columns:minmax(0,1fr);gap:9px 8px}
+  .ctl-table.has-midi :is(.ctl-head,.ctl-row){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .ctl-row .set-t{grid-column:1/-1}
+  .ctl-device{flex-direction:column;align-items:stretch;gap:10px;padding:12px 0 0}
+  .ctl-device .ic-input{width:100%}
 }
 /* System > Twitch login app. */
 .tw-app-status{margin-top:10px;padding:8px 11px;border-radius:9px;font-size:12.5px;color:var(--fg-2);

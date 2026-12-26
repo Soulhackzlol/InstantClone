@@ -1166,4 +1166,21 @@ mod tests {
         let err = reader.read_message().await.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData, "{err}");
     }
+
+    /// Only what is still unfinished counts: messages that were finished, or
+    /// given up for a new one on the same stream, leave room again.
+    #[tokio::test]
+    async fn finished_and_restarted_messages_free_their_room() {
+        const CHUNK: usize = 8 * 1024 * 1024;
+        let part = vec![0u8; CHUNK];
+        let mut wire = fmt0(2, 0, 1, 0, &(CHUNK as u32).to_be_bytes());
+        // Declares 12 MB, so every 8 MB chunk below leaves one unfinished.
+        wire.extend(fmt0_first_chunk(3, 0, 9, 12 * 1024 * 1024, &part));
+        for _ in 0..MAX_PENDING_BYTES / CHUNK {
+            wire.extend(fmt2(3, 0, &part));
+        }
+        wire.extend(fmt1(3, 0, 9, b"done"));
+        let last = reader(wire).read_message().await.expect("room for each");
+        assert_eq!(&last.payload[..], b"done");
+    }
 }

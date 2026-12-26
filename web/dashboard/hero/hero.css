@@ -13,7 +13,7 @@
 /* Lifted over what follows it (the tabs at 2, a pane's sticky strip at 5),
    or the open card would slide under them. */
 #hero.compact{overflow:visible;z-index:6}
-#hero.compact .hero-aurora{border-radius:inherit}
+#hero.compact :is(.hero,.hero-aurora){border-radius:inherit}
 #hero.compact .hero{grid-template-columns:minmax(0,1fr) auto;align-items:center}
 #hero.compact .hero-readout{flex-direction:row;align-items:center;gap:14px;padding:12px 18px 12px 20px;border-right:0}
 #hero.compact .hero-delay-row{margin:0;flex:none}
@@ -21,7 +21,7 @@
 #hero.compact .hero-delay-unit{font-size:15px}
 #hero.compact .hero-delay-of{font-size:13px}
 /* Two lines before it gives up: one line cut "Saving video: 5.6s of 30.0s" mid-word. */
-#hero.compact .hero-delay-sub{flex:1;min-width:0;min-height:0;font-size:12.5px;line-height:1.35;text-wrap:pretty;
+#hero.compact .hero-delay-sub{flex:1;min-width:0;min-height:0;font-size:13.5px;line-height:1.35;text-wrap:pretty;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 /* The saving bar runs along the whole card's bottom edge, not just under the
    readout column, inset by the corner radius so its ends stay inside the
@@ -37,9 +37,16 @@
 #hero.compact .cp-profiles{flex-wrap:nowrap}
 #hero.compact .cp-profile-chip{padding:5px 10px}
 #hero.compact .cp-cap-warn{order:9;flex-basis:100%;margin-top:0}
-#hero.compact .cp-actions{width:auto}
-/* One width whatever it says, so a state change never slides the row. */
-#hero.compact .cp-cta{flex:0 0 228px;width:228px;padding:9px 18px;font-size:13px}
+#hero.compact .cp-actions{width:300px}
+/* One width for the buttons together, whatever they say, and a state pill
+   that keeps its size: a state change never slides the row, so the number
+   and the main button are always where they were. The line beside the number
+   says what the pill's second half says, except offline with a delay armed. */
+#hero.compact .state-pill{min-width:100px;justify-content:center}
+#hero.compact .hero-readout:not([data-state="off"]) .state-desc{display:none}
+#hero.compact .cp-cta{flex:1 1 0;padding:9px 14px;font-size:13px}
+#hero.compact .cutafter-wrap{flex:0 0 auto}
+@media (max-width:1280px){#hero.compact .cp-actions{width:250px}}
 #hero.compact .cp-cancel,#hero.compact .cp-cutafter{padding:9px 14px}
 /* Opening below the row, since there is no room above it. */
 #hero.compact .cutafter-card{bottom:auto;top:calc(100% + 10px);transform:translateY(-5px)}
@@ -51,19 +58,28 @@
   #hero.compact .hero-control{justify-content:flex-start}
 }
 /* A phone: the state's name and the number, nothing beside them. */
-@media (max-width:560px){#hero.compact .state-desc,#hero.compact .hero-delay-sub{display:none}}
+@media (max-width:560px){#hero.compact .state-desc,#hero.compact .hero-delay-sub{display:none}
+  #hero.compact .cp-actions{flex:1 1 100%}}
 /* The change: the panel eases to its new height while each of its parts
    travels to its new place (see foldHero). The readout lets them pass
    over its edges on the way. */
 #hero.sizing{overflow:hidden}
 #hero.sizing .hero-readout{overflow:visible}
+/* The compact panel on a phone: everything starts on one edge, and the delay
+   field takes its whole row, with buttons a thumb can hit. */
+@media (max-width:560px){
+  #hero.compact .hero-readout{padding:12px 14px}
+  #hero.compact .cp-input-row{flex:1 1 100%;width:auto}
+  #hero.compact .cp-step{width:56px;height:38px;font-size:20px}
+  #hero.compact .cp-input{font-size:20px}
+  #hero.compact :is(.cp-cta,.cp-cancel,.cp-cutafter){min-height:44px}
+}
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch;position:relative;isolation:isolate}
 @media (max-width:880px){.hero{grid-template-columns:1fr}}
 
 .hero-readout{display:flex;flex-direction:column;gap:16px;padding:32px 40px;min-width:0;
   border-right:1px solid color-mix(in oklch,var(--line) 70%,transparent);position:relative;overflow:hidden}
 @media (max-width:880px){.hero-readout{border-right:0;border-bottom:1px solid var(--line)}}
-@media (max-width:560px){.hero-readout,.hero-control{padding:24px 20px}}
 /* Registered custom properties so the aurora COLORS interpolate on a
    state change. Without @property, swapping a var() consumed inside a
    radial-gradient snaps instantly - gradients aren't transitionable as
@@ -152,6 +168,7 @@ html.calm .wov-spinner,html.calm .ig-spin,html.calm .w-tw-key-spin,html.calm .is
 
 .hero-control{display:flex;flex-direction:column;gap:14px;padding:32px 40px;min-width:0;
   justify-content:space-between}
+@media (max-width:560px){#hero:not(.compact) :is(.hero-readout,.hero-control){padding:24px 20px}}
 .hero-status-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
 .state-pill{display:inline-flex;align-items:center;gap:8px;padding:5px 11px;border-radius:999px;
@@ -181,6 +198,8 @@ html.calm .wov-spinner,html.calm .ig-spin,html.calm .w-tw-key-spin,html.calm .is
      snapping a second ahead of the background. */
   font-variant-numeric:tabular-nums;transition:color 1.1s var(--ease-out)}
 .hero-delay-num.d-off{color:var(--fg-3)}
+/* On air with no delay: a real zero, not the grey one of nothing arriving. */
+.hero-readout[data-state="active"] .hero-delay-num.d-off{color:var(--fg)}
 .hero-delay-num.d-arming{color:var(--warn)}
 .hero-delay-num.d-armed{color:var(--accent)}
 .hero-delay-num.d-active{color:var(--live)}
@@ -190,7 +209,8 @@ html.calm .wov-spinner,html.calm .ig-spin,html.calm .w-tw-key-spin,html.calm .is
    a 32px sans "s" read as a capital S. */
 .hero-delay-unit{font-family:var(--mono);font-size:24px;color:var(--fg-3);font-weight:400}
 .hero-delay-of{font-size:22px;color:var(--fg-3);margin-left:6px;white-space:nowrap}
-.hero-delay-sub{color:var(--fg-3);font-size:13px;min-height:1.4em;
+/* What viewers see right now: the line to read after the number. */
+.hero-delay-sub{color:var(--fg-2);font-size:16px;line-height:1.4;min-height:1.4em;text-wrap:pretty;
   transition:opacity .22s var(--ease-out),transform .22s var(--ease-out)}
 /* Message swap: old text slides down + fades, new text drops in from
    above. `.subenter` is the pre-swap frame (parked above, invisible,
@@ -201,12 +221,12 @@ html.calm .wov-spinner,html.calm .ig-spin,html.calm .w-tw-key-spin,html.calm .is
 .hero-delay-sub.subenter{transition:none;opacity:0;transform:translateY(-4px)}
 .arm-bar{height:4px;width:100%;background:var(--surface-3);border-radius:999px;overflow:hidden;
   margin-top:-4px;position:relative}
-.arm-bar-fill{height:100%;background:linear-gradient(90deg,color-mix(in oklch,var(--warn) 60%,transparent),var(--warn));
+.arm-bar-fill{height:100%;width:100%;background:linear-gradient(90deg,color-mix(in oklch,var(--warn) 60%,transparent),var(--warn));
   border-radius:999px;box-shadow:0 0 12px color-mix(in oklch,var(--warn) 50%,transparent);
   /* Linear, sized to the ~250 ms SSE cadence: each update hands off to
      the next at constant speed, so the bar fills continuously instead
      of easing-out into a sawtooth 4x a second. */
-  transition:width .35s linear}
+  transform:translateX(-100%);transition:transform .35s linear}
 .arm-bar::after{content:'';position:absolute;inset:0;
   background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,.15) 50%,transparent 100%);
   animation:arm-shimmer 1.6s linear infinite;pointer-events:none}
@@ -265,12 +285,14 @@ html.calm .wov-spinner,html.calm .ig-spin,html.calm .w-tw-key-spin,html.calm .is
 .cp-input::placeholder{color:var(--fg-4)}
 .cp-input:disabled{color:var(--fg-3)}
 .cp-unit{color:var(--fg-3);font-size:10.5px;font-weight:600;letter-spacing:.1em;padding:0 10px}
-.cp-hint{font-size:11.5px;color:var(--fg-3);padding:4px 2px}
-.cp-hint b{color:var(--fg-2)}
+.cp-hint{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;color:var(--fg-3);padding:4px 2px 0}
+.cp-hint-link{appearance:none;padding:0;border:0;background:none;color:var(--fg-2);font:inherit;font-weight:600;
+  text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px;cursor:pointer}
+.cp-hint-link:hover{color:var(--accent)}
 .cp-profiles{display:flex;flex-wrap:wrap;gap:6px}
 .cp-profile-chip{appearance:none;position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:6px;padding:6px 11px;
   border-radius:999px;background:var(--bg-2);border:1px solid var(--line);color:var(--fg-2);
-  font-size:12px;font-weight:500;cursor:pointer;transition:background .15s var(--ease-out),border-color .15s var(--ease-out),color .15s var(--ease-out)}
+  font-size:12px;font-weight:500;cursor:pointer;transition:background .15s var(--ease-out),border-color .15s var(--ease-out),color .15s var(--ease-out),scale .2s var(--ease-out)}
 .cp-profile-chip>span{position:relative}
 .cp-profile-chip:hover:not(:disabled,.too-big){background:var(--surface-3);border-color:var(--line-2);color:var(--fg)}
 /* The armed profile fills in from the left. Chips are patched in place (see
@@ -367,3 +389,9 @@ html.calm .wov-spinner,html.calm .ig-spin,html.calm .w-tw-key-spin,html.calm .is
   100%{box-shadow:0 0 0 1px color-mix(in oklch,var(--accent) 60%,transparent),0 0 0 0 transparent}
 }
 
+
+/* The app stopped answering: what is on screen is old, so it steps back. */
+#hero .hero{transition:opacity .35s var(--ease-out)}
+.app-lost #hero .hero{opacity:.55}
+.ic-header-right .ic-pill{transition:opacity .35s var(--ease-out)}
+.app-lost .ic-header-right .ic-pill{opacity:.45}

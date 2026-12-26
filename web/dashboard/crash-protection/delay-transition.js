@@ -1,5 +1,5 @@
 // ── Delay transition (System > Extras) ───────────────────────────────────
-// A screen for a moment ("Going back 30 s") over the jump back when the
+// A screen for a moment ("Going back in time") over the jump back when the
 // delay goes up (on or raised), and one ("Going back to the present") over
 // the jump forward when it goes down (off or lowered). Each is turned on by
 // its own tile and has its own words; they share a style and colours. Their

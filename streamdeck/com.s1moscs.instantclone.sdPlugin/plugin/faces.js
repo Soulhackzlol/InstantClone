@@ -14,6 +14,7 @@ const WORDS = {
     appClosed: 'app closed', noAnswer: 'no answer', checkPassword: 'check password', notReady: 'not ready yet',
     integration: 'INTEGRATION', pickOne: 'pick one', done: 'done', isOn: 'on',
     didntWork: "didn't work", busy: 'busy', tooSoon: 'too soon', offOnPc: 'off on PC', pickAgain: 'pick again',
+    ending: 'ENDING', endNow: 'end now', holding: 'HOLDING', obsGone: 'OBS dropped', obsFroze: 'OBS froze', obsStopped: 'OBS stopped',
   },
   es: {
     live: 'DIRECTO', delay: 'DELAY', filling: 'CARGANDO', ready: 'LISTO', offAir: 'SIN EMITIR',
@@ -26,6 +27,7 @@ const WORDS = {
     appClosed: 'app cerrada', noAnswer: 'sin respuesta', checkPassword: 'revisa la clave', notReady: 'aún no está',
     integration: 'INTEGRACIÓN', pickOne: 'elige una', done: 'hecho', isOn: 'activado',
     didntWork: 'no funcionó', busy: 'ocupado', tooSoon: 'muy pronto', offOnPc: 'apagada en PC', pickAgain: 'elige otra',
+    ending: 'TERMINANDO', endNow: 'terminar ya', holding: 'EN ESPERA', obsGone: 'OBS caído', obsFroze: 'OBS colgado', obsStopped: 'OBS parado',
   },
 };
 

@@ -382,7 +382,10 @@ async fn session(
     let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&addr))
         .await
         .map_err(|_| "OBS didn't answer. Is OBS open?".to_string())?
-        .map_err(|_| "OBS isn't open, or its WebSocket server is off.".to_string())?;
+        .map_err(|_| {
+            "OBS isn't open, or its WebSocket server is off (Tools > WebSocket Server Settings)."
+                .to_string()
+        })?;
     // Something else answering on OBS's port must not hold the connection
     // half open for ever.
     tokio::time::timeout(CONNECT_TIMEOUT * 2, greet(&mut stream, settings))

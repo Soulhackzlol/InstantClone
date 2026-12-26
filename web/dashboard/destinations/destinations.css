@@ -1,9 +1,9 @@
 /* - Destinations --------------- */
 /* min(): on a phone the pane is narrower than 330px, and a fixed minimum
    pushed every card past its right edge. */
-.dest-grid{display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr))}
-.dcard{background:var(--bg-2);border:1px solid var(--line);border-radius:16px;padding:20px;
-  display:flex;flex-direction:column;gap:16px;
+.dest-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr))}
+.dcard{background:var(--bg-2);border:1px solid var(--line);border-radius:14px;padding:14px 14px 14px 17px;
+  display:flex;flex-direction:column;gap:11px;
   transition:border-color .2s var(--ease-out),box-shadow .2s var(--ease-out),opacity .25s var(--ease-out);
   position:relative;overflow:hidden}
 /* Platform-coloured left edge (landing style): subtle when idle, solid +
@@ -16,7 +16,20 @@
 .dcard:hover::before{opacity:.9}
 .dcard.alive{border-color:color-mix(in oklch,var(--dc,var(--accent)) 28%,var(--line))}
 .dcard.alive::before{opacity:1;box-shadow:0 0 16px var(--dc,var(--accent))}
-.dcard.off{opacity:.55}
+/* Switched off: the colour goes, the words stay readable, and there is no
+   trace, since nothing is being sent. */
+.dcard.off{background:transparent}
+.dcard.off .dcard-icon,.dcard.off .dcard-format{opacity:.5}
+.dcard.off .dcard-name{color:var(--fg-2)}
+.dcard.off .dcard-status{background:transparent}
+.dcard.off .dcard-switch{border-color:var(--line-2)}
+.dcard.off .dcard-switch>span{background:var(--fg-2)}
+.dcard.off .dcard-chat::before{opacity:.45}
+.dcard.off .dcard-spark,.dcard.off .dcard-res:empty{display:none}
+.dcard.off .dcard-rate.is-msg{white-space:normal;text-align:center;line-height:1.5}
+.dcard.off .dcard-screen{align-items:center;justify-content:center;min-height:0;padding-bottom:10px;background:color-mix(in oklab,var(--bg-1) 55%,transparent)}
+/* On, but nothing is sent yet: a flat line on the floor said nothing. */
+.dcard:not(.alive) .dcard-spark{visibility:hidden}
 .dcard.off::before{opacity:.2}
 .dcard.platform-twitch{--dc:#a78bfa}
 .dcard.platform-youtube{--dc:#fda4af}
@@ -25,13 +38,13 @@
 .dcard.platform-restream{--dc:#5eead4}
 .dcard.platform-custom{--dc:#fcd34d}
 .dcard.platform-sink{--dc:#93c5fd}
-.dcard-player{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--dc,var(--accent));
+.dcard-player{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:var(--dc,var(--accent));
   text-decoration:none;margin-left:auto}
 .dcard-player:hover{text-decoration:underline;text-underline-offset:2px}
 .dcard-head{display:flex;align-items:center;gap:9px}
 /* The chat this destination brings: one quiet line, a door to Chats. */
 .dcard-chat{appearance:none;align-self:flex-start;display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:6px 0 0 43px;padding:0;border:0;background:none;
-  font:inherit;font-size:11.5px;color:var(--fg-3);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .15s}
+  font:inherit;font-size:11.5px;color:var(--fg-3);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .15s,scale .2s var(--ease-out)}
 .dcard-chat::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--dc,var(--fg-3));opacity:.8}
 .dcard-chat:hover{color:var(--fg)}
 .dcard-icon svg,.dest-starter-icon svg{width:18px;height:18px}
@@ -48,10 +61,14 @@
 .dcard-switch{appearance:none;width:34px;height:19px;background:var(--surface-3);border:1px solid var(--line);
   border-radius:999px;position:relative;cursor:pointer;flex:0 0 auto;padding:0;
   transition:background .2s var(--ease-out),border-color .2s var(--ease-out)}
+.dcard-switch::after{content:'';position:absolute;inset:-10px -4px}
 .dcard-switch>span{position:absolute;top:1px;left:1px;width:15px;height:15px;border-radius:999px;
-  background:var(--fg-3);transition:transform .2s var(--ease-spring),background .2s var(--ease-out);display:block}
+  background:var(--fg-3);transition:transform .22s var(--ease-spring),width .15s var(--ease-out),background .2s var(--ease-out);display:block}
 .dcard-switch.on{background:color-mix(in oklch,var(--dc,var(--accent)) 80%,transparent);border-color:transparent}
 .dcard-switch.on>span{transform:translateX(15px);background:#fff}
+/* The knob stretches towards the other side while pressed. */
+.dcard-switch:active:not(:disabled)>span{width:18px}
+.dcard-switch.on:active:not(:disabled)>span{transform:translateX(12px)}
 .dcard-status{display:inline-flex;align-items:center;justify-content:center;gap:5px;font-size:11px;font-weight:500;
   padding:3px 8px;border-radius:999px;background:var(--surface-3);border:1px solid var(--line);
   color:var(--fg-3);flex:0 0 auto;min-width:84px;max-width:44%;
@@ -103,16 +120,18 @@
 /* Inset "screen": a darker panel holding the live bitrate + trace, exactly
    like the landing cards. The sparkline bleeds to the screen's edges. */
 .dcard-screen{background:var(--bg-1);border:1px solid color-mix(in oklch,var(--line) 65%,transparent);
-  border-radius:11px;padding:12px 14px 0;overflow:hidden;position:relative;
+  border-radius:10px;padding:10px 12px 0;overflow:hidden;position:relative;min-height:88px;
   flex:1;display:flex;flex-direction:column}
 /* Wraps so a long idle message pushes the counters to their own line
    instead of being squeezed into a narrow column beside them. */
 .dcard-body{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px}
 .dcard-rate-row{display:flex;align-items:baseline;gap:5px;min-width:0;max-width:100%}
-.dcard-rate{font-size:24px;font-weight:600;color:var(--fg);letter-spacing:-.02em;line-height:1;
+.dcard-rate{font-size:22px;font-weight:600;color:var(--fg);letter-spacing:-.02em;line-height:1;
   font-family:var(--mono);font-variant-numeric:tabular-nums}
 .dcard-rate-u{font-size:11px;color:var(--fg-3);font-family:var(--mono)}
-.dcard-foot-meta{font-size:10px;color:var(--fg-4);font-family:var(--mono);white-space:nowrap}
+/* Under the bitrate, one line: what is sent on the left, how much on the right. */
+.dcard-sub{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 10px;margin-top:4px}
+.dcard-foot-meta{font-size:11px;color:var(--fg-3);font-family:var(--mono);white-space:nowrap}
 .dcard-foot-meta[hidden]{display:none}
 /* A sentence in place of the bitrate while nothing is flowing. */
 .dcard-rate.is-msg{font-size:13px;font-weight:500;color:var(--fg-3);font-family:inherit;letter-spacing:0;line-height:24px;
@@ -121,11 +140,11 @@
 @keyframes wentLive{from{box-shadow:0 0 0 0 color-mix(in oklch,var(--dc,var(--accent)) 60%,transparent)}
   to{box-shadow:0 0 0 16px transparent}}
 /* Detected resolution + codec of the forwarded track (e.g. 1080x1920 · H.264). */
-.dcard-res{font-size:10px;color:var(--fg-4);font-family:var(--mono);margin-top:3px;letter-spacing:.02em;min-height:1.5em}
+.dcard-res{font-size:11px;color:var(--fg-3);font-family:var(--mono);min-height:1.5em}
 /* A waiting vertical destination spells out its fix here, visible on touch
    and to keyboard users (the pill's tooltip alone isn't). */
 .dcard-res.is-hint{color:var(--warn,#d6a23a);font-family:inherit;font-size:11px;letter-spacing:0}
-.dcard-spark{display:block;width:calc(100% + 28px);height:40px;margin:auto -14px 0;padding-top:6px;box-sizing:content-box}
+.dcard-spark{display:block;width:calc(100% + 24px);height:28px;margin:auto -12px 0;padding-top:4px;box-sizing:content-box}
 /* Edit / remove: subtle glass buttons over the trace, revealed on hover. */
 /* Reveal via slide + visibility, NOT opacity. Animating opacity on a
    backdrop-filter element makes Chromium skip the blur mid-transition and
@@ -139,11 +158,14 @@
 .dcard:hover .dcard-actions,.dcard-actions:focus-within{transform:none;pointer-events:auto}
 .dcard-act{width:27px;height:27px;border-radius:8px;border:1px solid var(--line);cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;font-size:12px;color:var(--fg-2);
-  background:color-mix(in oklch,var(--bg-1) 52%,transparent);
+  background:color-mix(in oklab,var(--bg-1) 52%,transparent);
   backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
-  transition:color .15s,background .15s,border-color .15s}
-.dcard-act:hover{color:var(--fg);border-color:var(--line-2);background:color-mix(in oklch,var(--bg-1) 78%,transparent)}
+  transition:color .15s,background .15s,border-color .15s,scale .2s var(--ease-out)}
+.dcard-act:hover{color:var(--fg);border-color:var(--line-2);background:color-mix(in oklab,var(--bg-1) 78%,transparent)}
 .dcard-act.dcard-del:hover{color:var(--danger);border-color:color-mix(in oklch,var(--danger) 45%,var(--line))}
+/* A card that can't connect usually needs its key looked at: no hunting for
+   the pencil. "Next try" ends before them. */
+.dcard.failing .dcard-actions{transform:none;pointer-events:auto}
 /* Touch screens have no hover: the actions stay in reach. */
 @media (hover:none){.dcard-actions{transform:none;pointer-events:auto}}
 /* Why it isn't streaming: a calm reveal in place of the empty trace, and a
@@ -156,7 +178,8 @@
 .dcard-why-advice{margin-top:8px;font-size:12px;line-height:1.45;color:var(--fg-2);text-wrap:pretty}
 .dcard-why-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:7px 0 12px;font-size:11px;color:var(--fg-3)}
 .dcard-why-next{font-variant-numeric:tabular-nums;margin-right:auto}
-.dcard-why-btn{appearance:none;border:0;background:none;padding:2px 0;font:inherit;font-weight:600;color:var(--accent);cursor:pointer}
+.dcard-why-btn{position:relative;appearance:none;border:0;background:none;padding:2px 0;font:inherit;font-weight:600;color:var(--accent);cursor:pointer;transition:scale .2s var(--ease-out)}
+.dcard-why-btn::after{content:'';position:absolute;inset:-8px -4px}
 .dcard-why-btn.dcard-why-more{color:var(--fg-3);font-weight:500}
 .dcard-why-btn:hover{text-decoration:underline;text-underline-offset:2px}
 .dcard-why-btn:focus-visible{outline:1px solid var(--accent);outline-offset:2px;border-radius:3px}
@@ -167,6 +190,26 @@
   transform-origin:left;transform:scaleX(0);pointer-events:none}
 .dcard.failing .dcard-why-bar.run{opacity:.55;animation:whyDrain linear forwards}
 @keyframes whyDrain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+/* What is wrong is read first, its reason right under it, and the one
+   button that helps looks like a button. The buttons sit at the card's foot
+   on the left: Edit and Remove slide in on the right. */
+.dcard-head+.dcard-chat{margin:-8px 0 -3px 43px}
+.dcard.failing{border-color:color-mix(in oklch,var(--warn) 38%,var(--line))}
+.dcard.failing .dcard-rate.is-msg{color:var(--fg);font-size:14px;font-weight:600}
+.dcard.failing :is(.dcard-sub:has(.dcard-res:empty),.dcard-chat){display:none}
+.dcard.failing .dcard-why{flex:1}
+.dcard-why-in{display:flex;flex-direction:column}
+.dcard-why .dcard-why-advice{margin-top:4px;font-size:12.5px}
+.dcard-why .dcard-why-row{gap:6px 12px;margin:auto 0 10px;padding-top:8px;font-size:12px}
+.dcard-why .dcard-why-next{order:1;margin:0 0 0 auto;white-space:nowrap}
+.dcard:has(.dcard-actions) .dcard-why-row{padding-right:58px}
+.dcard-why .dcard-why-more{padding:4px 0}
+.dcard-why-btn{white-space:nowrap}
+.dcard-why .dcard-why-detail{margin-top:-2px}
+.dcard-why-btn.dcard-why-retry{padding:4px 10px;border:1px solid color-mix(in oklch,var(--accent) 40%,var(--line-2));
+  border-radius:8px;background:color-mix(in oklch,var(--accent) 12%,var(--surface-3));transition:background .15s,scale .2s var(--ease-out)}
+.dcard-why-btn.dcard-why-retry:hover{background:color-mix(in oklch,var(--accent) 22%,var(--surface-3));text-decoration:none}
+.dcard.failing .dcard-why-bar.run{opacity:.9}
 /* The in-card question (stop a live destination, remove one). */
 .dcard-ask{position:absolute;inset:auto 9px 9px 9px;z-index:3;padding:11px 12px;border-radius:10px;
   background:var(--surface-2);border:1px solid var(--line-2);box-shadow:0 10px 30px rgba(0,0,0,.4);
@@ -204,13 +247,13 @@
 .dest-starter.platform-sink{--dc:#93c5fd}
 .dest-add{appearance:none;background:transparent;border:1px dashed var(--line-2);border-radius:12px;
   color:var(--fg-3);font-size:13px;font-weight:500;cursor:pointer;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
-  min-height:140px;transition:color .2s var(--ease-out),border-color .2s var(--ease-out),background .2s var(--ease-out);font-family:inherit}
+  display:flex;align-items:center;justify-content:center;gap:11px;
+  min-height:72px;transition:color .2s var(--ease-out),border-color .2s var(--ease-out),background .2s var(--ease-out),scale .2s var(--ease-out);font-family:inherit}
 .dest-add:hover{color:var(--accent);border-color:color-mix(in oklch,var(--accent) 50%,transparent);
   background:color-mix(in oklch,var(--accent) 4%,transparent)}
-.dest-add-icon{width:36px;height:36px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;
+.dest-add-icon{width:30px;height:30px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;
   background:var(--surface-3);border:1px solid var(--line-2);transition:transform .2s var(--ease-out)}
-.dest-add-icon svg{width:18px;height:18px}
+.dest-add-icon svg{width:16px;height:16px}
 .dest-add:hover .dest-add-icon{transform:rotate(90deg)}
 /* Header "Add destination": accent-tinted rather than a solid accent
    block, so it leads without outshining the live cards beside it. */
@@ -229,14 +272,14 @@
 .dest-form{padding:0;background:linear-gradient(180deg,var(--bg-2),var(--surface));
   border:1px solid color-mix(in oklch,var(--accent) 40%,var(--line));border-radius:var(--radius);
   box-shadow:0 24px 60px -20px rgba(0,0,0,.6);
-  animation:modalPop .2s var(--ease-out) both;display:flex;flex-direction:column;
+  display:flex;flex-direction:column;
   position:relative;width:min(820px,100%);max-height:min(92vh,900px);overflow:hidden}
 /* Header and footer stay put; only the body scrolls, so Save is always in
    reach however long the Twitch VOD section gets. */
 .dest-form-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 12px 20px 22px;
   display:flex;flex-direction:column;gap:10px}
 .dest-form-foot{display:flex;align-items:center;gap:8px;padding:14px 22px;border-top:1px solid var(--line);
-  background:color-mix(in oklch,var(--bg-2) 85%,transparent)}
+  background:color-mix(in oklab,var(--bg-2) 85%,transparent)}
 .dest-form-foot .dest-form-msg{flex:1;min-width:0;margin:0}
 .dest-form-mark{--dc:var(--fg-3);width:42px;height:42px;border-radius:12px;display:grid;place-items:center;flex:none;
   background:color-mix(in oklch,var(--dc) 16%,var(--surface-3));border:1px solid color-mix(in oklch,var(--dc) 38%,transparent);
@@ -253,6 +296,33 @@
   text-transform:none;letter-spacing:0}
 .dest-form .dff>label .muted{font-weight:400;font-size:11.5px}
 .dest-form .dff:focus-within>label{color:var(--tint)}
+/* Platforms, one tile each: real radio buttons under the hood. */
+.dest-plats{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;margin-bottom:8px}
+.dest-form .dest-plat{--tile:var(--line);display:flex;flex-direction:column;align-items:center;gap:9px;margin:0;padding:14px 6px 12px;
+  border:1px solid var(--tile);border-radius:12px;background:var(--bg-2);cursor:pointer;
+  font-size:12.5px;font-weight:500;line-height:1.25;text-align:center;letter-spacing:0;text-transform:none;color:var(--fg-2);
+  transition:border-color .18s var(--ease-out),background .18s var(--ease-out),box-shadow .18s var(--ease-out),transform .12s var(--ease-out)}
+.dest-plat:hover{--tile:var(--line-2)}
+.dest-plat:active{transform:scale(.97)}
+.dest-plat input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.dest-form .dest-plat:has(input:checked){--tile:var(--dc);color:var(--fg);background:color-mix(in oklch,var(--dc) 10%,var(--bg-2));box-shadow:0 0 0 1px var(--dc)}
+.dest-plat:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+.dest-key-row{display:flex;gap:10px}
+.dest-key-row[hidden]{display:none}
+.dest-key-row .ic-input{flex:1;min-width:0}
+.dest-key-row .ic-btn{flex:none;white-space:nowrap}
+/* What most people never touch. */
+.dest-more{margin-top:8px;padding-top:14px;border-top:1px solid var(--line)}
+.dest-more>summary{display:flex;align-items:center;gap:9px;padding:4px 0;cursor:pointer;list-style:none;font-size:13px;font-weight:600;color:var(--fg-2)}
+.dest-more>summary::-webkit-details-marker{display:none}
+.dest-more>summary::before{content:"";flex:none;width:6px;height:6px;margin:0 3px;border:solid var(--fg-3);border-width:1.6px 1.6px 0 0;transform:rotate(45deg);transition:transform .2s var(--ease-out)}
+.dest-more[open]>summary::before{transform:rotate(135deg)}
+.dest-more>summary{white-space:nowrap}
+.dest-more>summary>span{font-weight:400;color:var(--fg-3);overflow:hidden;text-overflow:ellipsis}
+.dest-more>summary:hover{color:var(--fg)}
+.dest-more>summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.dest-more-body{display:flex;flex-direction:column;gap:10px;padding-top:12px}
+.dest-form .dest-form-enable[hidden]{display:none}
 /* Enabled: a switch in the header instead of a checkbox at the bottom. */
 .dest-form .dest-form-enable{display:inline-flex;align-items:center;gap:8px;margin:0;cursor:pointer;flex:none;
   font-size:12.5px;font-weight:500;color:var(--fg-2);text-transform:none;letter-spacing:0}
@@ -274,7 +344,6 @@
   .dest-form-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
   .dest-form-hint{display:none}
 }
-@keyframes modalPop{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
 /* Header row: title + one-click close so editing feels like a focused
    panel you can dismiss without scrolling to the Cancel button. */
 .dest-form-head{display:flex;align-items:center;gap:14px;padding:18px 22px 16px;border-bottom:1px solid var(--line)}
@@ -282,7 +351,7 @@
 .dest-form-hint{font-size:11.5px;color:var(--fg-3);margin-top:3px;line-height:1.4}
 .dest-form-x{flex:0 0 auto;width:28px;height:28px;border-radius:8px;border:1px solid var(--line);
   background:var(--surface-3);color:var(--fg-3);font-size:13px;cursor:pointer;line-height:1;
-  transition:color .15s,background .15s,border-color .15s,transform .15s var(--ease-out)}
+  transition:color .15s,background .15s,border-color .15s,transform .15s var(--ease-out),scale .2s var(--ease-out)}
 .dest-form-x:hover{color:var(--fg);background:color-mix(in oklch,var(--danger) 14%,var(--surface-3));
   border-color:color-mix(in oklch,var(--danger) 40%,var(--line));transform:rotate(90deg)}
 /* Section separator: a quiet uppercase micro-label with a rule, so the

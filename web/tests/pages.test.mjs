@@ -3,8 +3,10 @@
 // show as a blank dashboard, dock or alerts source in OBS.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { loadPage, rustList } from './page.mjs';
-import { readWebFile } from './web-files.mjs';
+import { readWebFile, WEB } from './web-files.mjs';
 
 test('each page\'s scripts start up', () => {
   for (const [file, leftBehind] of [
@@ -107,4 +109,23 @@ test('looping animations move only what the compositor can', () => {
       assert.ok(loops.has(name) && redrawn(name).length > 0, `${file}: ${name} no longer needs to be listed`);
     }
   }
+});
+
+// Classes and ids are left out: many are put together in code (`ig-host-${...}`).
+test('nothing is left over: every function, list and animation of the pages is used', () => {
+  const files = fs.readdirSync(WEB, { recursive: true }).filter(file => /\.(html|css|js)$/.test(file) && !file.startsWith('tests'));
+  const texts = files.map(file => [file, fs.readFileSync(path.join(WEB, file), 'utf8')]);
+  const uses = new Map();
+  for (const [, text] of texts) for (const [word] of text.matchAll(/[\w$]+(?:-[\w$]+)*/g)) uses.set(word, (uses.get(word) || 0) + 1);
+  const leftOver = [];
+  let named = 0;
+  for (const [file, text] of texts) {
+    for (const [, name] of text.matchAll(/(?:\bfunction\*?|^(?:const|let)|@keyframes)\s+([\w$-]+)/gm)) {
+      named += 1;
+      if (uses.get(name) === 1) leftOver.push(`${file}: ${name}`);
+    }
+  }
+  assert.ok(named > 1500, `found ${named} names`);
+  // The overlays put this one's name together: 'ic-' and the style picked.
+  assert.deepEqual(leftOver, ['overlay-runtime.js: ic-fade']);
 });

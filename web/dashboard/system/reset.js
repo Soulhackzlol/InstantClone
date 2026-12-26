@@ -50,13 +50,13 @@ function openResetModal(scope){
     confirm.textContent = 'Reset settings';
     setTimeout(() => $('reset-cancel-btn').focus(), 50);
   }
-  m.hidden = false;
+  showDialog(m);
   document.addEventListener('keydown', onResetModalKey);
 }
 function closeResetModal(){
   const m = $('reset-modal');
   if (!m || m.hidden) return;
-  m.hidden = true;
+  hideDialog(m);
   resetScope = null;
   document.removeEventListener('keydown', onResetModalKey);
 }
@@ -105,7 +105,10 @@ async function confirmResetModal(){
 // early calls no-op. The Studio loads its own saved list in init().
 function loadOverlays(){ try { if(window.ICOverlay) Studio.loadSaved(); } catch(_){} }
 // The overlays changed elsewhere (see Live).
-function refreshOverlays(){ if (window.ICOverlay) return Studio.refreshSaved(); }
+function refreshOverlays(){
+  ChatPage.filesChanged();
+  if (window.ICOverlay) return Studio.refreshSaved();
+}
 
 // Turn the clicked button into its own confirmation: "Copy" -> "✓ Copied"
 // for ~1.5s. Immediate, on-the-thing-you-touched feedback beats a detached

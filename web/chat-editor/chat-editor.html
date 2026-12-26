@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<!-- The chat overlay's editor, in a frame over the dashboard (dashboard/overlays/chat-page.js). It draws the sample chat
+     with the overlay's own code (/chat-overlay.js), so what is picked here is what viewers see. ?open=<name> edits one,
+     ?new makes one, step by step (builder.js), and ?show=<name> only plays it: the Overlay tab's preview. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat overlay</title>
+<script src="/i18n.js"></script>
+<link rel="stylesheet" href="/chat-overlay.css">
+<style>
+<!-- include chat-editor.css -->
+</style>
+</head>
+<body>
+<main class="pane">
+  <div class="top">
+    <button class="btn" id="back" title="Back to your chat overlays (Esc)"></button>
+    <div class="name" id="name" role="textbox" translate="no" contenteditable="plaintext-only" spellcheck="false" aria-label="Overlay name" title="Rename"></div>
+    <button class="btn sq" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button>
+    <button class="btn sq" id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"></button>
+    <button class="btn" id="connect" title="No chat is connected yet, so this overlay has nothing to show on stream" hidden>Connect your chats</button>
+    <button class="btn" id="url" title="The address of its browser source">Copy URL</button>
+    <button class="btn" id="obs">Add to OBS</button>
+    <button class="btn main" id="save" aria-live="polite"></button>
+  </div>
+  <div class="work">
+    <nav class="menu" id="menu" aria-label="Chat overlay settings"></nav>
+    <div class="left">
+      <section class="stage" id="stage" translate="no">
+        <div class="scene alpha"></div><div class="scene gray"></div><div class="scene cream"></div>
+        <div class="world" id="world"></div>
+        <div class="guide gv"></div><div class="guide gh"></div>
+        <div class="box" data-for="chat"><i data-h="ne"></i><i data-h="n"></i><i data-h="e"></i></div>
+        <div class="box" data-for="feature"><i data-h="ne"></i></div>
+        <div class="box" data-for="vote"><i data-h="ne"></i></div>
+        <div class="spot" id="spot"></div>
+        <div class="tip" id="tip"></div>
+      </section>
+      <div class="tray"><span>Try it</span><div id="try"></div>
+        <div class="scenes" id="scenes" role="group" aria-label="Preview background"><button data-v="alpha" title="See-through" aria-label="See-through"></button><button data-v="gray" title="Gray" aria-label="Gray"></button><button data-v="cream" title="Cream" aria-label="Cream"></button></div>
+      </div>
+    </div>
+    <section class="maker" id="maker" aria-labelledby="mtitle">
+      <div class="dots" id="dots"></div>
+      <h2 id="mtitle" tabindex="-1"></h2>
+      <p id="mhint"></p>
+      <div class="mbody" id="mbody"></div>
+      <div class="mfoot"><button class="btn" id="mback">Back</button><button class="btn main" id="mnext">Next</button></div>
+    </section>
+    <aside class="strip" aria-label="Styles">
+      <div id="gallery"></div>
+      <div class="foot" id="foot" inert><span></span><button class="btn" data-reset>Reset</button><button class="btn" data-keep title="Keeps this look with your styles, for any of your chat overlays">Add to styles</button></div>
+    </aside>
+    <div class="pop" id="pop" role="dialog"></div>
+  </div>
+</main>
+<script src="/chat-overlay.js"></script>
+<script>
+'use strict';
+<!-- include icons.js -->
+<!-- include sample.js -->
+<!-- include edit.js -->
+<!-- include controls.js -->
+<!-- include panels.js -->
+<!-- include patch.js -->
+<!-- include popover.js -->
+<!-- include hands.js -->
+<!-- include gallery.js -->
+<!-- include integrations.js -->
+<!-- include files.js -->
+<!-- include builder.js -->
+<!-- include start.js -->
+</script>
+</body>
+</html>

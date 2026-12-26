@@ -1,4 +1,5 @@
-  <!-- General: how the app starts and behaves, and the delay buffer -->
+  <!-- General: how the app starts and behaves, the delay profiles and the
+       buffer that holds the delay -->
   <div class="sub-pane" data-subpane="general">
     <section class="sys-section" data-find="language idioma spanish español english translate">
       <div class="ic-label">Language</div>
@@ -59,21 +60,31 @@
         <div style="display:flex;align-items:center;gap:14px">
           <div style="flex:1">
             <div style="font-weight:600">Default delay</div>
-            <div class="tab-sub" style="margin-top:2px">Used when arming as OBS connects, and by the hotkey and MIDI arm and toggle actions. Also follows the last delay you armed by hand.</div>
+            <div class="tab-sub" style="margin-top:2px">What a hotkey, a MIDI pad, the tray, your phone and arming as OBS connects use. Only changes when you change it.</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px">
-            <input id="s-auto-arm-secs" class="ic-input mono" type="number" min="1" max="3600" style="width:80px;text-align:right">
+            <input id="s-auto-arm-secs" aria-label="Default delay" class="ic-input mono" type="number" min="1" max="3600" style="width:80px;text-align:right">
             <span class="muted" style="font-size:12px">s</span>
           </div>
         </div>
       </div>
     </section>
+    <section class="sys-section" id="s-profiles" data-find="profiles saved delays presets quick buttons tournament name">
+      <div class="ic-label">Delay profiles</div>
+      <div class="tab-sub">Delays you use a lot, one click away. The first few are the quick buttons next to the main delay.</div>
+      <div class="profile-list" id="profile-list"></div>
+      <form class="profile-new" id="prof-new">
+        <input class="ic-input" id="prof-name" placeholder="Name (e.g. Esports)" aria-label="Profile name" spellcheck="false">
+        <input class="ic-input mono" id="prof-secs" type="number" min="1" max="3600" step="1" placeholder="Seconds" aria-label="Seconds">
+        <button class="ic-btn ic-btn-ghost">Save profile</button>
+      </form>
+    </section>
     <section class="sys-section" data-find="buffer disk size mb path memory delay length restart">
       <div class="ic-label">Buffer</div>
-      <div class="tab-sub">The video saved for the delay, kept in a file on disk. More memory means a longer delay at the same bitrate.</div>
+      <div class="tab-sub">The video saved for the delay, kept in a file on disk. A bigger file holds a longer delay.</div>
       <div class="form-row tight" style="margin-top:12px;align-items:flex-start">
-        <div><span class="ic-label">Size (MB)</span><input id="s-bmb" class="ic-input mono" type="number" min="50" max="1000000"></div>
-        <div><span class="ic-label">File</span><input id="s-bpath" class="ic-input mono"></div>
+        <div><span class="ic-label">Size (MB)</span><input id="s-bmb" aria-label="Size (MB)" class="ic-input mono" type="number" min="50" max="1000000"></div>
+        <div><span class="ic-label">File</span><div class="path-field"><input id="s-bpath" aria-label="File" class="ic-input mono"><button type="button" class="ic-input mono path-short" title="Click to see and change the full path" onclick="uncoverPath(this)" hidden></button></div></div>
       </div>
       <div class="muted" id="s-bmb-hint" style="margin-top:8px;font-size:11.5px;line-height:1.4"></div>
       <div class="row" style="margin-top:10px">

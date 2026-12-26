@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::split;
+use tokio::io::{split, BufReader};
 use tokio::net::TcpListener;
 
 /// How long a new connection has to finish the RTMP handshake.
@@ -35,6 +35,9 @@ const UNPUBLISHED_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// millions of values (~56 bytes each in memory) before any stream key is
 /// checked.
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
+
+/// How much of what OBS sent is read at once: about one frame at 15 Mbps.
+const READ_BUFFER: usize = 32 * 1024;
 
 /// Bind one ingest address. Kept separate from `serve` so the supervisor
 /// can tell a bind failure (permanent for the IPv6 leg on a machine with
@@ -135,7 +138,9 @@ async fn handle(
     let peer_ip = peer.ip().to_string();
 
     let (rd, wr) = split(sock);
-    let mut reader = ChunkReader::new(rd);
+    // OBS's data comes in 4 KB chunks, each with a header read on its own.
+    // Buffered, one trip to the system brings in many of them.
+    let mut reader = ChunkReader::new(BufReader::with_capacity(READ_BUFFER, rd));
     let mut writer = ChunkWriter::new(wr);
 
     // Negotiate a larger chunk size up-front; 4096 is the de-facto standard.

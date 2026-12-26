@@ -29,16 +29,35 @@ function renderHoldBanner(s){
     return;
   }
   if (!hold) return;
-  $('hold-title').textContent = hold.reason === 'freeze'
+  const airs = delayAirsMs(s);
+  $('hold-title').textContent = airs
+    ? `${hold.reason === 'stopped' ? 'OBS stopped' : 'OBS dropped'}. Your delay is still airing. Reconnect screen in ${fmtClock(airs)}`
+    : hold.reason === 'freeze'
     ? 'OBS stopped sending video. Keeping your destinations live.'
     : hold.reason === 'stopped' ? 'OBS stopped the stream. Keeping your destinations live.'
     : 'OBS dropped. Keeping your destinations live.';
   const held = (s.destinations || []).filter(d => d.on_hold).length;
   // After a crash OBS asks about Safe Mode, which leaves scripts and
   // plugins off (the VOD track script among them).
-  const reopen = hold.reason === 'crash' ? 'reopen OBS in Normal Mode and start streaming' : 'waiting for OBS';
-  const live = held ? `${held === 1 ? '1 destination live' : `${held} destinations live`} · ${reopen}` : reopen[0].toUpperCase() + reopen.slice(1);
-  $('hold-sub').textContent = `${live} · ${fmtClock(hold.remaining_ms)} left`;
+  const crashed = hold.reason === 'crash';
+  const next = held ? (crashed ? 'reopen OBS in Normal Mode and start streaming' : 'waiting for OBS')
+    : crashed ? 'Reopen OBS in Normal Mode and start streaming' : 'Waiting for OBS';
+  const live = held === 1 ? '1 destination live' : held ? `${held} destinations live` : '';
+  // Joined by " · ", each piece is read in the page's language on its own.
+  $('hold-sub').textContent = [live, next, `${fmtClock(hold.remaining_ms)} left`].filter(Boolean).join(' · ');
+}
+// With OBS gone, viewers first see the rest of the delay: how long until the
+// reconnect screen reaches them, or 0. A frozen picture is replaced at once.
+function delayAirsMs(s){
+  const left = s.phase === 'active' && s.hold && s.hold.reason !== 'freeze' ? s.current_delay_ms || 0 : 0;
+  return left > 500 ? left : 0;
+}
+// With a delay on and too little video saved for it yet (OBS restarted), a
+// destination joins once there is enough: how long that takes, or 0.
+function joinsInMs(){
+  const st = lastState || {};
+  const needs = Math.min(st.target_delay_ms || 0, st.capacity_short?.holds_ms || Infinity);
+  return st.ingest_alive ? Math.max(0, needs - (st.buffer_fill_ms || 0)) : 0;
 }
 // "1:05" for a millisecond countdown.
 function fmtClock(ms){
@@ -129,8 +148,9 @@ function dataChanged(key, value){
 
 function applyState(s){
   const prev = lastState;
+  answered();
   Live.apply(s.rev);
-  if ($('stat-idle')) $('stat-idle').hidden = !!s.ingest_alive;
+  setHidden($('stat-idle'), !!s.ingest_alive);
   if (prev){
     if (!prev.ingest_alive && s.ingest_alive) toast('OBS connected','ok');
     else if (prev.ingest_alive && !s.ingest_alive) toast('OBS disconnected','err');
@@ -138,6 +158,8 @@ function applyState(s){
       toast('OBS reconnected, timeline realigned','info');
   }
   lastState = s;
+  watchDelay(s);
+  if (obsInstalls && prev && prev.ingest_alive !== s.ingest_alive) renderObsInstalls();
   followArmedDelay(s.armed_delay_ms || 0);
   if (window.ICOverlay) Studio.upgradeSaved();
   // The server compares the running buffer with the saved one, so the
@@ -145,12 +167,12 @@ function applyState(s){
   const banner = $('restart-banner');
   animateHidden(banner, !s.restart_pending, fitPaneCard);
   // System-info tiles (About tab): live bits, every tick, tab-independent.
-  if ($('si-uptime')) $('si-uptime').textContent = fmtUptime(s.uptime_secs || 0);
-  if ($('si-mem')) $('si-mem').textContent = Math.round((s.rss_bytes || 0) / 1048576) + ' MB';
-  if ($('si-cpu')) $('si-cpu').textContent = Math.round(s.cpu_pct || 0) + '%';
+  setText($('si-uptime'), fmtUptime(s.uptime_secs || 0));
+  setText($('si-mem'), Math.round((s.rss_bytes || 0) / 1048576) + ' MB');
+  setText($('si-cpu'), Math.round(s.cpu_pct || 0) + '%');
   if ($('si-dests')){
     const t = s.destinations_total || 0, a = s.destinations_alive || 0;
-    $('si-dests').textContent = t ? (a + ' of ' + t + ' live') : 'none';
+    setText($('si-dests'), t ? (a + ' of ' + t + ' live') : 'none');
   }
   // A hotkey or pad that just fired. This is the only feedback for a press
   // that landed while the user was in a game, so it runs before the
@@ -170,13 +192,14 @@ function applyState(s){
   renderHero(s);
   renderHoldBanner(s);
   renderHeader(s);
+  renderObsFacts(s);
   renderStats(s);
   renderCpProfiles();
   renderBufferHint();
-  // The profiles pane uses the live bitrate to decide which entries are
+  // The profile list uses the live bitrate to decide which entries are
   // unreachable at the current buffer size - rebuild on every tick so
   // the dimming follows the bitrate without the user re-clicking the tab.
-  if (!$('pane-card').hidden) renderProfilesPane();
+  if (!$('pane-card').hidden) renderProfileList();
   // Live destination stats - /state already carries alive / bitrate_kbps /
   // tags_sent / bytes_sent / cuts / reconnects per destination, so merge
   // those into our cached list and rebuild the cards on every state tick.
@@ -201,12 +224,38 @@ function applyState(s){
   // Footer status: ingest down → "standby"; up & no delay → "live
   // (passthrough)"; otherwise the delay phase. Matches the new state
   // pill semantics so the dashboard tells a consistent story.
-  $('foot-status').textContent = !s.ingest_alive ? 'standby'
-                                : ds === 'off' ? 'live, no delay'
-                                : ds;
+  setText($('foot-status'), !s.ingest_alive ? 'standby' : noneLive(s) ? 'not live' : ds === 'off' ? 'live, no delay' : ds);
 }
 async function tick(){
-  try { applyState(await (await fetch('/state')).json()); } catch(_){}
+  let r;
+  try { r = await fetch('/state', {signal: AbortSignal.timeout(LOST_AFTER_MS)}); }
+  catch(_){ noAnswer(); return; }
+  try { applyState(await r.json()); } catch(_){}
+}
+
+// The app was closed or crashed: after a few seconds with no answer at all
+// (one that turns the page away is an answer) the panel says so, instead of
+// leaving the last state up as if it were true. The first answer clears it.
+// Counted from the first request that failed: the state stream is silent
+// while nothing changes, so silence alone means nothing.
+const LOST_AFTER_MS = 3000;
+let silentSince = 0;
+function noAnswer(){
+  if (!silentSince) silentSince = Date.now();
+  if (Date.now() - silentSince >= LOST_AFTER_MS) setAppLost(true);
+}
+function answered(){
+  silentSince = 0;
+  setAppLost(false);
+  // Polling is for a feed that dropped: it is tried again every few seconds.
+  if (_statePollTimer && !_stateES && Date.now() - _feedTriedAt >= FEED_RETRY_MS) startStateSSE();
+}
+function setAppLost(lost){
+  if (appLost === lost) return;
+  appLost = lost;
+  document.body.classList.toggle('app-lost', lost);
+  document.querySelectorAll('.hero-control, #hold-banner').forEach(el => { el.inert = lost; });
+  if (lost && lastState && !$('hero').hidden) renderHero(lastState);
 }
 
 // Prefer Server-Sent Events for state. One long-lived /events socket
@@ -223,9 +272,11 @@ function startStatePolling(){
 function stopStatePolling(){
   if (_statePollTimer){ clearInterval(_statePollTimer); _statePollTimer = null; }
 }
-let _stateES = null;
+const FEED_RETRY_MS = 5000;
+let _stateES = null, _feedTriedAt = 0;
 function startStateSSE(){
   if (!window.EventSource){ startStatePolling(); return; }
+  _feedTriedAt = Date.now();
   try {
     _stateES = new EventSource('/events');
     _stateES.onmessage = ev => {

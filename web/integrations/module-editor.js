@@ -26,6 +26,7 @@ const Editor = {
     this.d.handlers.forEach(h => sampleArgsFrom(h, presetOf(this.d)));
     this.back = opts.back || null;
     this.justAdded = !!opts.justAdded;
+    this.followed = null;
     this.testValues = {};
     // Tests start as a dry run: sending for real is a choice, every time.
     this.testDry = true;
@@ -70,7 +71,9 @@ const Editor = {
     Modal.back = this.back;
     Modal.onClose = () => {
       if (this.dirty){ Modal.guard(); return false; }
-      if (this.justAdded && Modal.pending === 'close') toast(`${this.d.name} is kept as a draft, switched off`, 'info', 4000);
+      // As saved: here a draft shows as on, for Save to switch it on.
+      const saved = find(this.d.id) || this.d;
+      if (this.justAdded && Modal.pending === 'close') toast(saved.enabled ? `${this.d.name} is added and on` : `${this.d.name} is kept as a draft, switched off`, 'info', 4000);
       return true;
     };
     this.render();
@@ -199,7 +202,7 @@ const Editor = {
     const p = presetOf(d);
     const head = modalHead(PRESET_ICON[d.preset] || (k ? k.icon : 'steps'), k ? k.c : 'var(--accent)', titleInput(d.name),
       esc(p ? p.description : 'Pick a moment, then write on the message itself. Everything else is one click away.'),
-      enableSwitch('enabled', d.enabled));
+      enableSwitch('enabled', d.enabled, draftLabel(d)));
     // A test opens under the preview; every option is a row beside it.
     // The sections are numbered in reading order; moments come first when there are several.
     const first = d.handlers.length > 1 ? 1 : 0;
@@ -208,11 +211,11 @@ const Editor = {
     Modal.body(`${head}
       <div class="dest-form-body ig-ed-body">
         ${this.momentsHtml()}
-        ${twitchEventStatusHtml(h.trigger)}
+        ${twitchEventStatusHtml(h.trigger) || connectFirstHtml(d)}
         <div class="ig-ed-cols">
           <div class="ig-ed-main">
             ${edSection(first + 1, k && k.text ? 'What it says' : 'What it does')}
-            <div class="ig-ed-preview" data-flip data-autoh><div class="ig-ed-pv" data-key="pv-${this.sel}">${this.previewBoxHtml(step, h)}</div></div>
+            <div class="ig-ed-preview" data-flip data-autoh><div class="ig-ed-pv" data-key="pv-${this.sel}">${step && step.type === 'chat_look' ? '' : this.previewBoxHtml(step, h)}${this.chatLooksHtml(h)}</div></div>
             ${test}
           </div>
           <aside class="ig-ed-side" aria-label="Options" data-flip>${edSection(first + 2, 'Options')}${this.sideHtml(this.chips(step, h), step, h)}</aside>
@@ -282,6 +285,20 @@ const Editor = {
     return `${head}<div class="ig-moments" role="group" aria-label="Moments" style="--n:${hs.length}">${hs.map((h, n) => `<div class="ig-moment${n === this.sel ? ' on' : ''}">
       ${dot(h, n)}${name(n, 'ig-moment-name')}${del(n)}</div>`).join('')}</div>`;
   },
+  // What the moment does to the chat overlay, one part per step of it.
+  chatLookSteps(h){
+    const found = [];
+    walk(h.steps, s => { if (s.type === 'chat_look') found.push(s); });
+    return found;
+  },
+  chatLooksHtml(h){
+    const steps = this.chatLookSteps(h);
+    if (!steps.length) return '';
+    return steps.map((s, n) => `<div class="dcard-screen ig-live-plain ig-cl" data-key="cl-${n}">
+      <div class="ic-label">${CHAT_LOOK_DOES[s.params.action] || CHAT_LOOK_DOES.look}</div>
+      ${chatLookPreview(s.params, 'ig-pv big')}${chatLookFieldsHtml(s, h, n)}</div>`).join('')
+      + '<div class="muted">How your chat looks is made in <a href="#" data-act="cl-open">Overlay › Chat</a>, where you can also try this on the sample chat.</div>';
+  },
   previewBoxHtml(step, h){
     if (step && step.type === 'light'){
       const state = this.d.preset === 'on_air_light' && (h.trigger.filters || {}).state;
@@ -304,7 +321,7 @@ const Editor = {
     const instead = reached && reached !== step
       ? `<div class="ig-sample ig-instead">Right now it would say: <b>${esc(renderSample(reached.params[k.text], vars))}</b></div>` : '';
     const card = discord && step.params.style === 'card';
-    const area = `<textarea class="ig-msg ig-tpl-in" data-bind="text" rows="1" aria-label="${card ? 'Card text' : 'Message'}" spellcheck="true" data-keep-style${card ? ' placeholder="Card text (optional)"' : ''}>${esc(value)}</textarea>`;
+    const area = `<textarea class="ig-msg ig-tpl-in" data-bind="text" rows="1" aria-label="${card ? 'Card text' : 'Message'}" spellcheck="true" data-keep-style${card ? ' placeholder="Card text (optional)"' : this.d.preset === 'socials' ? ' placeholder="Like: Join the Discord: discord.gg/yours"' : ''}>${esc(value)}</textarea>`;
     const editor = tplHtml(area, value, vars, 'msg', discord)
       + `<div class="ig-sample${sample ? '' : ' empty'}">${sample}</div>${instead}`;
     let box;
@@ -446,7 +463,7 @@ const Editor = {
         warn:!!p.image && !MEDIA_REF.test(p.image) && !WEB_LINK.test(p.image)});
       out.push({id:'atime', k:'On screen for', v:(p.seconds || '6') + ' s'});
     }
-    if (t.type === 'shortcut') out.push({id:'key', k:'Starts with', v:shortcutLabel(t) || 'set a key, pad or Stream Deck', warn:!shortcutLabel(t)});
+    if (t.type === 'shortcut') out.push({id:'key', k:'Starts with', v:shortcutLabel(t) || 'pick a key, pad or deck', warn:!shortcutLabel(t)});
     const action = firstStep(h, 'delay_action');
     if (action) out.push({id:'action', k:'Does', v:lowerFirst(delayActionLabel(action.params, {}))});
     if (t.type === 'chat_activity') out.push({id:'detect', k:'Fires when', v:activitySummary(t), warn:!(t.rules || []).length});
@@ -462,7 +479,7 @@ const Editor = {
       out.push({id:'cmd', k:'Command', v:[t.command].concat(t.aliases || []).join(' '), warn:!!commandClash(d)});
       out.push({id:'who', k:'Who can use it', v:rolesLabel(t.roles)});
     }
-    if ((t.type === 'chat_command' || t.type === 'chat_message') && hasOtherChats(t)) out.push({id:'where', k:'In these chats', v:chatsLabel(t)});
+    if ((t.type === 'chat_command' || t.type === 'chat_message') && hasOtherChats(t)) out.push({id:'chats', k:'In these chats', v:chatsLabel(t)});
     if (step && step.type === 'chat') out.push({id:'reply', k:'Reply as', v:step.params.as === 'bot' ? 'bot account' : 'your account'});
     if (step && step.type === 'phone') out.push({id:'priority', k:'Priority', v:step.params.priority || 'normal'});
     if (step && step.type === 'dock') out.push({id:'dgroup', k:'Group', v:step.params.group || 'none'});
@@ -532,7 +549,7 @@ const Editor = {
           <div class="muted">A level is a second alert for big amounts: from that many ${unit} up, it plays instead of the normal one, with its own design, sound and words. <b>Edit</b> picks which one the preview and the options above change.</div>`;
       }
       case 'adesign': return `<div class="ic-label">Design</div>${designTilesHtml(step.params.design)}
-          <div class="muted">Made and changed in the Studio, on the Overlay tab's <button class="ig-link" data-act="alerts-open">Alerts page</button>.</div>${this.everyAlertHtml(['design'])}`;
+          <div class="muted">Made and changed in the Studio, on the <button class="ig-link" data-act="alerts-open">Overlay › Alerts</button>.</div>${this.everyAlertHtml(['design'])}`;
       case 'acolor': {
         return `<div class="ic-label">Accent</div>${accentPickerHtml(step)}
           <div class="muted">The first one comes from the design, and so does the rest of the look: <button class="ig-link" data-act="chip" data-chip="adesign">${esc(designLabel(step.params.design))}</button>.</div>${this.everyAlertHtml(['color'])}`;
@@ -618,7 +635,7 @@ const Editor = {
           <div class="dff"><label>Each viewer, at most once every</label>${segHtml([['0', 'no limit'], ['10000', '10 s'], ['30000', '30 s'], ['60000', '1 min']], String(t.user_cooldown_ms || 0), 'set-ucd')}</div>`;
       case 'who':
         return `<div class="ic-label">Who can use it</div>${rolesHtml(t, 'role')}<div class="muted">You can always use your own commands.</div>`;
-      case 'where':
+      case 'chats':
         return `<div class="ic-label">In these chats</div>${chatsHtml(t, 'chats')}`;
       case 'reply':
         return `<div class="ic-label">Reply as</div>${segHtml([['', 'Your account'], ['bot', 'Bot account']], step.params.as || '', 'set-as')}
@@ -685,12 +702,21 @@ const Editor = {
     if (b === 'name') this.d.name = el.value;
     else if (b === 'enabled') this.d.enabled = el.checked;
     else if (b === 'text' && step){ step.params[KINDS[step.type].text] = el.value; autosize(el); }
+    else if (chatLookInput(this.chatLookSteps(h)[+el.dataset.n], el, h)){ /* changed below */ }
     else if (b === 'title' && step) step.params.title = el.value;
     else if (b === 'message' && step) step.params.message = el.value;
     else if (b === 'dgroup' && step) step.params.group = el.value;
     else if (b === 'tier-from'){ if (!this.tierFrom(h, el)) return; }
     else if (b === 'filter'){ t.filters = t.filters || {}; t.filters[el.dataset.name] = el.value.trim(); }
-    else if (b === 'command') t.command = el.value.trim().toLowerCase();
+    else if (b === 'command'){
+      const word = el.value.trim().toLowerCase();
+      // Named after its command: the name follows it until it is renamed.
+      if (this.d.name === t.command || this.d.name === this.followed){
+        this.followed = word || this.d.name;
+        this.d.name = this.followed;
+      }
+      t.command = word;
+    }
     else if (b === 'aliases') t.aliases = el.value.split(/[\s,]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
     else if (b === 'role'){ t.roles = t.roles || {}; t.roles[el.dataset.name] = el.checked; }
     else if (b === 'chats'){ if (!setChatPlatform(t, el)) return; }
@@ -716,9 +742,7 @@ const Editor = {
     else if (/^l-(action|color|brightness)$/.test(b) && step) step.params[b.slice(2)] = el.value.trim();
     else if ((b === 'above' || b === 'footer' || b === 'key' || b === 'color') && step) step.params[b] = el.value;
     else if (b === 'key-split' && step) splitKey(step, el.checked);
-    else if (b === 'volume' && step) step.params.volume = el.value.trim();
-    else if (b === 'image-link' && step) step.params.image = el.value.trim();
-    else if (b === 'sound-link' && step) step.params.sound = el.value.trim();
+    else if (alertInput(step, el)){ /* changed below */ }
     else if ((b === 'f-name' || b === 'f-value') && step){
       this.fields(step, list => {
         const f = list[+el.dataset.n];
@@ -772,6 +796,7 @@ const Editor = {
     const h = this.handler(), step = this.stepOf(h), v = el.dataset.v;
     if (rulesAct(h.trigger, a, el) || sceneAct(h.trigger, a, el)){ this.changed(); return true; }
     if (step && alertAct(a, el, step, h, this)) return true;
+    if (chatLookAct(this.chatLookSteps(h)[+el.dataset.n], a, el, this)) return true;
     switch (a){
       case 'set-style': if (step) step.params.style = v; this.changed(); return true;
       case 'set-ts': if (step) step.params.timestamp = step.params.timestamp === 'yes' ? '' : 'yes'; this.changed(); return true;
@@ -888,11 +913,10 @@ const Editor = {
         Builder.open(this.d, {dirty:this.dirty, back:{title:'Back to the simple editor', keepsEdits:true,
           go:() => Editor.fromBuilder(Builder.d, Builder.dirty)}});
         return true;
-      case 'ed-test': this.chip = '__test'; this.render(); focusAct('test-run'); return true;
+      case 'ed-test': this.chip = '__test'; this.render(); this.showTest(); focusAct('test-run'); return true;
       case 'test-run': busy(el, () => this.test()); return true;
       case 'test-mode': this.testDry = v === 'dry'; this.render(); return true;
-      // Undo brings it back, so no "are you sure" first.
-      case 'delete': busy(el, () => remove(this.d.id)); return true;
+      case 'delete': askRemove(this.d.id, el); return true;
       case 'save': {
         const at = this.edits;
         busy(el, () => saveIntegration(this.d, () => { if (this.edits === at) this.dirty = false; }));
@@ -912,12 +936,18 @@ const Editor = {
     }
     return false;
   },
+  showTest(){
+    const box = q('.ig-testbox');
+    if (box) box.scrollIntoView({block:'center', behavior:reduced() ? 'auto' : 'smooth'});
+  },
   async test(){
     this.chip = '__test';
     this.run = {running:true};
     this.render();
-    const r = await api('/integrations/test', {integration:this.d, handler:this.sel, values:testValues(this), dry:!!this.testDry});
-    this.run = r.ok ? r : {error:r.error || 'The test failed'};
+    this.showTest();
+    const dry = !!this.testDry;
+    const r = await api('/integrations/test', {integration:this.d, handler:this.sel, values:testValues(this), dry});
+    this.run = r.ok ? {...r, dry} : {error:r.error || 'The test failed'};
     if (Modal.kind === 'editor') this.render();
   },
 };
@@ -941,7 +971,7 @@ function testPanelHtml(o){
     : {failed:'a step failed', stopped:'stopped early'}[run.status] || run.status);
   const result = !run ? '' : run.running ? '<div class="ig-running"><span class="ig-spin"></span>Running the test…</div>'
     : run.error ? warnHtml(esc(run.error))
-    : `<div class="ic-label">Result: ${esc(verdict)}</div>${runLogHtml(run.steps)}`;
+    : `<div class="ic-label">${run.dry && run.status === 'ok' && !sent ? 'Nothing was sent. This is what it would do.' : `Result: ${esc(verdict)}`}</div>${runLogHtml(run.steps)}`;
   const note = o.testDry ? 'A dry run sends nothing at all: each step says what it would have sent.'
     : 'Messages go out for real, marked [TEST], and never ping anyone. Web requests go out too: a light changes and stays that way. Waits are skipped; the stream, the VOD, OBS, programs and files are left alone.';
   return `<div class="ig-testbox"><div class="ig-test-head">${mode}
@@ -955,18 +985,24 @@ function testValues(o){
   return Object.assign(values, o.testValues || {});
 }
 
+// Whether two chat triggers listen in the same chat. Mirrors api::share_a_chat.
+function shareAChat(a, b){
+  const same = (x, y) => x === y || (x.includes(':') !== y.includes(':') && x.split(':')[0] === y.split(':')[0]);
+  return !a.length || !b.length || a.some(x => b.some(y => same(x, y)));
+}
 // Another switched-on integration answering one of this one's chat
-// commands, as {word, name}, or null: both would reply. Mirrors
-// api::command_taken.
+// commands in the same chat, as {word, name}, or null: both would reply.
+// Mirrors api::command_taken.
 function commandClash(d){
   const words = i => (i.handlers || []).filter(h => h.enabled && h.trigger.type === 'chat_command')
-    .flatMap(h => [h.trigger.command].concat(h.trigger.aliases || []));
+    .flatMap(({trigger:t}) => [t.command, ...(t.aliases || [])].map(word => ({word, chats:t.platforms || []})));
   const mine = words(d);
   if (!mine.length) return null;
   for (const other of S.data.integrations){
     if (!other.enabled || other.id === d.id) continue;
-    const word = mine.find(w => words(other).includes(w));
-    if (word) return {word, name:other.name};
+    const theirs = words(other);
+    const found = mine.find(m => theirs.some(o => o.word === m.word && shareAChat(m.chats, o.chats)));
+    if (found) return {word:found.word, name:other.name};
   }
   return null;
 }
@@ -975,11 +1011,14 @@ function commandClashHtml(d){
   return c ? warnHtml(`<b translate="no">${esc(c.name)}</b> already answers ${esc(c.word)}. This one stays off until you pick another command or switch that one off.`) : '';
 }
 
+// The switch's words while it is off with something still missing.
+function draftLabel(d){
+  return !d.enabled && d.handlers.some(h => h.enabled && handlerMissing(h)) ? 'Off (draft)' : '';
+}
 // What a moment still misses before it can run, or ''.
 function handlerMissing(h){
   const t = h.trigger;
   if (t.type === 'scene' && !t.scene) return 'pick the scene';
-  if (t.type === 'shortcut' && !shortcutLabel(t)) return 'set a key, pad or Stream Deck';
   let missing = '';
   const look = steps => (steps || []).forEach(s => {
     if (missing || s.enabled === false) return;
@@ -1019,6 +1058,12 @@ function stepMissing(s){
     if (need === 'filter' && !(p.source || '').trim()) return 'pick the source or scene';
     if (need && !(p[need] || '').trim()) return {scene:'pick the scene', source:'pick the source', filter:'pick the filter', hotkey:'pick the hotkey'}[need];
   }
+  if (s.type === 'vote'){
+    const list = (p.answers || '').split(/[\n,|]/).filter(a => a.trim()).length;
+    if (!/\{/.test(p.answers || '') && (list < 2 || list > 6)) return 'write 2 to 6 answers';
+  }
+  if (s.type === 'chat_look') return chatLookMissing(p);
+  if (s.type === 'pin' && p.action !== 'clear' && !(p.text || '').trim()) return 'write what the pin says';
   if ((s.type === 'chat' || s.type === 'phone' || s.type === 'overlay' || s.type === 'timeline' || s.type === 'dock') && !(p.text || '').trim()) return 'write what it says';
   if (s.type === 'discord' && p.style !== 'card' && !(p.text || '').trim()) return 'write the message';
   return '';

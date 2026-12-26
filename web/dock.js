@@ -27,6 +27,11 @@ function fmtClock(ms) {
   const secs = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
 }
+// The same, with hours past one: a pin can last a whole day.
+function fmtLeft(ms) {
+  const secs = Math.ceil(ms / 1000), h = Math.floor(secs / 3600);
+  return h ? `${h}:${fmtClock(ms - h * 3600000).padStart(5, '0')}` : fmtClock(ms);
+}
 // A delay in the dock's one unit, seconds: the number, the field and every
 // label agree (Keep 900s under a 900), whatever the length.
 function fmtDelay(ms) {
@@ -105,6 +110,8 @@ const WIDGETS = {
   status:   { label: 'Status bar',    def: { on: true } },
   phase:    { label: 'Phase chip',    def: { on: true, style: 'chip' } },
   source:   { label: 'Live pill',     def: { on: true, style: 'pill' } },
+  // Takes no room until something is pinned.
+  pins:     { label: 'Pins',          def: { on: true } },
   number:   { label: 'Delay number',  def: { on: true, units: true, step: 5, controls: true, size: 'md', tint: false } },
   bar:      { label: 'Progress bar',  def: { on: true, pct: false, thick: false, mono: false } },
   egress:   { label: 'Sending glance', def: { on: true, dests: true, bitrate: true, codec: false } },
@@ -121,16 +128,16 @@ const WIDGETS = {
 };
 // Every widget that has stored options. phase + source are sub-widgets of the
 // status bar; bar rides along with the number screen it lives in.
-const ALL = ['status', 'phase', 'source', 'number', 'bar', 'egress', 'tips', 'dest', 'profiles', 'stats', 'behavior', 'settings', 'overlays', 'events', 'activate'];
+const ALL = ['status', 'phase', 'source', 'pins', 'number', 'bar', 'egress', 'tips', 'dest', 'profiles', 'stats', 'behavior', 'settings', 'overlays', 'events', 'activate'];
 // Reorderable rows = the top-level containers the user can drag around.
-const ROWS = ['status', 'number', 'profiles', 'egress', 'tips', 'dest', 'stats', 'behavior', 'settings', 'overlays', 'events', 'activate'];
+const ROWS = ['status', 'pins', 'number', 'profiles', 'egress', 'tips', 'dest', 'stats', 'behavior', 'settings', 'overlays', 'events', 'activate'];
 // DOM container per row.
 const WEL = {
-  status: 'w-top', number: 'w-screen', profiles: 'w-profiles', egress: 'w-eg', tips: 'w-tip', dest: 'w-dests',
+  status: 'w-top', pins: 'w-pins', number: 'w-screen', profiles: 'w-profiles', egress: 'w-eg', tips: 'w-tip', dest: 'w-dests',
   stats: 'w-stats', behavior: 'w-behavior', settings: 'w-settings', overlays: 'w-overlays', events: 'w-events', activate: 'w-cta',
 };
 // Presets = which widgets are on. Options keep their defaults / last tweak.
-const ALL_ON = ['status', 'phase', 'source', 'number', 'bar', 'egress', 'tips', 'dest', 'profiles', 'stats', 'behavior', 'settings', 'overlays', 'events', 'activate'];
+const ALL_ON = ['status', 'phase', 'source', 'pins', 'number', 'bar', 'egress', 'tips', 'dest', 'profiles', 'stats', 'behavior', 'settings', 'overlays', 'events', 'activate'];
 const PRESETS = {
   full:      { label: 'Full',         on: ['status', 'phase', 'source', 'number', 'bar', 'egress', 'tips', 'dest', 'activate'] },
   minimal:   { label: 'Minimal',      on: ['status', 'phase', 'source', 'number', 'activate'] },
@@ -199,13 +206,16 @@ const ACCENTS = {
 // A dock's display name: what the Docks list calls it. The slot id in its
 // URL never changes, so renaming can't strand the OBS dock that uses it.
 function cleanName(v) { return String(v || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40); }
-// Keep only known row ids, drop dupes, and append any rows a newer version
-// added so an old saved order still renders every widget.
+// Keep only known row ids and drop dupes. A row a newer version added goes
+// after the row it follows by default, so an old saved order still draws
+// every widget, and where it is meant to be.
 function sanitizeOrder(raw) {
   const seen = new Set();
   const out = [];
   if (Array.isArray(raw)) for (const id of raw) if (ROWS.includes(id) && !seen.has(id)) { seen.add(id); out.push(id); }
-  for (const id of ROWS) if (!seen.has(id)) out.push(id);
+  ROWS.forEach((id, i) => {
+    if (!seen.has(id)) out.splice(i ? out.indexOf(ROWS[i - 1]) + 1 : 0, 0, id);
+  });
   return out;
 }
 // Merge a stored (possibly older) layout onto current defaults so widgets or
@@ -404,7 +414,7 @@ async function arm(ms) {
   setPending('arming');
   const r = await postArm(ms);
   if (!r.ok) { clearPending(); toast(failText(r, "Couldn't arm the delay"), 'err'); }
-  else toast(`Arming ${fmtDelay(ms)}`, 'ok');
+  else toast(`Arming ${fmtDelay(ms)}…`, 'ok');
   tick();
 }
 // A new delay while one is engaged. /arm re-arms an armed delay, and moves
@@ -415,7 +425,7 @@ async function changeDelay(ms) {
   const r = await postArm(ms);
   if (!r.ok) { toast(failText(r, "Couldn't change the delay"), 'err'); tick(); return; }
   editing = false;
-  toast(wasActive ? `Delay moving to ${fmtDelay(ms)}` : `Re-armed at ${fmtDelay(ms)}`, 'ok');
+  toast(wasActive && s.ingest_alive ? `Moving to ${fmtDelay(ms)}` : `Arming ${fmtDelay(ms)}…`, 'ok');
   if (r.j && r.j.phase) applyState(r.j); else tick();
 }
 async function activate() {
@@ -428,10 +438,12 @@ async function activate() {
 // Cutting keeps the delay armed (the buffer keeps filling), so the dock
 // goes to Activate, not back to Arm.
 async function stop() {
+  // With OBS away nobody goes back to live: the delay is only taken off.
+  const done = s && !s.ingest_alive ? 'Delay off' : 'Back to live';
   setPending('armed');
   const r = await fetchJ('/stop', { method: 'POST' });
   if (!r.ok) { clearPending(); toast(failText(r, "Couldn't cut the delay. It is still running."), 'err'); }
-  else toast('Back to live', 'ok');
+  else toast(done, 'ok');
   tick();
 }
 async function disarm() {
@@ -443,8 +455,9 @@ async function disarm() {
 }
 
 function mainClick() {
-  const m = $('main'); if (m._busy || m.disabled || !s) return;
+  const m = $('main'); if (m._busy || m.disabled || !s || Date.now() < (m._quietUntil || 0)) return;
   m._busy = true; setTimeout(() => m._busy = false, 300);
+  m._pressedAt = Date.now();
   settleDelayInput();
   const ds = PHASE_TO_STATE[s.phase] || 'off';
   if (editing && isEngaged(ds)) {
@@ -473,7 +486,7 @@ function mainClick() {
 async function cutAfter() {
   const r = await fetchJ('/cut-after', { method: 'POST' });
   if (!r.ok) toast(failText(r, "Couldn't schedule the cut"), 'err');
-  else toast('Mark set: cuts once this airs', 'ok');
+  else toast('Cutting after this airs', 'ok');
   tick();
 }
 // Ending the hold ends the stream everywhere: the first click arms, a second
@@ -499,8 +512,8 @@ function disarmEndHold() {
 }
 async function cutAfterCancel() {
   const r = await fetchJ('/cut-after/cancel', { method: 'POST' });
-  if (!r.ok) toast(failText(r, "Couldn't cancel the auto-cut. It will still cut."), 'err');
-  else toast('Auto-cut cancelled', 'ok');
+  if (!r.ok) toast(failText(r, "Couldn't cancel it. It will still cut after this airs."), 'err');
+  else toast('Cut after cancelled', 'ok');
   tick();
 }
 // The secondary button next to the main CTA: cancels arming while the buffer
@@ -524,6 +537,7 @@ function setNumberMode(ds) {
   setHidden($('minus'), !controls);
   setHidden($('plus'), !controls);
   $('cur').classList.toggle('tap', readout && ds !== 'arming');
+  $('cur').dataset.state = editing ? 'off' : ds;
   $('w-screen').classList.toggle('editing', editing);
   const cap = $('edit-cap');
   setHidden(cap, !editing);
@@ -578,6 +592,7 @@ function mainLook(ds) {
   if (overCap(ms)) return capLook;
   return { key: 'arm', cls: 'primary', icon: '⏱', label: 'Arm' };
 }
+const PRESS_COUNTS_MS = 5000, QUIET_MS = 1000;
 function paintMain(look) {
   const m = $('main');
   setClass(m, 'btn full' + (look.cls ? ' ' + look.cls : ''));
@@ -589,6 +604,9 @@ function paintMain(look) {
   if (m._key === look.key) { setText(m._label, look.label); return; }
   const first = m._key === undefined;
   m._key = look.key;
+  // Your own press turned it into another action: a double press must not
+  // land on that one too (Activate, then Cut).
+  if (Date.now() - (m._pressedAt || 0) < PRESS_COUNTS_MS) { m._quietUntil = Date.now() + QUIET_MS; m._pressedAt = 0; }
   m._label = document.createElement('span');
   m._label.textContent = look.label;
   const parts = [m._label];
@@ -607,9 +625,10 @@ function secondaryLook(ds) {
   if (ds !== 'active') return null;
   if (s.safe_cut_pending) {
     const cd = Math.max(0, Math.round((s.safe_cut_remaining_ms || 0) / 1000));
-    return { cls: 'btn ghost cutafter pending', text: `⏱ ~${fmtDelay(cd * 1000)} ✕`, title: 'Auto-cut armed. Tap to cancel.' };
+    return { cls: 'btn ghost cutafter pending', text: `⏱ ~${fmtDelay(cd * 1000)} ✕`, title: 'Tap to cancel' };
   }
-  if (cfg.w.activate.safecut) return { cls: 'btn ghost cutafter', text: '⏱ Cut after', title: 'Back to live once everything saved for the delay has aired' };
+  // With OBS away there is no live to cut back to.
+  if (cfg.w.activate.safecut && s.ingest_alive) return { cls: 'btn ghost cutafter', text: '⏱ Cut after', title: 'Back to live once everything saved for the delay has aired' };
   return null;
 }
 
@@ -658,8 +677,99 @@ const PHASE_LOOK = { arming: ['arming', 'Arming'], armed: ['armed', 'Armed'], ac
 
 function paintSource(alive) {
   setClass($('src'), 'pill ' + (alive ? 'on' : 'bad') + (cfg.w.source.style === 'dot' ? ' asdot' : ''));
-  setText($('src-lbl'), alive ? 'Live' : 'Offline');
+  setText($('src-lbl'), alive ? 'OBS' : 'OBS off');
   setTitle($('src'), alive ? 'OBS is sending' : 'Nothing from OBS');
+}
+
+// ---- What viewers get, as the dashboard works it out (page/state.js and
+// page/live.js): the same words here, kept the same by a test.
+// What no single state says: whether the reconnect screen was up and its
+// delay is still being saved again, and what a raised delay moves from.
+// Activating is allowed a moment before the last of its video is in: that
+// is the delay coming on (`landing`), not a wait.
+const delayWatch = {held:false, from:0, armed:0, on:false, ready:false, landing:false};
+function watchDelay(s){
+  const on = s.phase === 'active' && s.ingest_alive && !s.hold, armed = s.armed_delay_ms || 0;
+  const missing = joinsInMs() > 0;
+  if (!on || !missing) delayWatch.landing = false;
+  else if (delayWatch.ready) delayWatch.landing = true;
+  delayWatch.ready = !!s.ingest_alive && (s.phase === 'ready' || s.phase === 'preparing');
+  if (s.hold) delayWatch.held = true;
+  else if (!on || !missing) delayWatch.held = false;
+  if (!on || !missing || delayWatch.held) delayWatch.from = 0;
+  else if (delayWatch.on && armed > delayWatch.armed && !delayWatch.from) delayWatch.from = delayWatch.armed;
+  delayWatch.on = on;
+  delayWatch.armed = armed;
+}
+// A delay that is on with too little video saved for it, or null. `kind`:
+// 'join' nobody is connected until it is saved, 'held' viewers are on the
+// reconnect screen until then, 'raise' they stay on the shorter delay
+// (`from`) until then, 'save' it can't be told which (a page just opened).
+const SAME_MS = 250;
+function delayWait(s){
+  const ms = s.phase === 'active' && s.ingest_alive && !s.hold ? joinsInMs() : 0;
+  if (!ms) return null;
+  const current = s.current_delay_ms || 0;
+  if (!s.destinations_alive) return {kind:'join', ms};
+  if (delayWatch.landing && !delayWatch.from) return null;
+  if (delayWatch.held) return {kind:'held', ms};
+  // Saving it again, what is saved is all there is behind viewers. Raising
+  // it, the video saved for the longer delay is ahead of the running one.
+  if (!delayWatch.from && (current < SAME_MS || (s.buffer_fill_ms || 0) - current < SAME_MS)) return {kind:'save', ms};
+  return {kind:'raise', ms, from: delayWatch.from || Math.round(current / 1000) * 1000};
+}
+const anyEnabled = s => (s.destinations || []).some(d => d.enabled);
+// OBS sends and nobody can see it: every destination is off or can't
+// connect. One still connecting is not that.
+function noneLive(s){
+  if (!s.ingest_alive || s.hold) return false;
+  return !(s.destinations || []).some(d => d.enabled && (d.alive || !d.failure));
+}
+// With OBS gone, viewers first see the rest of the delay: how long until the
+// reconnect screen reaches them, or 0. A frozen picture is replaced at once.
+function delayAirsMs(s){
+  const left = s.phase === 'active' && s.hold && s.hold.reason !== 'freeze' ? s.current_delay_ms || 0 : 0;
+  return left > 500 ? left : 0;
+}
+// ----
+
+// The app was closed or crashed: after a few seconds with no answer at all
+// the dock says so, instead of leaving the last state up as if it were true.
+// Counted from the first request that failed: the state stream is silent
+// while nothing changes, so silence alone means nothing.
+const LOST_AFTER_MS = 3000;
+let appLost = false, silentSince = 0;
+function noAnswer() {
+  if (!silentSince) silentSince = Date.now();
+  if (Date.now() - silentSince >= LOST_AFTER_MS) setAppLost(true);
+}
+function answered() {
+  silentSince = 0;
+  setAppLost(false);
+  // Polling is for a feed that dropped: it is tried again every few seconds.
+  if (_pollTimer && !_es && Date.now() - _feedTriedAt >= FEED_RETRY_MS) startSSE();
+}
+function setAppLost(lost) {
+  if (appLost === lost) return;
+  appLost = lost;
+  document.body.classList.toggle('app-lost', lost);
+  for (const id of ['w-cta', 'w-hold']) $(id).inert = lost;
+  if (!lost || !s) return;
+  const ds = phaseNow();
+  setPhase(...chipLook(ds));
+  paintSource(false);
+  paintTip(ds, s.hold);
+}
+
+// The phase chip: LIVE and ACTIVE only when somebody can see the stream.
+function chipLook(ds) {
+  if (!appLost && s.hold) return ['holding', 'Holding'];
+  if (!appLost && s.tail_ms > 0) return ['holding', 'Ending'];
+  if (appLost || !s.ingest_alive) return ['off', 'Offline'];
+  const wait = delayWait(s);
+  if (noneLive(s) || (wait && wait.kind === 'join')) return ['holding', 'Not live'];
+  if (wait && wait.kind !== 'raise') return ['holding', 'Holding'];
+  return PHASE_LOOK[ds] || ['live', 'Live'];
 }
 
 // How far the delay can reach: the armed one, or what the buffer holds of
@@ -678,10 +788,16 @@ function paintReadout(ds) {
   // Running short (the buffer can't hold the armed delay): the readout
   // shows what really runs, in amber, like the dashboard.
   const short = isEngaged(ds) && s.capacity_short ? s.capacity_short : null;
-  $('cur').classList.toggle('short', !!short);
-  const show = ds === 'arming' ? Math.min(fill, reachMs())
+  // So is a delay nobody sees yet: OBS is gone, or its video is being saved.
+  $('cur').classList.toggle('short', !!short || (isEngaged(ds) && chipLook(ds)[0] === 'holding'));
+  // A raised delay is the running one until it moves.
+  const wait = delayWait(s);
+  // Set, with OBS away: nothing is being saved, so there is no progress.
+  const filling = ds === 'arming' && (s.ingest_alive || s.hold || s.tail_ms > 0);
+  const show = filling ? Math.min(fill, reachMs())
     : short ? Math.min(tgt, short.holds_ms)
-    : isEngaged(ds) ? tgt : 0;
+    : wait && wait.kind === 'raise' ? wait.from
+    : ds !== 'off' ? tgt : 0;
   const nv = fmt(show);
   if (nv === lastVal) return;
   const was = lastVal;
@@ -700,7 +816,8 @@ function paintBar(ds) {
   const target = reachMs() || s.buffer_target_ms || 0;
   let pct = 0, cls = 'fill';
   if (ds === 'active') { pct = 100; cls += ' active'; }
-  else if (target > 0) {
+  // With no delay picked there is nothing to fill: a full bar read as ready.
+  else if (ds !== 'off' && target > 0) {
     pct = Math.min(100, (Math.min(s.buffer_fill_ms, target) / target) * 100);
     if (pct >= 99) cls += ' ready';
   }
@@ -716,7 +833,9 @@ function paintBar(ds) {
 function paintEgress() {
   const eg = $('w-eg'), o = cfg.w.egress, parts = [];
   if (s.ingest_alive && o.on) {
-    if (o.dests) parts.push(`<span>&#9650;</span><b>${s.destinations_alive || 0}/${s.destinations_total || 0}</b> live now`);
+    const failing = (s.destinations || []).some(d => d.enabled && !d.alive && d.failure);
+    if (o.dests && (s.destinations || []).length && !anyEnabled(s)) parts.push('All off');
+    else if (o.dests) parts.push(`<span>&#9650;</span><b${failing ? ' style="color:var(--warn)"' : ''}>${s.destinations_alive || 0}/${s.destinations_total || 0}</b> live now`);
     if (o.bitrate) { const rate = fmtRate(s.stats && s.stats.bitrate_kbps); if (rate) parts.push(`<b>${rate}</b> incoming`); }
     if (o.codec && s.video_codec) parts.push(`<b>${esc(s.video_codec)}</b>${s.multitrack_video ? ' &middot; MT' : ''}`);
   }
@@ -737,29 +856,111 @@ function paintHold(hold) {
   if (!hold) { disarmEndHold(); return; }
   setText($('hold-why'), hold.reason === 'freeze' ? 'OBS froze' : hold.reason === 'stopped' ? 'OBS stopped' : 'OBS dropped');
   setText($('hold-clock'), fmtClock(hold.remaining_ms));
-  const held = (s.destinations || []).filter(d => d.on_hold).length;
-  setText($('hold-sub'), held
+  const held = (s.destinations || []).filter(d => d.on_hold).length, airs = delayAirsMs(s);
+  setText($('hold-sub'), airs ? `Your delay is still airing. Reconnect screen in ${fmtClock(airs)}.` : held
     ? (held === 1 ? '1 destination on the reconnect screen' : `${held} destinations on the reconnect screen`)
     : 'Waiting for OBS');
 }
 
+// From here a pin's countdown is about to end, and looks it.
+const PIN_SOON_MS = 10000;
+// When each pin up was put there (`at_ms` by id). Null until the first
+// state: pins already up when the dock opens don't flash.
+let pinsSeen = null, pinTimer = 0;
+
+function pinMarkup(pin) {
+  return '<div class="pin-l"><span class="pin-t" translate="no"></span><span class="pin-f" translate="no"></span></div>'
+    + (pin.ends_at_ms ? '<span class="pin-n" aria-hidden="true"></span>' : '')
+    + '<button type="button" class="pin-x" title="Done" aria-label="Done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"></path></svg></button>'
+    + (pin.ends_at_ms ? '<span class="pin-b"><i></i></span>' : '');
+}
+
+// Pins: short lines the streamer must not forget, big until they are done.
+// The state says when each ends; the dock counts down in between.
+function paintPins() {
+  if (!s) return;
+  const pins = s.pins || [], box = $('w-pins');
+  setHidden(box, !cfg.w.pins.on || !pins.length);
+  const seen = new Map(pins.map(p => [String(p.id), p.at_ms]));
+  for (const el of [...box.children]) if (!seen.has(el.dataset.id)) el.remove();
+  for (const pin of pins) {
+    const id = String(pin.id), shape = pin.ends_at_ms ? 'timed' : 'open';
+    let el = [...box.children].find(x => x.dataset.id === id);
+    if (!el || el.dataset.shape !== shape) {
+      const made = document.createElement('div');
+      made.className = 'pin'; made.dataset.id = id; made.dataset.shape = shape;
+      made.innerHTML = pinMarkup(pin);
+      made.querySelector('.pin-x').onclick = () => pinDone(made);
+      if (el) el.replaceWith(made); else box.appendChild(made);
+      el = made;
+    }
+    setText(el.querySelector('.pin-t'), pin.text);
+    setText(el.querySelector('.pin-f'), pin.from);
+    if (pinsSeen && pinsSeen.get(id) !== pin.at_ms) {
+      el.classList.remove('new');
+      void el.offsetWidth;
+      el.classList.add('new');
+    }
+  }
+  pinsSeen = seen;
+  tickPins();
+  const counting = cfg.w.pins.on && pins.some(p => p.ends_at_ms);
+  if (counting && !pinTimer) pinTimer = setInterval(tickPins, 1000);
+  if (!counting) { clearInterval(pinTimer); pinTimer = 0; }
+}
+function tickPins() {
+  const now = Date.now();
+  for (const el of $('w-pins').children) {
+    const pin = (s.pins || []).find(p => String(p.id) === el.dataset.id);
+    if (!pin || !pin.ends_at_ms) continue;
+    const left = Math.max(0, pin.ends_at_ms - now);
+    setText(el.querySelector('.pin-n'), fmtLeft(left));
+    el.querySelector('.pin-b i').style.transform = `scaleX(${(left / Math.max(1, pin.ends_at_ms - pin.at_ms)).toFixed(4)})`;
+    el.classList.toggle('soon', left <= PIN_SOON_MS);
+  }
+}
+async function pinDone(el) {
+  el.classList.add('going');
+  const r = await fetchJ('/dock/pins/done', { method: 'POST', headers: FORM, body: 'id=' + el.dataset.id });
+  if (r.ok) return;
+  el.classList.remove('going');
+  toast(failText(r, "Couldn't take it down"), 'err');
+}
+
 // "4.2s" under a minute, whole seconds past it, for the live-behind hint.
-function fmtBehind(ms) { return ms < 60000 ? (ms / 1000).toFixed(1) + 's' : fmtDelay(ms); }
+// The measured delay is never quite still: the number stays until it moved.
+let saidBehind = null;
+function fmtBehind(ms) {
+  if (saidBehind === null || Math.abs(ms - saidBehind) >= SAME_MS) saidBehind = ms;
+  return saidBehind < 60000 ? (saidBehind / 1000).toFixed(1) + 's' : fmtDelay(saidBehind);
+}
 // Hint text: full sentences, or errors-only (encoder offline) if opted.
-function paintTip(ds, hold) {
-  const tip = hold ? (hold.reason === 'crash' ? 'Reopen OBS in Normal Mode and start streaming to resume.' : 'Start streaming in OBS to resume.')
+function tipText(ds, hold) {
+  const wait = delayWait(s), delay = fmtDelay(s.armed_delay_ms || 0);
+  return appLost ? "Can't reach InstantClone. Retrying."
+    : hold ? (hold.reason === 'crash' ? 'Reopen OBS in Normal Mode and start streaming to resume.' : 'Start streaming in OBS to resume.')
     : s.tail_ms > 0 ? 'End now cuts it short.'
+    : !s.ingest_alive && ds === 'active' ? `Your next stream starts with this ${delay} delay.`
+    : !s.ingest_alive && ds !== 'off' ? `A ${delay} delay is set. ${selfActivates() ? 'It activates by itself.' : "Press Activate once it's ready."}`
     : !s.ingest_alive ? 'Start streaming in OBS to InstantClone.'
     : editing ? 'Pick a new delay, then confirm it below.'
-    : ds === 'active' && s.safe_cut_pending ? `Auto-cut in ~${fmtDelay(s.safe_cut_remaining_ms || 0)}. Marked footage still airs.`
-    : ds === 'active' ? `Live ${fmtBehind(s.current_delay_ms || 0)} behind real time.`
+    : wait && wait.kind === 'join' && anyEnabled(s) ? `Viewers see you in ${fmtClock(wait.ms)}.`
+    : wait && wait.kind === 'held' ? `OBS is back. Viewers see you in ${fmtClock(wait.ms)}.`
+    : wait && wait.kind === 'save' ? `Saving video for your ${delay} delay: ${fmtClock(wait.ms)} to go`
+    : noneLive(s) ? 'No destination is connected.'
+    : ds === 'active' && s.safe_cut_pending ? `Back to live in ~${fmtDelay(s.safe_cut_remaining_ms || 0)}, once this airs.`
+    : wait ? `Viewers are ${fmtDelay(wait.from)} behind. Moves to ${delay} in ${fmtClock(wait.ms)}.`
+    : ds === 'active' ? `Viewers are ${fmtBehind(s.current_delay_ms || 0)} behind.`
     : ds === 'armed' && s.capacity_short ? `The buffer holds only ${fmtDelay(s.capacity_short.holds_ms)}. Activate runs that much.`
     : ds === 'armed' ? 'Ready. Press Activate to put viewers on the delay.'
-    : ds === 'arming' ? 'Saving video for the delay… you can cancel any time.'
+    : ds === 'arming' ? (selfActivates() ? 'Live until it activates by itself.' : 'Live until you activate.')
     : 'Live, no delay.';
-  const show = cfg.w.tips.on && (!cfg.w.tips.errorsOnly || !s.ingest_alive);
+}
+function paintTip(ds, hold) {
+  const wait = delayWait(s);
+  const show = cfg.w.tips.on && (!cfg.w.tips.errorsOnly || appLost || !s.ingest_alive || noneLive(s) || (!!wait && wait.kind !== 'raise'));
   setHidden($('w-tip'), !show);
-  if (show) setTip(tip);
+  if (show) setTip(tipText(ds, hold));
 }
 
 // The notice line: a dock link the password turns away comes first, then
@@ -832,22 +1033,23 @@ function followRevs(rev) {
 }
 
 function applyState(j) {
+  answered();
   s = j;
+  watchDelay(s);
   followRevs(s.rev);
   if (profileGateKey() !== profileGate) renderProfiles();   // phase, delay or buffer reach moved
   const ds = PHASE_TO_STATE[s.phase] || 'off';
   if (pending && pending === ds) clearPending();   // the server caught up
+  if (ds !== 'active') saidBehind = null;
   setNumberMode(ds);
-  const [cls, text] = s.hold ? ['holding', 'Holding']
-    : s.tail_ms > 0 ? ['holding', 'Ending']
-    : PHASE_LOOK[ds] || (s.ingest_alive ? ['live', 'Live'] : ['off', 'Idle']);
-  setPhase(cls, text);
+  setPhase(...chipLook(ds));
   paintSource(!!s.ingest_alive);
   paintNote();
   paintReadout(ds);
   paintBar(ds);
   paintEgress();
   paintHold(s.hold);
+  paintPins();
   paintTip(ds, s.hold);
   renderDests();
   renderStats();
@@ -858,6 +1060,8 @@ function applyState(j) {
 
 async function tick() {
   const r = await fetchJ('/state');
+  // A page turned away (the password) is an answer too.
+  if (!r.status) noAnswer(); else if (!r.ok) answered();
   if (!r.ok || !r.j) { paintSource(false); return; }
   applyState(r.j);
 }
@@ -908,7 +1112,8 @@ async function fetchDestPlatforms() {
 // delay to fill), on the reconnect screen, or on and waiting for OBS.
 function destState(d) {
   if (!d.enabled) return 'off';
-  if (d.on_hold) return 'held';
+  // Until the delay has aired, viewers there still see the stream.
+  if (d.on_hold) return delayAirsMs(s) ? 'alive' : 'held';
   if (d.alive && (d.bitrate_kbps || 0) > 0) return 'alive';
   return s.ingest_alive ? 'wait' : 'idle';
 }
@@ -956,6 +1161,14 @@ function destRow() {
   row.appendChild(row._sw);
   return row;
 }
+// With a delay on and too little video saved for it yet (OBS restarted), a
+// destination joins once there is enough: how long that takes, or 0.
+/** An armed delay that switches on by itself: the setting, or the hotkey. */
+const selfActivates = () => !!s.auto_activates;
+function joinsInMs() {
+  const needs = Math.min(s.target_delay_ms || 0, s.capacity_short?.holds_ms || Infinity);
+  return s.ingest_alive ? Math.max(0, needs - (s.buffer_fill_ms || 0)) : 0;
+}
 function patchDestRow(row, d) {
   row._d = d;
   const st = destState(d), platform = destPlatforms[d.id] || '';
@@ -967,8 +1180,9 @@ function patchDestRow(row, d) {
   // A failing destination says so; why, and the next try, on hover. The
   // last reason is kept while it connects again, never once it is live.
   const fail = st === 'wait' ? d.failure : null;
-  setText(row._meta, st === 'held' ? 'Holding' : st === 'wait' ? (fail ? 'Can\'t connect' : 'Connecting…') : rate || platform);
-  setTitle(row, fail ? fail.advice + (fail.retry_in_ms != null ? ` Next try in ${Math.ceil(fail.retry_in_ms / 1000)}s.` : '') : '');
+  setText(row._meta, st === 'held' ? 'Holding' : st === 'wait' ? (fail ? 'Can\'t connect' : joinsInMs() ? `Joins in ${fmtClock(joinsInMs())}` : 'Connecting…') : rate || platform);
+  const retry = fail && fail.retry_in_ms != null ? `Next try in ${Math.ceil(fail.retry_in_ms / 1000)}s.` : '';
+  setTitle(row, fail ? `${tr(fail.advice)} ${tr(retry)}`.trim() : '');
   setClass(row._sw, 'sw' + (d.enabled ? ' on' : ''));
   setTitle(row._sw, d.enabled ? 'Turn off' : 'Turn on');
   const checked = String(!!d.enabled);
@@ -1153,7 +1367,7 @@ async function setServer(key, val, sw, label) {
     return;
   }
   if (r.j) srvCfg = { ...srvCfg, ...r.j };
-  toast(val ? `${label}: on` : `${label}: off`, 'ok');
+  toast(`${tr(label)}: ${tr(val ? 'On' : 'Off').toLowerCase()}`, 'ok');
 }
 function renderBehavior() {
   const box = $('w-behavior'); if (box.hidden) return;
@@ -1200,7 +1414,7 @@ async function fetchOverlays() {
 function renderOverlays() {
   const box = $('w-overlays'); if (box.hidden) return;
   box.innerHTML = '';
-  if (!overlayCache.length) { box.innerHTML = '<div class="empty">No overlays yet. Open the dashboard once to seed the presets.</div>'; return; }
+  if (!overlayCache.length) { box.innerHTML = '<div class="empty">No overlays yet. Make one in the dashboard\'s Overlay tab.</div>'; return; }
   // The search field is built once and left in place; only the list below it
   // re-renders on keystroke, so the input keeps focus + caret.
   if (cfg.w.overlays.search) {
@@ -1357,6 +1571,7 @@ function applyCfg(c) {
   $('w-bar').classList.toggle('thick', !!c.w.bar.thick);
   $('w-bar').classList.toggle('mono', !!c.w.bar.mono);
   for (const id of ['egress', 'tips', 'dest', 'profiles', 'stats', 'behavior', 'settings', 'overlays', 'events', 'activate']) $(WEL[id]).hidden = !on(id);
+  paintPins();
   document.querySelectorAll('.cur .u').forEach(u => u.hidden = !c.w.number.units);
   // Apply the saved drag order by re-appending containers in sequence.
   const wrap = document.querySelector('.wrap');
@@ -1487,7 +1702,7 @@ function widgetRow(id) {
   grip.onmousedown = () => { row.draggable = true; };
   row.ondragstart = e => { dragId = id; row.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', id); } catch (_) {} };
   row.ondragend = () => { row.draggable = false; row.classList.remove('dragging'); document.querySelectorAll('.wrow.drop').forEach(x => x.classList.remove('drop')); };
-  row.ondragover = e => { if (dragId && dragId !== id) { e.preventDefault(); row.classList.add('drop'); } };
+  row.ondragover = e => { if (dragId && dragId !== id) { e.preventDefault(); row.classList.add('drop'); row.classList.toggle('below', movesDown(dragId, id)); } };
   row.ondragleave = () => row.classList.remove('drop');
   row.ondrop = e => { e.preventDefault(); row.classList.remove('drop'); if (dragId) reorder(dragId, id); };
   const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = WIDGETS[id].label;
@@ -1524,8 +1739,10 @@ function buildEditor() {
   body.appendChild(sectionLabel('Preset'));
   const chips = document.createElement('div'); chips.className = 'chips';
   for (const [k, p] of Object.entries(PRESETS)) {
-    const c = document.createElement('button'); c.type = 'button'; c.className = 'chip' + (cfg.preset === k ? ' sel' : ''); c.textContent = p.label;
-    c.setAttribute('aria-pressed', String(cfg.preset === k));
+    // Lit while the dock shows just what it would. (Pins are not its own.)
+    const lit = ALL.every(id => id === 'pins' || !!cfg.w[id].on === p.on.includes(id));
+    const c = document.createElement('button'); c.type = 'button'; c.className = 'chip' + (lit ? ' sel' : ''); c.textContent = p.label;
+    c.setAttribute('aria-pressed', String(lit));
     c.onclick = () => applyPreset(k); chips.appendChild(c);
   }
   body.appendChild(chips);
@@ -1541,7 +1758,7 @@ function buildEditor() {
   const sw = document.createElement('div'); sw.className = 'swatches';
   for (const key of Object.keys(ACCENTS)) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'swatch' + (cfg.accent === key ? ' sel' : '');
-    b.style.setProperty('--sw', ACCENTS[key][0]); b.title = key; b.setAttribute('aria-label', key + ' accent');
+    b.style.setProperty('--sw', ACCENTS[key][0]); b.title = key; b.setAttribute('aria-label', `${key} accent`);
     b.setAttribute('aria-pressed', String(cfg.accent === key));
     b.onclick = () => { cfg.accent = key; saveAndApply(); buildEditor(); };
     sw.appendChild(b);
@@ -1577,14 +1794,18 @@ function buildEditor() {
 }
 function applyPreset(k) {
   const p = PRESETS[k]; if (!p) return;
-  for (const id of ALL) cfg.w[id].on = p.on.includes(id);
+  // Pins take no room until there is one, and must not go unseen.
+  for (const id of ALL) if (id !== 'pins') cfg.w[id].on = p.on.includes(id);
   cfg.preset = k; saveAndApply(); buildEditor();
 }
-// Move `from` to just before `to` in the row order.
+// A row dragged down lands after the one it is dropped on, and one dragged
+// up before it: every place can be reached, the last one too.
+function movesDown(from, to) { return cfg.order.indexOf(from) < cfg.order.indexOf(to); }
 function reorder(from, to) {
   if (from === to) return;
+  const after = movesDown(from, to) ? 1 : 0;
   const o = cfg.order.filter(x => x !== from);
-  o.splice(o.indexOf(to), 0, from);
+  o.splice(o.indexOf(to) + after, 0, from);
   cfg.order = o; cfg.preset = 'custom'; saveAndApply(); buildEditor();
 }
 
@@ -1620,8 +1841,8 @@ function dockUrl(id) {
 // dock let in by its cookie alone hands out links that work in this OBS.
 async function copyDockLink(id, done) {
   if (!(await copyText(dockUrl(id)))) { toast("Couldn't copy the link. Click into the dock and try again.", 'err'); return; }
-  const tail = srvCfg.auth_enabled && !TOKEN ? ' It works in this OBS.' : '';
-  toast((done || `Link to "${slotName(id)}" copied.`) + tail, 'ok');
+  const tail = srvCfg.auth_enabled && !TOKEN ? 'It works in this OBS.' : '';
+  toast(`${tr(done || `Link to "${slotName(id)}" copied.`)} ${tr(tail)}`.trim(), 'ok');
 }
 // A fresh slot id from a name: readable in the link, unique among saved docks.
 function slotIdFor(name) {
@@ -1824,9 +2045,11 @@ fetchServerCfg();   // the switches, and whether a password is on
 let _pollTimer = null;
 function startPolling() { if (_pollTimer) return; tick(); _pollTimer = setInterval(tick, 500); }
 function stopPolling() { if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; } }
-let _es = null;
+const FEED_RETRY_MS = 5000;
+let _es = null, _feedTriedAt = 0;
 function startSSE() {
   if (!window.EventSource) { startPolling(); return; }
+  _feedTriedAt = Date.now();
   try {
     _es = new EventSource('/events');
     _es.onmessage = ev => { try { applyState(JSON.parse(ev.data)); stopPolling(); } catch (_) {} };
