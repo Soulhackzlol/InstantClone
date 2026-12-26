@@ -4695,28 +4695,3 @@ integrations_migrated=true
         }
     }
 }
-
-// Tiny libc shim for Unix free-space - avoids adding the `libc` crate.
-#[cfg(not(windows))]
-mod libc {
-    #[repr(C)]
-    pub struct statvfs {
-        pub f_bsize: u64,
-        pub f_frsize: u64,
-        pub f_blocks: u64,
-        pub f_bfree: u64,
-        pub f_bavail: u64,
-        pub f_files: u64,
-        pub f_ffree: u64,
-        pub f_favail: u64,
-        pub f_fsid: u64,
-        pub f_flag: u64,
-        pub f_namemax: u64,
-        // padding/reserved: we only read f_bavail and f_frsize, but on many
-        // platforms the struct is larger. Allocate generous tail bytes.
-        _reserved: [u64; 8],
-    }
-    extern "C" {
-        pub fn statvfs(path: *const i8, buf: *mut self::statvfs) -> i32;
-    }
-}
