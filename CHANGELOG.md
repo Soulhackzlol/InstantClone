@@ -4,6 +4,84 @@ All notable changes will land here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
 [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - A chat overlay for every platform, and a stream delay that's ready when you are
+
+### Chat on stream
+
+- **A chat overlay for every platform.** Twitch, Kick, YouTube and TikTok in
+  one, made in Overlay, Chat. Pick a style, then change the colours, the
+  looks for mods, VIPs and subs, and how it all moves.
+- **Show a message big.** Tap one in the chat dock or on the phone deck and
+  it goes on stream.
+- **Chat votes.** Add `!vote` in Integrations, then type `!vote Who next?
+  Jett, Reyna, Sova`. Every platform can vote, the result shows on your
+  overlay, and it waits for your delay so nobody misses out.
+- **`!me pink glow`**: viewers style their own messages. Add it in
+  Integrations and choose what they can change.
+- A message a mod deletes on Twitch, Kick or YouTube leaves the overlay, the
+  dock and the phone too. You can also hold new messages for 4 seconds, so
+  bad ones never show.
+
+### The delay
+
+- **Up to 2 minutes, ready at a press.** InstantClone now keeps the last 2
+  minutes of your stream, so a delay up to that long goes on right away once
+  you've been live that long. If your default delay or the last one you used
+  is longer, it keeps that much, up to 5 minutes.
+- The dashboard, OBS dock and phone deck now use the same words for the
+  delay, and never say LIVE when nobody can see you.
+- Using another delay no longer changes your default one.
+- Delay profiles moved to System, General. The quick buttons are where they
+  were.
+
+### Integrations
+
+- **Alerts from Kick, YouTube and TikTok**, ready to add with no login:
+  subs, gifts, Super Chats, hosts and TikTok follows.
+- **Pins**: a line you can't miss on your dock and phone deck, with a
+  countdown. Ready to add: a channel points challenge, and `!timer 3m
+  coffee`.
+- **More than one Twitch channel.** Each one has its own chat, and a command
+  can listen to just one of them.
+- Streaming to another Twitch channel, like a test one? Integrations now
+  leave your main one alone, unless a Restream or Custom destination is on
+  too.
+- **Stream Deck**: press Update in Integrations to get the new plugin. Its
+  keys now show when viewers are on the reconnect screen.
+
+### Crash protection and the delay transition
+
+- **Much lighter.** With both on, memory while live with a delay went from
+  about 20 MB to 6 MB. Drawing a screen still takes about 30 MB for a few
+  seconds.
+- The delay transition has new default words, so one screen fits every
+  delay. Words you wrote yourself stay.
+
+### Dashboard
+
+- **StreamElements** is now in setup and in the OBS tab. It's new, so tell
+  me if something looks off.
+- Right-click almost anything for its shortcuts. Deleting an integration, a
+  destination, a saved delay or an overlay asks first.
+- The logs hide your Windows user name, and folder paths stay covered until
+  you click them.
+- The privacy policy covers the new features.
+
+### Fixes
+
+- **Picking a Twitch server works again.** Most names in the list were old.
+  Your pick moves to the closest current server. If you go back to 0.2.2,
+  pick it again there.
+- **The Linux download starts on far more systems**, like Ubuntu 22.04 and
+  24.04, Debian 12 and 13, Fedora and Arch, and uses less CPU while live.
+- After a short internet cut, a platform is tried again every few seconds,
+  not every 30. One that gets stuck is reconnected after 30 seconds.
+- Changing a destination to another platform no longer keeps the old stream
+  key.
+- If OBS drops InstantClone from its service list, InstantClone puts it
+  back.
+- Builds on ARM Linux (thanks **@kroilik** on GitHub for finding it).
+
 ## [0.2.2] - Phone deck, Stream Deck and every chat in one place
 
 ### Phone deck

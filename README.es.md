@@ -66,6 +66,7 @@ Una señal entra. Un delay con buffer que **armas**, **activas** y **cortas** al
 
 ```text
 Windows:  descarga instantclone.exe → doble clic.
+          o: winget install Soulhackzlol.InstantClone, y luego ejecuta instantclone
 Linux:    chmod +x instantclone-*-linux-x64 → ejecútalo.
 El panel abre en http://127.0.0.1:7799
 ```
@@ -110,7 +111,7 @@ Clave:     main          (vale cualquier texto)
 > El Firewall de Windows preguntará al primer arranque porque el proxy escucha en <code>:1935</code> (RTMP) y <code>:7799</code> (web). Permítelo solo en **redes privadas**.
 
 > [!NOTE]
-> Windows 10/11 y Linux (x86-64) están soportados. En Linux funciona headless en un VPS o en un escritorio Ubuntu; el panel web del navegador es la superficie de control (no hay bandeja nativa). macOS todavía no está soportado.
+> Windows 10/11 y Linux (x86-64, de 2022 en adelante: Ubuntu 22.04, Debian 12, Fedora, Arch y otros) están soportados. En Linux funciona headless en un VPS o en un escritorio Ubuntu; el panel web del navegador es la superficie de control (no hay bandeja nativa). macOS todavía no está soportado.
 
 <br/>
 
@@ -231,6 +232,14 @@ InstantClone habla con Discord, el chat de Twitch, tu móvil, OBS y tus propias 
 
 </td>
 </tr>
+<tr>
+<td valign="top" colspan="2">
+
+**💬 Todos los chats en un solo sitio**
+El chat de Twitch y los de Kick, YouTube y TikTok de los sitios donde emites, en una sola vista: en un dock de OBS, en una ventana aparte, en el directo y en el deck del móvil. Los demás no piden iniciar sesión, y puedes añadir otros chats (de un amigo, de un co-stream) pegando un enlace. Los emotes se ven como imágenes, también los de 7TV, BetterTTV y FrankerFaceZ, con un icono para cada plataforma y para mods, VIPs y subs. Los comandos funcionan en todos los chats o solo en los que elijas. Conviértelo en un overlay en la pestaña Overlay, página Chat: su estilo, cómo entran y salen los mensajes y qué pasa cuando un mod borra uno. Toca un mensaje para verlo en grande en el directo, o deja que el chat vote escribiendo un número.
+
+</td>
+</tr>
 </table>
 
 > [!TIP]
@@ -281,6 +290,7 @@ InstantClone habla con Discord, el chat de Twitch, tu móvil, OBS y tus propias 
 | <kbd>POST</kbd> | `/delay` | `ms=NNN` | De un tiro: arma y autoactiva en cuanto esté listo. |
 | <kbd>POST</kbd> | `/crash-protection/end` | | Termina ya la pantalla de reconexión: todos los destinos terminan. |
 | <kbd>GET</kbd> | `/state` | | Instantánea JSON puntual. |
+| <kbd>GET</kbd> | `/overlay-state`, `/overlay-events` | | Lo mismo que `/state` y `/events`, solo con lo que un overlay puede enseñar. No piden contraseña: úsalos en una fuente de navegador. |
 | <kbd>GET</kbd> | `/events` | | Flujo de estado JSON por server-sent events. Solo push. |
 
 </td>
@@ -348,12 +358,12 @@ Cuerpo:  ms=15000
 <br/>
 
 <table>
-<tr><td><b>RAM en reposo</b></td><td align="right"><code>~2,3 MB</code></td><td width="24"></td><td><b>RAM, 1080p60 + delay</b></td><td align="right"><code>~3,3 MB</code></td><td width="24"></td><td><b>Deps runtime</b></td><td align="right"><code>tokio, bytes, ureq</code></td><td width="24"></td><td><b>Tests</b></td><td align="right"><code>960+</code></td></tr>
+<tr><td><b>RAM en reposo</b></td><td align="right"><code>~2,5 MB</code></td><td width="24"></td><td><b>RAM, 1080p60 + delay</b></td><td align="right"><code>~3,7 MB</code></td><td width="24"></td><td><b>Deps runtime</b></td><td align="right"><code>tokio, bytes, ureq</code></td><td width="24"></td><td><b>Tests</b></td><td align="right"><code>1200+</code></td></tr>
 </table>
 
-<sub>La RAM es la columna de memoria del Administrador de tareas para la v0.1.18 en Windows 11: la mediana de 5 pasadas, con un stream de prueba de 6 Mbps, un delay de 15 s y un destino local, sin el panel abierto.</sub>
+<sub>La RAM es la columna de memoria del Administrador de tareas para la v0.2.3 en Windows 11: la mediana de 5 pasadas, con un stream de prueba de 6 Mbps, un delay de 15 s y un destino local, sin el panel abierto. Con 25 integraciones, cuatro páginas abiertas, la protección contra crasheos y la transición de delay activadas, son unos 6 MB. Cada vez que dibuja una de esas dos pantallas para tu stream usa unos 30 MB durante unos segundos, con la prioridad de CPU más baja.</sub>
 
-**Buffer.** En disco por defecto (`./instantclone.buf`; una instalación nueva empieza con 300 MB, menos si el disco está casi lleno: unos 6 min 30 s a 6 Mbps, 3 min 50 s a 10 Mbps), fuera de la RAM porque puede llegar a cientos de MB. Lo único en RAM es el índice de IDR, ~1 MB para 10 minutos a 60 fps. El archivo se reinicia en cada apagado limpio, así que nada se acumula entre sesiones, y toda forma de armarlo (panel, dock, API, atajos, MIDI, chat) se niega a armar un delay que el buffer no aguanta en cuanto mide el bitrate de OBS, y dice qué tamaño necesita. El delay llega hasta 1 hora; el tamaño del buffer decide cuánto de eso puedes usar (un delay de 15 min a 6 Mbps necesita unos 690 MB).
+**Buffer.** En disco por defecto (`./instantclone.buf`; una instalación nueva empieza con 300 MB, menos si el disco está casi lleno: unos 6 min 30 s a 6 Mbps, 3 min 50 s a 10 Mbps), fuera de la RAM porque puede llegar a cientos de MB. Lo único en RAM es su índice, unos 2 MB para 10 minutos a 60 fps. El archivo se reinicia en cada apagado limpio, así que nada se acumula entre sesiones, y toda forma de armarlo (panel, dock, API, atajos, MIDI, chat) se niega a armar un delay que el buffer no aguanta en cuanto mide el bitrate de OBS, y dice qué tamaño necesita. El delay llega hasta 1 hora; el tamaño del buffer decide cuánto de eso puedes usar (un delay de 15 min a 6 Mbps necesita unos 690 MB).
 
 **Compilar.** Rust 1.89+ estable. Sin npm, sin submódulos, sin SDKs de plataforma.
 
@@ -368,7 +378,7 @@ El HTML del panel se minifica en tiempo de compilación con `build.rs` y se incr
 
 **E/S de disco síncrona en la ruta caliente de escritura al anillo, por elección.** La escritura con buffer aterriza en la caché de páginas del SO en microsegundos y el kernel vacía en segundo plano, así que la caché de páginas ya es el buffer asíncrono; el índice y los bytes avanzan bajo un solo lock para que un lector nunca vea una etiqueta cuyos bytes aún no están en disco.
 
-**Tests.** `cargo test --release` cubre la máquina de estados (`arm → preparing → ready → active → cut`), detección de IDR de AVC + Enhanced-RTMP, AMF0 (incluido Strict Array + guardia de recursión), round-trip de settings, expulsión del buffer en anillo con protección de lecturas en vuelo, parseo HTTP, política CSRF, pre-flight de puerto, negociación de contenido, caché de cabeceras de secuencia por pista de Enhanced Broadcasting + selección de etiquetas por TrackId, audio multipista + ruteo por destino, parseo de orientación SPS para la selección vertical, la configuración de Enhanced Broadcasting construida a partir de los lienzos y codificadores GPU de OBS, el parcheador de `services.json`, el parser del check de actualizaciones, el SHA-256 hecho a mano (vectores NIST), el lector/escritor de chunk-stream RTMP, la máquina del corte programado, las tablas de atajos y de mapeos MIDI (incluido el dispositivo que distingue dos controladoras), la protección contra crasheos (distinguir crasheo, parada y congelado, el codificador sin pérdidas de la pantalla de reconexión comprobado con ffmpeg, el empaquetado por pista de Enhanced Broadcasting, el AAC en silencio), el motor de integraciones (pasos, plantillas, recetas, chat, tarjetas de Discord, alertas en el stream, la línea de tiempo del stream, acciones y eventos de OBS, Twitch EventSub), y la descarga de autoactualización + verificación de checksum + intercambio del exe. **960+ tests, todos en verde.** Los scripts del dashboard, el dock y la página de alertas tienen 115 más, y uno falla si un texto de la app no tiene español: `node --test web/tests/*.test.mjs`, sin instalar nada.
+**Tests.** `cargo test --release` cubre la máquina de estados (`arm → preparing → ready → active → cut`), detección de IDR de AVC + Enhanced-RTMP, AMF0 (incluido Strict Array + guardia de recursión), round-trip de settings, expulsión del buffer en anillo con protección de lecturas en vuelo, parseo HTTP, política CSRF, pre-flight de puerto, negociación de contenido, caché de cabeceras de secuencia por pista de Enhanced Broadcasting + selección de etiquetas por TrackId, audio multipista + ruteo por destino, parseo de orientación SPS para la selección vertical, la configuración de Enhanced Broadcasting construida a partir de los lienzos y codificadores GPU de OBS, el parcheador de `services.json`, el parser del check de actualizaciones, el SHA-256 hecho a mano (vectores NIST), el lector/escritor de chunk-stream RTMP, la máquina del corte programado, las tablas de atajos y de mapeos MIDI (incluido el dispositivo que distingue dos controladoras), la protección contra crasheos (distinguir crasheo, parada y congelado, el codificador sin pérdidas de la pantalla de reconexión comprobado con ffmpeg, el empaquetado por pista de Enhanced Broadcasting, el AAC en silencio), el motor de integraciones (pasos, plantillas, recetas, chat, tarjetas de Discord, alertas en el stream, la línea de tiempo del stream, acciones y eventos de OBS, Twitch EventSub), y la descarga de autoactualización + verificación de checksum + intercambio del exe. **Más de 1200 tests, todos en verde.** Las páginas tienen los suyos: `node --test web/tests/*.test.mjs`, sin instalar nada. Unos comprueban la lógica de cada página por separado, y uno falla si un texto de la app no tiene español. Los `live-` abren la app compilada en Chrome, usan sus controles como lo haría una persona, y comprueban que cada uno hace lo que dice y que sigue puesto al reiniciar.
 
 </details>
 
@@ -378,7 +388,7 @@ El HTML del panel se minifica en tiempo de compilación con `build.rs` y se incr
 
 ## Estado
 
-**Listo para uso diario en Windows.** Lo uso en mis propios streams, y un grupo creciente de streamers lo corre a diario también. CI ejecuta fmt + clippy (`-D warnings`) + 960+ tests en cada push, y un commit etiquetado compila y publica una release con un `SHA256SUMS.txt` al lado (todavía sin certificado de firma de código, así que el SO puede avisar al primer arranque).
+**Listo para uso diario en Windows.** Lo uso en mis propios streams, y un grupo creciente de streamers lo corre a diario también. CI ejecuta fmt + clippy (`-D warnings`) + más de 1200 tests en cada push, y un commit etiquetado compila y publica una release con un `SHA256SUMS.txt` al lado (todavía sin certificado de firma de código, así que el SO puede avisar al primer arranque).
 
 **Lo áspero, con honestidad**
 
@@ -456,7 +466,16 @@ Sí, ambas cosas. Seis acciones se asignan a un atajo de teclado global, a un pa
 
 <br/>
 
-Sí. Conéctalo una vez desde la pestaña **OBS** (o el primer paso de la configuración), inicia sesión en Streamlabs con Twitch y sal en directo con su botón **Go Live**. No cambias nada dentro de Streamlabs. Si tiene la sesión iniciada en otra plataforma, el panel te lo dice.
+Sí. Conéctalo una vez desde la pestaña **OBS** (o durante la configuración inicial), inicia sesión en Streamlabs con Twitch y sal en directo con su botón **Go Live**. No cambias nada dentro de Streamlabs. Si tiene la sesión iniciada en otra plataforma, el panel te lo dice.
+
+</details>
+
+<details>
+<summary><b>¿Funciona con StreamElements?</b></summary>
+
+<br/>
+
+Sí. SE.Live es un plugin dentro de OBS, así que conectas OBS como siempre y tus overlays y alertas de StreamElements se quedan donde están. Deja apagado el **Multistreaming** de SE.Live, porque de esa parte ya se encarga InstantClone. El soporte de SE.Live es nuevo, así que si ves algo raro, [abre un issue](https://github.com/Soulhackzlol/InstantClone/issues).
 
 </details>
 

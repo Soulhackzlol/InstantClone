@@ -170,7 +170,7 @@
         </circle>
         <text class="h" font-size="11" x="26" y="18" fill="#7be38f">OBS</text>
       </g>
-      <!-- Egress pill - second dot pulses on its own cadence so the
+      <!-- Sending pill - second dot pulses on its own cadence so the
            two pills don't beat in lock-step (feels too mechanical). -->
       <g transform="translate(100, 0)">
         <rect width="92" height="28" rx="14" fill="rgba(52,199,89,0.12)" stroke="rgba(52,199,89,0.3)"/>
@@ -181,7 +181,7 @@
           <animate attributeName="r" values="4;10;4" dur="2.3s" repeatCount="indefinite"/>
           <animate attributeName="opacity" values="0.6;0;0.6" dur="2.3s" repeatCount="indefinite"/>
         </circle>
-        <text class="h" font-size="11" x="26" y="18" fill="#7be38f">Egress</text>
+        <text class="h" font-size="11" x="26" y="18" fill="#7be38f">Sending</text>
       </g>
       <!-- Bitrate pill -->
       <g transform="translate(200, 0)">
@@ -204,7 +204,7 @@
         <animate attributeName="opacity" values="1;0.55;1" dur="1.8s" repeatCount="indefinite"/>
       </circle>
       <text class="h" font-size="11" x="26" y="18" fill="#5ac8fa">ARMED</text>
-      <text class="sub" font-size="11" x="76" y="18">·  Click activate</text>
+      <text class="sub" font-size="11" x="76" y="18">·  press Activate</text>
     </g>
 
     <!-- Big readout - weight 500 + letter-spacing -0.045em to match
@@ -222,7 +222,7 @@
     </g>
 
     <!-- Caption - actual hero-delay-sub copy for ARMED state -->
-    <text class="sub" font-size="13" x="310" y="220" text-anchor="middle">Buffer ready. Click Activate to cut your stream over.</text>
+    <text class="sub" font-size="13" x="310" y="220" text-anchor="middle">Ready. Press Activate to put viewers on the delay.</text>
 
     <!-- Buffer bar - ambient fill-and-hold + a travelling glint -->
     <g transform="translate(28, 240)">
@@ -255,7 +255,7 @@
 
     <!-- Header row -->
     <text class="lbl" font-size="10" x="28" y="38">CUSTOM DELAY</text>
-    <text class="sub" font-size="11" x="372" y="38" text-anchor="end">0 - 600s</text>
+    <text class="sub" font-size="11" x="372" y="38" text-anchor="end">up to 6m</text>
 
     <!-- Input row -->
     <g transform="translate(28, 56)">
@@ -270,7 +270,7 @@
 
     <!-- Quick chips -->
     <g transform="translate(28, 128)">
-      <text class="sub" font-size="11" x="0" y="0">Quick · save in Profiles for one-click arm</text>
+      <text class="sub" font-size="11" x="0" y="0">Delay profiles</text>
       <g transform="translate(0, 12)">
         <rect width="48" height="26" rx="13" fill="#1c2129" stroke="rgba(90,200,250,0.4)"/>
         <text class="val" font-size="11" x="24" y="17" text-anchor="middle" fill="#5ac8fa">15s</text>
@@ -313,11 +313,11 @@
       <rect x="12" y="8" width="140" height="32" rx="8" fill="#1c2129"/>
       <text x="82" y="29" text-anchor="middle" fill="#f4f6f9">Destinations</text>
       <text x="206" y="29" text-anchor="middle" fill="#7a7d8a">Stats</text>
-      <text x="276" y="29" text-anchor="middle" fill="#7a7d8a">OBS</text>
-      <text x="354" y="29" text-anchor="middle" fill="#7a7d8a">Overlay</text>
-      <text x="438" y="29" text-anchor="middle" fill="#7a7d8a">Profiles</text>
-      <text x="522" y="29" text-anchor="middle" fill="#7a7d8a">System</text>
-      <text x="600" y="29" text-anchor="middle" fill="#7a7d8a">Logs</text>
+      <text x="270" y="29" text-anchor="middle" fill="#7a7d8a">OBS</text>
+      <text x="344" y="29" text-anchor="middle" fill="#7a7d8a">Overlay</text>
+      <text x="442" y="29" text-anchor="middle" fill="#7a7d8a">Integrations</text>
+      <text x="542" y="29" text-anchor="middle" fill="#7a7d8a">System</text>
+      <text x="614" y="29" text-anchor="middle" fill="#7a7d8a">Logs</text>
     </g>
   </g>
 
